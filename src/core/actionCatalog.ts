@@ -444,6 +444,26 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     action: { type: "system_action", actionId: "settings_bluetooth" },
   },
   {
+    id: "bluetooth_connect_bose",
+    category: "system",
+    label: "Connecter Casque Bose",
+    subtitle: "Bluetooth · Connexion directe",
+    description: "Connecte immédiatement votre casque Bluetooth Bose et active la sortie audio en 1 geste sans passer par Windows",
+    icon: "Headphones",
+    keywords: ["bluetooth", "bose", "casque", "audio", "connect", "sans fil", "ecouteurs", "qc", "quietcomfort"],
+    action: { type: "bluetooth_device", operation: "connect", deviceName: "Bose" },
+  },
+  {
+    id: "bluetooth_connect_device",
+    category: "system",
+    label: "Connecter Appareil Bluetooth",
+    subtitle: "Casque ou enceinte sans fil",
+    description: "Connecte un appareil Bluetooth appairé au PC et active le flux audio",
+    icon: "Bluetooth",
+    keywords: ["bluetooth", "connect", "sans fil", "appareil", "airpods", "enceinte", "casque"],
+    action: { type: "bluetooth_device", operation: "connect", deviceName: "" },
+  },
+  {
     id: "sys_action_center",
     category: "system",
     label: "Panneau Rapide",
@@ -757,6 +777,16 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     icon: "Crosshair",
     keywords: ["dpi", "precision", "lent", "retouche", "pixel"],
     action: { type: "mouse_dpi", operation: "set_preset", presetId: "dpi_precision" },
+  },
+  {
+    id: "mouse_dpi_custom",
+    category: "system",
+    label: "DPI Personnalisé (1500 DPI)",
+    subtitle: "Sensibilité sur mesure",
+    description: "Applique instantanément une valeur DPI personnalisée de votre choix",
+    icon: "Gauge",
+    keywords: ["dpi", "custom", "1500", "2000", "3000", "souris", "sensibilite", "vitesse"],
+    action: { type: "mouse_dpi", operation: "set_custom", customDpi: 1500, customLabel: "1500 DPI" },
   },
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -2088,9 +2118,23 @@ export function inferSliceMetadata(action: WheelAction): {
       };
     case "mouse_dpi":
       return {
-        label: action.operation === "set_preset" ? "Mode DPI" : "Changer DPI",
-        subtitle: action.presetId || "Bascule DPI souris",
+        label:
+          action.operation === "set_custom"
+            ? `${action.customDpi || 1200} DPI`
+            : action.operation === "set_preset"
+              ? "Mode DPI"
+              : "Changer DPI",
+        subtitle:
+          action.operation === "set_custom"
+            ? action.customLabel || "DPI personnalisé"
+            : action.presetId || "Bascule DPI souris",
         icon: "Gauge",
+      };
+    case "bluetooth_device":
+      return {
+        label: action.deviceName ? `Casque ${action.deviceName}` : "Appareil Bluetooth",
+        subtitle: "Connexion Bluetooth directe",
+        icon: /bose|casque|headphone|airpods/i.test(action.deviceName || "") ? "Headphones" : "Bluetooth",
       };
     case "system_passthrough":
       return {

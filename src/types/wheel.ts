@@ -340,11 +340,28 @@ export type WheelAction =
   | { type: "open_studio"; tab?: string }
   | {
       type: "mouse_dpi";
-      operation: "cycle" | "set_preset" | "step_up" | "step_down";
+      operation: "cycle" | "set_preset" | "set_custom" | "step_up" | "step_down";
       presetId?: string;
+      customDpi?: number;
+      customLabel?: string;
+      customWinSpeed?: number;
+    }
+  | {
+      type: "bluetooth_device";
+      operation?: "connect" | "disconnect" | "toggle";
+      deviceId?: string;
+      deviceName?: string;
     }
   | { type: "sub_wheel"; slices: WheelSlice[] }
   | { type: "system_passthrough" };
+
+export interface BluetoothDeviceInfo {
+  id: string;
+  name: string;
+  address?: string;
+  connected?: boolean;
+  isAudio?: boolean;
+}
 
 export interface MouseDpiPreset {
   id: string;

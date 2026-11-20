@@ -1736,6 +1736,30 @@ def handle_command(obj: dict):
     elif cmd == "list_audio_devices":
         outs, ins = list_pactl_devices()
         emit({"ev": "audio_devices", "outputs": outs, "inputs": ins, "reqId": req_id})
+    elif cmd == "list_bluetooth_devices":
+        outs, _ = list_pactl_devices()
+        bt_devs = [
+            {"id": d.get("id", ""), "name": d.get("name", ""), "connected": bool(d.get("isDefault")), "isAudio": True}
+            for d in outs if "bluez" in str(d.get("id", "")).lower() or "bose" in str(d.get("name", "")).lower()
+        ]
+        emit({"ev": "bluetooth_devices", "devices": bt_devs, "reqId": req_id})
+    elif cmd == "connect_bluetooth_device":
+        dev_id = obj.get("deviceId", "")
+        dev_name = obj.get("deviceName", "")
+        outs, ins = list_pactl_devices()
+        target_id = dev_id
+        if not target_id and dev_name:
+            for d in outs:
+                if dev_name.lower() in str(d.get("name", "")).lower():
+                    target_id = d.get("id", "")
+                    break
+        ok = False
+        if target_id and shutil.which("pactl"):
+            run_cmd(["pactl", "set-default-sink", target_id])
+            ok = True
+        outs, ins = list_pactl_devices()
+        emit({"ev": "bluetooth_device_connected", "ok": ok, "deviceId": target_id, "deviceName": dev_name, "reqId": req_id})
+        emit({"ev": "audio_devices", "outputs": outs, "inputs": ins})
     elif cmd in ("set_audio_device", "set_default_audio_device"):
         dev_id = obj.get("deviceId", "")
         flow = obj.get("flow", "render")

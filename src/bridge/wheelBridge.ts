@@ -4,6 +4,7 @@ import type {
   ArcSliderKind,
   AudioDevicesState,
   AudioState,
+  BluetoothDeviceInfo,
   BugReportPayload,
   BugReportResult,
   ClipboardItem,
@@ -89,6 +90,11 @@ interface KaonaWheelAPI {
   setMouseDpiPreset: (
     presetId: string
   ) => Promise<{ ok: boolean; preset?: { id: string; label: string; dpi: number; winSpeed?: number } }>;
+  setCustomMouseDpi: (payload: {
+    dpi: number;
+    label?: string;
+    winSpeed?: number;
+  }) => Promise<{ ok: boolean; dpi?: number; winSpeed?: number; label?: string }>;
   cycleMouseDpiPreset: () => Promise<{
     ok: boolean;
     preset?: { id: string; label: string; dpi: number; winSpeed?: number };
@@ -196,6 +202,8 @@ interface KaonaWheelAPI {
   signOutKaonaAccount: () => Promise<{ ok: boolean; state?: KaonaAccountState }>;
   syncKaonaCloudNow: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   grantKaonaSyncConsent: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
+  listBluetoothDevices: () => Promise<BluetoothDeviceInfo[]>;
+  connectBluetoothDevice: (payload: { deviceId?: string; deviceName?: string }) => Promise<{ ok: boolean; deviceName?: string }>;
   onEvent: <T = unknown>(channel: string, listener: (payload: T) => void) => () => void;
 }
 
@@ -344,6 +352,7 @@ export const wheelBridge: KaonaWheelAPI =
         jogStep: () => {},
         setLogiLinuxDpi: async () => ({ ok: true, dpi: 1600 }),
         setMouseDpiPreset: async () => ({ ok: true }),
+        setCustomMouseDpi: async (payload) => ({ ok: true, dpi: payload.dpi, label: payload.label }),
         cycleMouseDpiPreset: async () => ({ ok: true }),
         setScreenBrightness: () => {},
         mediaControl: async () => ({ ok: true }),
@@ -553,5 +562,7 @@ export const wheelBridge: KaonaWheelAPI =
         signOutKaonaAccount: async () => ({ ok: true }),
         syncKaonaCloudNow: async () => ({ ok: false }),
         grantKaonaSyncConsent: async () => ({ ok: false }),
+        listBluetoothDevices: async () => [],
+        connectBluetoothDevice: async () => ({ ok: false }),
         onEvent: () => () => {},
       };

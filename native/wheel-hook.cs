@@ -21,6 +21,11 @@ using System.Web.Script.Serialization;
 #if ENABLE_SMTC
 using Windows.Media.Control;
 #endif
+#if ENABLE_BLUETOOTH
+using Windows.Devices.Bluetooth;
+using Windows.Devices.Bluetooth.Rfcomm;
+using Windows.Devices.Enumeration;
+#endif
 
 [assembly: AssemblyTitle("Kaona Wheel")]
 [assembly: AssemblyDescription("Kaona Wheel")]
@@ -1733,6 +1738,49 @@ namespace KaonaWheelNative
                             {
                                 { "ev", "audio_devices" },
                                 { "reqId", reqId },
+                                { "outputs", CoreAudioHelper.ListEndpoints(0) },
+                                { "inputs", CoreAudioHelper.ListEndpoints(1) }
+                            });
+                        });
+                    }
+                    break;
+
+                case "list_bluetooth_devices":
+                    {
+                        string reqId = GetStr(cmd, "reqId");
+                        ThreadPool.QueueUserWorkItem(_ =>
+                        {
+                            var devs = BluetoothHelper.ListPairedDevices();
+                            Emit(new Dictionary<string, object>
+                            {
+                                { "ev", "bluetooth_devices" },
+                                { "reqId", reqId },
+                                { "devices", devs }
+                            });
+                        });
+                    }
+                    break;
+
+                case "connect_bluetooth_device":
+                    {
+                        string reqId = GetStr(cmd, "reqId");
+                        string devId = GetStr(cmd, "deviceId");
+                        string devName = GetStr(cmd, "deviceName");
+                        ThreadPool.QueueUserWorkItem(_ =>
+                        {
+                            string connectedName;
+                            bool ok = BluetoothHelper.ConnectDevice(devId, devName, out connectedName);
+                            Emit(new Dictionary<string, object>
+                            {
+                                { "ev", "bluetooth_device_connected" },
+                                { "reqId", reqId },
+                                { "ok", ok },
+                                { "deviceId", devId },
+                                { "deviceName", connectedName ?? devName }
+                            });
+                            Emit(new Dictionary<string, object>
+                            {
+                                { "ev", "audio_devices" },
                                 { "outputs", CoreAudioHelper.ListEndpoints(0) },
                                 { "inputs", CoreAudioHelper.ListEndpoints(1) }
                             });
@@ -3578,8 +3626,8 @@ namespace KaonaWheelNative
             Emit(fallbackMedia);
         }
 
-#if ENABLE_SMTC
-        private static T WaitWinRtOperation<T>(Windows.Foundation.IAsyncOperation<T> op, int timeoutMs)
+#if ENABLE_SMTC || ENABLE_BLUETOOTH
+        internal static T WaitWinRtOperation<T>(Windows.Foundation.IAsyncOperation<T> op, int timeoutMs)
         {
             if (op == null) return default(T);
             Stopwatch sw = Stopwatch.StartNew();
@@ -3594,6 +3642,126 @@ namespace KaonaWheelNative
             return default(T);
         }
 #endif
+
+    internal static class BluetoothHelper
+    {
+        public static List<Dictionary<string, object>> ListPairedDevices()
+        {
+            var list = new List<Dictionary<string, object>>();
+#if ENABLE_BLUETOOTH
+            try
+            {
+                string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
+                var devices = Program.WaitWinRtOperation(DeviceInformation.FindAllAsync(selector), 2500);
+                if (devices != null)
+                {
+                    foreach (var dev in devices)
+                    {
+                        if (dev == null || string.IsNullOrEmpty(dev.Name)) continue;
+                        bool isConnected = false;
+                        string addrHex = "";
+                        try
+                        {
+                            var bt = Program.WaitWinRtOperation(BluetoothDevice.FromIdAsync(dev.Id), 1200);
+                            if (bt != null)
+                            {
+                                isConnected = bt.ConnectionStatus == BluetoothConnectionStatus.Connected;
+                                addrHex = bt.BluetoothAddress.ToString("X12");
+                            }
+                        }
+                        catch { }
+                        bool isAudio = dev.Name.IndexOf("Bose", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("AirPods", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("Headphone", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("Casque", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("Speaker", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("Enceinte", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("Audio", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       dev.Name.IndexOf("Shokz", StringComparison.OrdinalIgnoreCase) >= 0;
+                        list.Add(new Dictionary<string, object>
+                        {
+                            { "id", dev.Id },
+                            { "name", dev.Name },
+                            { "address", addrHex },
+                            { "connected", isConnected },
+                            { "isAudio", isAudio }
+                        });
+                    }
+                }
+            }
+            catch { }
+#endif
+            return list;
+        }
+
+        public static bool ConnectDevice(string targetId, string targetName, out string connectedName)
+        {
+            connectedName = targetName;
+#if ENABLE_BLUETOOTH
+            try
+            {
+                string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
+                var devices = Program.WaitWinRtOperation(DeviceInformation.FindAllAsync(selector), 2500);
+                DeviceInformation targetDev = null;
+                if (devices != null)
+                {
+                    foreach (var dev in devices)
+                    {
+                        if (dev == null) continue;
+                        if (!string.IsNullOrEmpty(targetId) && dev.Id == targetId)
+                        {
+                            targetDev = dev;
+                            break;
+                        }
+                        if (!string.IsNullOrEmpty(targetName) && dev.Name.IndexOf(targetName, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            targetDev = dev;
+                            break;
+                        }
+                    }
+                }
+
+                if (targetDev != null)
+                {
+                    connectedName = targetDev.Name;
+                    try
+                    {
+                        var bt = Program.WaitWinRtOperation(BluetoothDevice.FromIdAsync(targetDev.Id), 3000);
+                        if (bt != null)
+                        {
+                            Program.WaitWinRtOperation(bt.GetRfcommServicesAsync(BluetoothCacheMode.Uncached), 4000);
+                        }
+                    }
+                    catch { }
+                }
+
+                // Switch default audio output to the headset
+                string searchKey = !string.IsNullOrEmpty(connectedName) ? connectedName : targetName;
+                if (!string.IsNullOrEmpty(searchKey))
+                {
+                    var allOuts = CoreAudioHelper.ListEndpoints(0, 0xF);
+                    foreach (var outDev in allOuts)
+                    {
+                        string n = (outDev["name"] as string) ?? "";
+                        string id = (outDev["id"] as string) ?? "";
+                        if (n.IndexOf(searchKey, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            CoreAudioHelper.SetDefaultDevice(id);
+                            return true;
+                        }
+                    }
+                }
+                return targetDev != null;
+            }
+            catch
+            {
+                return false;
+            }
+#else
+            return false;
+#endif
+        }
+    }
 
         // ─── Screen Pixel Eyedropper ───────────────────────────────────────────────
 
@@ -4270,7 +4438,7 @@ namespace KaonaWheelNative
             return "Périphérique Audio";
         }
 
-        public static List<Dictionary<string, object>> ListEndpoints(int dataFlow)
+        public static List<Dictionary<string, object>> ListEndpoints(int dataFlow, int dwStateMask = 1)
         {
             var list = new List<Dictionary<string, object>>();
             try
@@ -4288,7 +4456,7 @@ namespace KaonaWheelNative
                 }
 
                 IMMDeviceCollection coll;
-                if (enumerator.EnumAudioEndpoints(dataFlow, 1 /* DEVICE_STATE_ACTIVE */, out coll) == 0 && coll != null)
+                if (enumerator.EnumAudioEndpoints(dataFlow, dwStateMask, out coll) == 0 && coll != null)
                 {
                     uint count;
                     if (coll.GetCount(out count) == 0)

@@ -1890,6 +1890,34 @@ func handleCommand(_ obj: [String: Any]) {
         let (outs, ins) = listCoreAudioDevices()
         emit(["ev": "audio_devices", "outputs": outs, "inputs": ins, "reqId": reqId])
 
+    case "list_bluetooth_devices":
+        let (outs, _) = listCoreAudioDevices()
+        let audioDevs = outs.map { [
+            "id": $0["id"] ?? "",
+            "name": $0["name"] ?? "",
+            "connected": ($0["isDefault"] as? Bool) ?? false,
+            "isAudio": true
+        ] }
+        emit(["ev": "bluetooth_devices", "devices": audioDevs, "reqId": reqId])
+
+    case "connect_bluetooth_device":
+        let devId = (obj["deviceId"] as? String) ?? ""
+        let devName = (obj["deviceName"] as? String) ?? ""
+        let (outs, _) = listCoreAudioDevices()
+        var targetId = devId
+        if targetId.isEmpty && !devName.isEmpty {
+            for d in outs {
+                if let name = d["name"] as? String, name.localizedCaseInsensitiveContains(devName) {
+                    targetId = (d["id"] as? String) ?? ""
+                    break
+                }
+            }
+        }
+        let ok = !targetId.isEmpty ? setCoreAudioDefaultDevice(deviceIdStr: targetId, flow: "render") : false
+        let (refreshedOuts, refreshedIns) = listCoreAudioDevices()
+        emit(["ev": "bluetooth_device_connected", "ok": ok, "deviceId": targetId, "deviceName": devName, "reqId": reqId])
+        emit(["ev": "audio_devices", "outputs": refreshedOuts, "inputs": refreshedIns])
+
     case "set_audio_device", "set_default_audio_device":
         let devId = (obj["deviceId"] as? String) ?? ""
         let flow = (obj["flow"] as? String) ?? "render"

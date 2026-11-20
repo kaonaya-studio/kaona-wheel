@@ -84,6 +84,7 @@ export function buildNativeDaemon() {
   const winMediaWinmd = "C:\\Windows\\System32\\WinMetadata\\Windows.Media.winmd";
   const winFoundWinmd = "C:\\Windows\\System32\\WinMetadata\\Windows.Foundation.winmd";
   const winStorageWinmd = "C:\\Windows\\System32\\WinMetadata\\Windows.Storage.winmd";
+  const winDevicesWinmd = "C:\\Windows\\System32\\WinMetadata\\Windows.Devices.winmd";
   const iconIco = path.join(root, "build", "icon.ico");
 
   const tmpExe = path.join(root, "native", "wheel-hook.tmp.exe");
@@ -110,12 +111,14 @@ export function buildNativeDaemon() {
   ) {
     try {
       const hasWinStorage = fs.existsSync(winStorageWinmd);
+      const hasWinDevices = fs.existsSync(winDevicesWinmd);
       execFileSync(
         csc,
         [
           ...baseArgs,
           "/define:ENABLE_SMTC",
           ...(hasWinStorage ? ["/define:ENABLE_SMTC_THUMB", `/r:${winStorageWinmd}`] : []),
+          ...(hasWinDevices ? ["/define:ENABLE_BLUETOOTH", `/r:${winDevicesWinmd}`] : []),
           `/r:${sysRuntimeDll}`,
           `/r:${winrtDll}`,
           `/r:${winMediaWinmd}`,
@@ -155,7 +158,7 @@ export function buildNativeDaemon() {
   } catch {}
 
   console.log(
-    `[native:build] ✓ wheel-hook.exe compilé avec succès (${compiledWithSmtc ? "Win32 + CoreAudio + WinRT SMTC" : "Win32 + CoreAudio"}).`
+    `[native:build] ✓ wheel-hook.exe compilé avec succès (${compiledWithSmtc ? "Win32 + CoreAudio + WinRT SMTC & Bluetooth" : "Win32 + CoreAudio"}).`
   );
 }
 

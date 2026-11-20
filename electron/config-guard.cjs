@@ -89,7 +89,18 @@ const ACTION_FIELDS = {
   tool_open: { tool: ident },
   kaona_bridge: { appId: ident },
   open_studio: { tab: ident },
-  mouse_dpi: { operation: ident, presetId: S(120) },
+  mouse_dpi: {
+    operation: ident,
+    presetId: S(120),
+    customDpi: num,
+    customLabel: S(80),
+    customWinSpeed: num,
+  },
+  bluetooth_device: {
+    operation: ident,
+    deviceId: S(400),
+    deviceName: S(200),
+  },
   sub_wheel: {},
   system_passthrough: {},
 };

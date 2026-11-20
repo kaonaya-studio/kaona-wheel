@@ -3,6 +3,7 @@ import { safeIconSrc } from "../core/safeImage";
 import type {
   ArcSliderKind,
   AudioDevicesState,
+  BluetoothDeviceInfo,
   DynamicSubFanKind,
   InstalledAppEntry,
   KaonaEcosystemApp,
@@ -98,6 +99,8 @@ function detectCategoryForAction(action: WheelAction): ActionCategoryId {
     case "file_quick_action":
       return "capture";
     case "scene":
+    case "mouse_dpi":
+    case "bluetooth_device":
       return "system";
     case "kaona_speech":
       return "speech";
@@ -142,19 +145,33 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
       : "app"
   );
   const [audioDevices, setAudioDevices] = useState<AudioDevicesState>({ outputs: [], inputs: [] });
+  const [bluetoothDevices, setBluetoothDevices] = useState<BluetoothDeviceInfo[]>([]);
+  const [refreshingBluetooth, setRefreshingBluetooth] = useState(false);
   const [fanSearch, setFanSearch] = useState("");
+
+  const loadBluetooth = () => {
+    setRefreshingBluetooth(true);
+    wheelBridge
+      .listBluetoothDevices()
+      .then((d) => {
+        if (Array.isArray(d)) setBluetoothDevices(d);
+      })
+      .catch(() => {})
+      .finally(() => setRefreshingBluetooth(false));
+  };
 
   // Sync category tab when user selects a different slice on the wheel
   useEffect(() => {
     setActiveCategory(detectCategoryForAction(slice.action));
   }, [slice.id, slice.action.type]);
 
-  // Preload audio endpoints & installed apps when needed
+  // Preload audio & bluetooth endpoints & installed apps when needed
   useEffect(() => {
     wheelBridge
       .listAudioDevices()
       .then((d) => setAudioDevices(d || { outputs: [], inputs: [] }))
       .catch(() => {});
+    loadBluetooth();
   }, []);
 
   useEffect(() => {
@@ -223,6 +240,10 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
       matchesTokens(`${d.name} audio sortie micro casque enceinte`)
     );
 
+    const bluetoothHits = bluetoothDevices.filter((d) =>
+      matchesTokens(`${d.name} bluetooth sans fil casque ecouteurs bose`)
+    );
+
     const appHits = installedApps
       .filter((a) => matchesTokens(`${a.name} ${a.exeName} application lancer ouvrir`))
       .slice(0, 8);
@@ -231,10 +252,16 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
       catalogHits,
       macroHits,
       audioHits,
+      bluetoothHits,
       appHits,
-      total: catalogHits.length + macroHits.length + audioHits.length + appHits.length,
+      total:
+        catalogHits.length +
+        macroHits.length +
+        audioHits.length +
+        bluetoothHits.length +
+        appHits.length,
     };
-  }, [searchQuery, macros, audioDevices, installedApps]);
+  }, [searchQuery, macros, audioDevices, bluetoothDevices, installedApps]);
 
   const categoryItems = useMemo(
     () => ACTION_CATALOG.filter((it) => it.category === activeCategory),
@@ -269,8 +296,20 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
     );
   };
 
-  const isActionSelected = (candidate: WheelAction) =>
-    JSON.stringify(slice.action) === JSON.stringify(candidate);
+  const isActionSelected = (candidate: WheelAction) => {
+    if (slice.action.type !== candidate.type) return false;
+    if (slice.action.type === "mouse_dpi" && candidate.type === "mouse_dpi") {
+      if (slice.action.operation !== candidate.operation) return false;
+      if (slice.action.operation === "set_preset") return slice.action.presetId === candidate.presetId;
+      if (slice.action.operation === "set_custom") return slice.action.customDpi === candidate.customDpi;
+      return true;
+    }
+    if (slice.action.type === "bluetooth_device" && candidate.type === "bluetooth_device") {
+      if (candidate.deviceName === "Bose") return /bose/i.test(slice.action.deviceName || "");
+      return slice.action.deviceName === candidate.deviceName;
+    }
+    return JSON.stringify(slice.action) === JSON.stringify(candidate);
+  };
 
   const filteredIcons = ICON_NAMES.filter((n) =>
     n.toLowerCase().includes(iconFilter.trim().toLowerCase())
@@ -546,6 +585,48 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                       name={dev.flow === "capture" ? "Mic" : "Headphones"}
                       size={14}
                       className="text-[var(--k-accent)] shrink-0"
+                    />
+                    <span className="text-xs text-[var(--k-fg)] truncate">{dev.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {globalSearchResults.bluetoothHits.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-[var(--k-line)]">
+              <div className="text-[10.5px] font-medium text-[var(--k-dim)]">
+                Appareils Bluetooth détectés (connexion directe sans passer par Windows)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {globalSearchResults.bluetoothHits.map((dev) => (
+                  <button
+                    key={dev.id}
+                    type="button"
+                    onClick={() => {
+                      applyDirectAction(
+                        {
+                          type: "bluetooth_device",
+                          operation: "connect",
+                          deviceId: dev.id,
+                          deviceName: dev.name,
+                        },
+                        {
+                          label: dev.name.slice(0, 18),
+                          subtitle: "Bluetooth Direct",
+                          icon: /bose|headphone|casque|airpod/i.test(dev.name)
+                            ? "Headphones"
+                            : "Bluetooth",
+                        }
+                      );
+                      setSearchQuery("");
+                    }}
+                    className="flex items-center gap-2.5 p-2 rounded-xl bg-[var(--k-bg)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-left cursor-pointer"
+                  >
+                    <KaonaIcon
+                      name={/bose|headphone|casque|airpod/i.test(dev.name) ? "Headphones" : "Bluetooth"}
+                      size={14}
+                      className="text-sky-400 shrink-0"
                     />
                     <span className="text-xs text-[var(--k-fg)] truncate">{dev.name}</span>
                   </button>
@@ -924,6 +1005,341 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                   </div>
                 </div>
               )}
+
+            {/* Extra Direct Bluetooth Endpoints & DPI Controls inside "system" category */}
+            {activeCategory === "system" && (
+              <div className="pt-2.5 border-t border-[var(--k-line)] space-y-3">
+                {/* Bluetooth direct section */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-[var(--k-muted)] flex items-center gap-1.5">
+                      <KaonaIcon name="Bluetooth" size={12} className="text-sky-400" />
+                      Appareils Bluetooth appairés (connexion directe 1 geste) :
+                    </span>
+                    <button
+                      type="button"
+                      onClick={loadBluetooth}
+                      disabled={refreshingBluetooth}
+                      className="text-[10.5px] text-[var(--k-dim)] hover:text-[var(--k-fg)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <KaonaIcon
+                        name="RefreshCw"
+                        size={10}
+                        className={refreshingBluetooth ? "animate-spin" : ""}
+                      />
+                      <span>Actualiser</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {/* Quick Bose Preset button */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyDirectAction(
+                          { type: "bluetooth_device", operation: "connect", deviceName: "Bose" },
+                          { label: "Casque Bose", subtitle: "Bluetooth Direct", icon: "Headphones" }
+                        )
+                      }
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                        slice.action.type === "bluetooth_device" && /bose/i.test(slice.action.deviceName || "")
+                          ? "k-btn-accent"
+                          : "bg-[var(--k-bg)] border-[var(--k-line)] text-[var(--k-fg)] hover:bg-[var(--k-panel-2)]"
+                      }`}
+                    >
+                      <KaonaIcon name="Headphones" size={13} className="text-sky-400" />
+                      <span className="font-semibold">Casque Bose (Prioritaire)</span>
+                    </button>
+
+                    {bluetoothDevices.map((dev) => (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        onClick={() =>
+                          applyDirectAction(
+                            {
+                              type: "bluetooth_device",
+                              operation: "connect",
+                              deviceId: dev.id,
+                              deviceName: dev.name,
+                            },
+                            {
+                              label: dev.name.slice(0, 18),
+                              subtitle: "Bluetooth Direct",
+                              icon: /bose|headphone|casque|airpods|buds|wh-|qc/i.test(dev.name)
+                                ? "Headphones"
+                                : "Bluetooth",
+                            }
+                          )
+                        }
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                          slice.action.type === "bluetooth_device" &&
+                          (slice.action.deviceId === dev.id || slice.action.deviceName === dev.name)
+                            ? "k-btn-accent"
+                            : "bg-[var(--k-bg)] border-[var(--k-line)] text-[var(--k-muted)] hover:bg-[var(--k-panel-2)]"
+                        }`}
+                      >
+                        <KaonaIcon
+                          name={
+                            /bose|headphone|casque|airpods|buds|wh-|qc/i.test(dev.name)
+                              ? "Headphones"
+                              : "Bluetooth"
+                          }
+                          size={12}
+                        />
+                        <span className="truncate max-w-[160px]">{dev.name}</span>
+                        {dev.connected && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* If slice.action is bluetooth_device, show targeted device name & test connection */}
+                {slice.action.type === "bluetooth_device" && (
+                  <div className="p-2.5 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-[var(--k-fg)]">
+                        Nom ou identifiant de l'appareil Bluetooth ciblé :
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          wheelBridge.connectBluetoothDevice({
+                            deviceName: slice.action.type === "bluetooth_device" ? slice.action.deviceName : "Bose",
+                            deviceId: slice.action.type === "bluetooth_device" ? slice.action.deviceId : undefined,
+                          })
+                        }
+                        className="px-2 py-0.5 rounded text-[10.5px] bg-[var(--k-panel-2)] hover:bg-[var(--k-accent)] hover:text-black text-[var(--k-fg)] transition cursor-pointer"
+                      >
+                        Tester la connexion
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={slice.action.deviceName || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange({
+                          ...slice,
+                          action: {
+                            type: "bluetooth_device",
+                            operation: "connect",
+                            deviceName: val,
+                            deviceId: slice.action.type === "bluetooth_device" ? slice.action.deviceId : undefined,
+                          },
+                        });
+                      }}
+                      placeholder="Ex: Bose, WH-1000XM4, AirPods Pro..."
+                      className="w-full h-8 px-3 rounded-lg bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {/* Mouse DPI custom action config */}
+                {slice.action.type === "mouse_dpi" && (
+                  <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[var(--k-fg)] flex items-center gap-1.5">
+                        <KaonaIcon name="Gauge" size={13} className="text-[var(--k-accent)]" />
+                        Configuration Action Sensibilité Souris (DPI)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const action = slice.action;
+                          if (action.type !== "mouse_dpi") return;
+                          if (action.operation === "set_custom" && action.customDpi) {
+                            wheelBridge.setCustomMouseDpi({
+                              dpi: action.customDpi,
+                              label: action.customLabel,
+                              winSpeed: action.customWinSpeed,
+                            });
+                          } else if (action.operation === "set_preset" && action.presetId) {
+                            wheelBridge.setMouseDpiPreset(action.presetId);
+                          } else {
+                            wheelBridge.cycleMouseDpiPreset();
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded text-[11px] bg-[var(--k-panel-2)] hover:bg-[var(--k-accent)] hover:text-black text-[var(--k-fg)] transition cursor-pointer"
+                      >
+                        Tester ce DPI maintenant
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { op: "set_custom" as const, label: "DPI Précis", desc: "Valeur directe" },
+                        { op: "set_preset" as const, label: "Profil prédéfini", desc: "Mon DPI / Invité" },
+                        { op: "cycle" as const, label: "Cycler les profils", desc: "Rotation N modes" },
+                      ].map((m) => (
+                        <button
+                          key={m.op}
+                          type="button"
+                          onClick={() => {
+                            const curDpi = slice.action.type === "mouse_dpi" ? slice.action.customDpi || 1500 : 1500;
+                            onChange({
+                              ...slice,
+                              label:
+                                m.op === "set_custom"
+                                  ? `${curDpi} DPI`
+                                  : m.op === "set_preset"
+                                  ? "Mon DPI"
+                                  : "Mode DPI",
+                              subtitle:
+                                m.op === "set_custom"
+                                  ? "Sensibilité sur mesure"
+                                  : m.op === "set_preset"
+                                  ? "Profil souris"
+                                  : "Cycler sensibilité",
+                              action: {
+                                type: "mouse_dpi",
+                                operation: m.op,
+                                customDpi: m.op === "set_custom" ? curDpi : undefined,
+                                customLabel: m.op === "set_custom" ? `${curDpi} DPI` : undefined,
+                                presetId: m.op === "set_preset" ? "dpi_personal" : undefined,
+                              },
+                            });
+                          }}
+                          className={`p-2 rounded-lg border text-left cursor-pointer transition ${
+                            slice.action.type === "mouse_dpi" && slice.action.operation === m.op
+                              ? "bg-[var(--k-panel-2)] border-[var(--k-accent)] text-[var(--k-fg)]"
+                              : "bg-[var(--k-bg)] border-[var(--k-line)] text-[var(--k-muted)] hover:bg-[var(--k-panel-2)]"
+                          }`}
+                        >
+                          <div className="text-[11.5px] font-semibold">{m.label}</div>
+                          <div className="text-[10px] text-[var(--k-dim)]">{m.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+
+                    {slice.action.type === "mouse_dpi" && slice.action.operation === "set_custom" && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-[var(--k-dim)] shrink-0">Valeur DPI :</span>
+                          <input
+                            type="range"
+                            min={400}
+                            max={6400}
+                            step={100}
+                            value={slice.action.customDpi || 1500}
+                            onChange={(e) => {
+                              const nextDpi = Number(e.target.value);
+                              onChange({
+                                ...slice,
+                                label: `${nextDpi} DPI`,
+                                action: {
+                                  ...slice.action,
+                                  type: "mouse_dpi",
+                                  operation: "set_custom",
+                                  customDpi: nextDpi,
+                                  customLabel: `${nextDpi} DPI`,
+                                },
+                              });
+                            }}
+                            className="flex-1"
+                          />
+                          <input
+                            type="number"
+                            min={200}
+                            max={16000}
+                            step={50}
+                            value={slice.action.customDpi || 1500}
+                            onChange={(e) => {
+                              const nextDpi = Math.max(200, Math.min(16000, Number(e.target.value) || 1200));
+                              onChange({
+                                ...slice,
+                                label: `${nextDpi} DPI`,
+                                action: {
+                                  ...slice.action,
+                                  type: "mouse_dpi",
+                                  operation: "set_custom",
+                                  customDpi: nextDpi,
+                                  customLabel: `${nextDpi} DPI`,
+                                },
+                              });
+                            }}
+                            className="w-20 px-2 py-1 rounded bg-[var(--k-bg)] border border-[var(--k-line)] text-xs font-mono text-[var(--k-fg)] text-right"
+                          />
+                          <span className="text-xs font-mono text-[var(--k-fg)]">DPI</span>
+                        </div>
+
+                        {/* Quick DPI values presets pills */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] text-[var(--k-dim)]">Préréglages :</span>
+                          {[800, 1200, 1500, 2000, 2400, 3000, 4000].map((val) => (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => {
+                                onChange({
+                                  ...slice,
+                                  label: `${val} DPI`,
+                                  action: {
+                                    ...slice.action,
+                                    type: "mouse_dpi",
+                                    operation: "set_custom",
+                                    customDpi: val,
+                                    customLabel: `${val} DPI`,
+                                  },
+                                });
+                              }}
+                              className={`px-2 py-0.5 rounded text-[10.5px] font-mono cursor-pointer ${
+                                (slice.action as any).customDpi === val
+                                  ? "bg-[var(--k-accent)] text-black font-semibold"
+                                  : "bg-[var(--k-bg)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[var(--k-dim)]"
+                              }`}
+                            >
+                              {val}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {slice.action.type === "mouse_dpi" && slice.action.operation === "set_preset" && (
+                      <div className="space-y-1.5 pt-1">
+                        <span className="text-[11px] text-[var(--k-dim)]">Profil cible :</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { id: "dpi_personal", label: "Mon DPI Personnel", val: "1200 DPI" },
+                            { id: "dpi_guest_fast", label: "DPI Invité Rapide", val: "2800 DPI" },
+                            { id: "dpi_precision", label: "DPI Précision Retouche", val: "800 DPI" },
+                            { id: "dpi_turbo", label: "DPI Ultra Fast", val: "4800 DPI" },
+                          ].map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                onChange({
+                                  ...slice,
+                                  label: p.label,
+                                  subtitle: p.val,
+                                  action: {
+                                    type: "mouse_dpi",
+                                    operation: "set_preset",
+                                    presetId: p.id,
+                                  },
+                                });
+                              }}
+                              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                                slice.action.type === "mouse_dpi" && slice.action.presetId === p.id
+                                  ? "k-btn-accent"
+                                  : "bg-[var(--k-bg)] border-[var(--k-line)] text-[var(--k-muted)] hover:bg-[var(--k-panel-2)]"
+                              }`}
+                            >
+                              <span className="font-medium">{p.label}</span>
+                              <span className="text-[10px] font-mono opacity-70">{p.val}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Extra Installed Apps / Folder / URL Launcher inside "apps" category */}
             {activeCategory === "apps" && (

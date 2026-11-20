@@ -2753,6 +2753,13 @@ async function executeWheelAction(action, context = {}) {
     case "mouse_dpi": {
       setOverlayClosedState({ immediateHide: true });
       const op = action.operation || "cycle";
+      if (op === "set_custom") {
+        const dpi = Math.max(100, Math.min(16000, Math.round(Number(action.customDpi) || 1200)));
+        const speed = Math.max(1, Math.min(20, Math.round(Number(action.customWinSpeed) || dpiToWinSpeed(dpi))));
+        const label = action.customLabel || `${dpi} DPI`;
+        const applied = applyMouseDpiPreset({ id: "custom_" + dpi, label, dpi, winSpeed: speed }, true);
+        return { ok: !!applied, preset: applied };
+      }
       if (op === "set_preset" && action.presetId) {
         const list = getMouseDpiPresets();
         const found = list.find((p) => p.id === action.presetId) || list[0];
@@ -2765,6 +2772,25 @@ async function executeWheelAction(action, context = {}) {
       }
       const applied = cycleMouseDpiPreset(1);
       return { ok: !!applied, preset: applied };
+    }
+
+    case "bluetooth_device": {
+      setOverlayClosedState({ immediateHide: true });
+      const devName = action.deviceName || "Bose";
+      const devId = action.deviceId || "";
+      const resp = await requestFromDaemon(
+        { cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName },
+        4000
+      );
+      const isOk = resp && resp.ok !== false;
+      const connectedName = (resp && resp.deviceName) || devName;
+      broadcast("toast:notify", {
+        label: isOk
+          ? `${connectedName} · Connecté`
+          : `Connexion à ${connectedName}...`,
+        icon: "Headphones",
+      });
+      return { ok: isOk };
     }
 
     default:
@@ -5644,6 +5670,26 @@ function registerIpcHandlers() {
   ipcMain.handle("mouse:cycleDpiPreset", () => {
     const applied = cycleMouseDpiPreset(1);
     return { ok: !!applied, preset: applied };
+  });
+
+  ipcMain.handle("mouse:setCustomDpi", (_e, payload) => {
+    const dpi = Math.max(100, Math.min(16000, Math.round(Number(payload && payload.dpi) || 1200)));
+    const speed = Math.max(1, Math.min(20, Math.round(Number(payload && payload.winSpeed) || dpiToWinSpeed(dpi))));
+    const label = (payload && payload.label) || `${dpi} DPI`;
+    const applied = applyMouseDpiPreset({ id: "custom_" + dpi, label, dpi, winSpeed: speed }, true);
+    return { ok: !!applied, preset: applied };
+  });
+
+  ipcMain.handle("bluetooth:listDevices", async () => {
+    const resp = await requestFromDaemon({ cmd: "list_bluetooth_devices" }, 2500);
+    return resp && Array.isArray(resp.devices) ? resp.devices : [];
+  });
+
+  ipcMain.handle("bluetooth:connectDevice", async (_e, payload) => {
+    const devId = (payload && payload.deviceId) || "";
+    const devName = (payload && payload.deviceName) || "Bose";
+    const resp = await requestFromDaemon({ cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName }, 4000);
+    return { ok: !!(resp && resp.ok !== false), deviceName: (resp && resp.deviceName) || devName };
   });
 
   ipcMain.on("display:setBrightness", (_e, brightness) => {
