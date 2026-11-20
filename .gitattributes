@@ -1,0 +1,20 @@
+# Text files are stored with LF in the repository.
+* text=auto
+
+# Scripts run on macOS and Linux: always LF, even in a Windows checkout.
+*.sh text eol=lf
+*.py text eol=lf
+*.swift text eol=lf
+
+# Windows-only scripts keep CRLF.
+*.vbs text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets.
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+*.exe binary
