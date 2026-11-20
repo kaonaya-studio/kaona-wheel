@@ -408,7 +408,7 @@ SectionEnd
         force: true,
       });
       // Sync entire Electron runtime (V8 snapshots, DLLs, icudtl, locales) + app.asar
-      fs.cpSync(outDir, installedRootDir, { recursive: true, force: true });
+      fs.cpSync(unpackedDir, installedRootDir, { recursive: true, force: true });
       console.log("✓ Synchronisé (ASAR + Runtime Electron) avec l’installation locale :", installedRootDir);
     }
   } catch (syncErr) {
