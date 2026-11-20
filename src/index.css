@@ -1,0 +1,618 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Kaona Inter";
+  src: url("./fonts/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Kaona Inter";
+  src: url("./fonts/inter-latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Kaona Wheel Design System — Monochrome + 1 Accent (--k-accent),
+   Zero-Banding 10-Stop Cosine Living Cover + 128x128 TPDF Dither (--k-dither-url)
+   8 Visual Themes: glass | amber | oled | violet | emerald | rose | cobalt | frost
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root,
+html[data-theme="glass"] {
+  --k-bg: #080b10;
+  --k-bg-2: rgba(15, 20, 28, 0.72);
+  --k-surface: rgba(18, 24, 34, 0.84);
+  --k-panel: rgba(255, 255, 255, 0.045);
+  --k-panel-2: rgba(255, 255, 255, 0.08);
+  --k-line: rgba(255, 255, 255, 0.08);
+  --k-line-strong: rgba(255, 255, 255, 0.15);
+  --k-fg: #f3f6f8;
+  --k-muted: rgba(243, 246, 248, 0.72);
+  --k-dim: rgba(243, 246, 248, 0.48);
+  --k-accent: #5eead4;
+  --k-accent-strong: #2aa6a0;
+  --k-accent-rgb: 94, 234, 212;
+  --k-lc-0: 42, 166, 160;
+  --k-lc-1: 56, 138, 178;
+  --k-lc-2: 74, 196, 182;
+  --k-lc-strength: 0.22;
+  --k-wheel-bg: rgba(11, 15, 22, 0.84);
+  --k-wheel-slice: rgba(255, 255, 255, 0.045);
+  --k-wheel-slice-hover: rgba(94, 234, 212, 0.18);
+  --k-wheel-hub: rgba(9, 13, 19, 0.92);
+  --k-font: "Kaona Inter", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --k-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+
+/* 2. Or Ambré */
+html[data-theme="amber"] {
+  --k-bg: #110e0a;
+  --k-bg-2: rgba(26, 20, 14, 0.78);
+  --k-surface: rgba(28, 22, 16, 0.9);
+  --k-panel: rgba(255, 242, 224, 0.045);
+  --k-panel-2: rgba(255, 242, 224, 0.085);
+  --k-line: rgba(255, 236, 210, 0.085);
+  --k-line-strong: rgba(255, 236, 210, 0.16);
+  --k-fg: #faf4ec;
+  --k-muted: rgba(250, 244, 236, 0.72);
+  --k-dim: rgba(250, 244, 236, 0.46);
+  --k-accent: #f5b971;
+  --k-accent-strong: #d98a3c;
+  --k-accent-rgb: 245, 185, 113;
+  --k-lc-0: 217, 138, 60;
+  --k-lc-1: 178, 98, 52;
+  --k-lc-2: 245, 185, 113;
+  --k-lc-strength: 0.21;
+  --k-wheel-bg: rgba(20, 15, 11, 0.88);
+  --k-wheel-slice: rgba(255, 240, 220, 0.05);
+  --k-wheel-slice-hover: rgba(245, 185, 113, 0.2);
+  --k-wheel-hub: rgba(16, 12, 9, 0.94);
+  color-scheme: dark;
+}
+
+/* 3. OLED Noir Absolu */
+html[data-theme="oled"] {
+  --k-bg: #000000;
+  --k-bg-2: #050608;
+  --k-surface: rgba(8, 10, 14, 0.96);
+  --k-panel: rgba(255, 255, 255, 0.035);
+  --k-panel-2: rgba(255, 255, 255, 0.07);
+  --k-line: rgba(255, 255, 255, 0.08);
+  --k-line-strong: rgba(255, 255, 255, 0.15);
+  --k-fg: #f5f7fa;
+  --k-muted: rgba(245, 247, 250, 0.7);
+  --k-dim: rgba(245, 247, 250, 0.44);
+  --k-accent: #5eead4;
+  --k-accent-strong: #2aa6a0;
+  --k-accent-rgb: 94, 234, 212;
+  --k-lc-0: 42, 166, 160;
+  --k-lc-1: 30, 115, 128;
+  --k-lc-2: 64, 190, 175;
+  --k-lc-strength: 0.12;
+  --k-wheel-bg: rgba(0, 0, 0, 0.94);
+  --k-wheel-slice: rgba(255, 255, 255, 0.04);
+  --k-wheel-slice-hover: rgba(94, 234, 212, 0.19);
+  --k-wheel-hub: rgba(0, 0, 0, 0.98);
+  color-scheme: dark;
+}
+
+/* 4. Violet Améthyste */
+html[data-theme="violet"] {
+  --k-bg: #0e0b16;
+  --k-bg-2: rgba(23, 18, 36, 0.78);
+  --k-surface: rgba(24, 19, 38, 0.9);
+  --k-panel: rgba(216, 198, 255, 0.05);
+  --k-panel-2: rgba(216, 198, 255, 0.095);
+  --k-line: rgba(216, 198, 255, 0.09);
+  --k-line-strong: rgba(216, 198, 255, 0.17);
+  --k-fg: #f6f3ff;
+  --k-muted: rgba(246, 243, 255, 0.73);
+  --k-dim: rgba(246, 243, 255, 0.47);
+  --k-accent: #c4a8ff;
+  --k-accent-strong: #946ef0;
+  --k-accent-rgb: 196, 168, 255;
+  --k-lc-0: 148, 110, 240;
+  --k-lc-1: 108, 82, 196;
+  --k-lc-2: 196, 168, 255;
+  --k-lc-strength: 0.22;
+  --k-wheel-bg: rgba(16, 12, 27, 0.88);
+  --k-wheel-slice: rgba(216, 198, 255, 0.055);
+  --k-wheel-slice-hover: rgba(196, 168, 255, 0.21);
+  --k-wheel-hub: rgba(13, 10, 22, 0.94);
+  color-scheme: dark;
+}
+
+/* 5. Émeraude Studio */
+html[data-theme="emerald"] {
+  --k-bg: #07110e;
+  --k-bg-2: rgba(12, 24, 20, 0.78);
+  --k-surface: rgba(14, 28, 23, 0.9);
+  --k-panel: rgba(210, 255, 236, 0.045);
+  --k-panel-2: rgba(210, 255, 236, 0.085);
+  --k-line: rgba(210, 255, 236, 0.085);
+  --k-line-strong: rgba(210, 255, 236, 0.16);
+  --k-fg: #f1fbf6;
+  --k-muted: rgba(241, 251, 246, 0.73);
+  --k-dim: rgba(241, 251, 246, 0.47);
+  --k-accent: #34d399;
+  --k-accent-strong: #10b981;
+  --k-accent-rgb: 52, 211, 153;
+  --k-lc-0: 16, 185, 129;
+  --k-lc-1: 20, 130, 110;
+  --k-lc-2: 52, 211, 153;
+  --k-lc-strength: 0.21;
+  --k-wheel-bg: rgba(9, 19, 15, 0.88);
+  --k-wheel-slice: rgba(210, 255, 236, 0.05);
+  --k-wheel-slice-hover: rgba(52, 211, 153, 0.2);
+  --k-wheel-hub: rgba(7, 15, 12, 0.94);
+  color-scheme: dark;
+}
+
+/* 6. Corail Sakura */
+html[data-theme="rose"] {
+  --k-bg: #130b0f;
+  --k-bg-2: rgba(28, 16, 22, 0.78);
+  --k-surface: rgba(31, 18, 25, 0.9);
+  --k-panel: rgba(255, 218, 232, 0.048);
+  --k-panel-2: rgba(255, 218, 232, 0.088);
+  --k-line: rgba(255, 218, 232, 0.088);
+  --k-line-strong: rgba(255, 218, 232, 0.165);
+  --k-fg: #fdf2f6;
+  --k-muted: rgba(253, 242, 246, 0.73);
+  --k-dim: rgba(253, 242, 246, 0.47);
+  --k-accent: #fb7185;
+  --k-accent-strong: #e11d48;
+  --k-accent-rgb: 251, 113, 133;
+  --k-lc-0: 225, 29, 72;
+  --k-lc-1: 168, 45, 98;
+  --k-lc-2: 251, 113, 133;
+  --k-lc-strength: 0.2;
+  --k-wheel-bg: rgba(22, 12, 17, 0.88);
+  --k-wheel-slice: rgba(255, 218, 232, 0.052);
+  --k-wheel-slice-hover: rgba(251, 113, 133, 0.2);
+  --k-wheel-hub: rgba(17, 9, 13, 0.94);
+  color-scheme: dark;
+}
+
+/* 7. Bleu Nuit Cobalt */
+html[data-theme="cobalt"] {
+  --k-bg: #080d18;
+  --k-bg-2: rgba(13, 21, 38, 0.78);
+  --k-surface: rgba(15, 24, 44, 0.9);
+  --k-panel: rgba(206, 226, 255, 0.048);
+  --k-panel-2: rgba(206, 226, 255, 0.088);
+  --k-line: rgba(206, 226, 255, 0.088);
+  --k-line-strong: rgba(206, 226, 255, 0.165);
+  --k-fg: #f1f6ff;
+  --k-muted: rgba(241, 246, 255, 0.73);
+  --k-dim: rgba(241, 246, 255, 0.47);
+  --k-accent: #60a5fa;
+  --k-accent-strong: #3b82f6;
+  --k-accent-rgb: 96, 165, 250;
+  --k-lc-0: 59, 130, 246;
+  --k-lc-1: 37, 99, 235;
+  --k-lc-2: 96, 165, 250;
+  --k-lc-strength: 0.22;
+  --k-wheel-bg: rgba(10, 16, 30, 0.88);
+  --k-wheel-slice: rgba(206, 226, 255, 0.052);
+  --k-wheel-slice-hover: rgba(96, 165, 250, 0.2);
+  --k-wheel-hub: rgba(8, 13, 24, 0.94);
+  color-scheme: dark;
+}
+
+/* 8. Clair Givré */
+html[data-theme="frost"] {
+  --k-bg: #eef2f6;
+  --k-bg-2: rgba(255, 255, 255, 0.75);
+  --k-surface: rgba(255, 255, 255, 0.92);
+  --k-panel: rgba(15, 23, 42, 0.04);
+  --k-panel-2: rgba(15, 23, 42, 0.075);
+  --k-line: rgba(15, 23, 42, 0.085);
+  --k-line-strong: rgba(15, 23, 42, 0.16);
+  --k-fg: #0f172a;
+  --k-muted: rgba(15, 23, 42, 0.72);
+  --k-dim: rgba(15, 23, 42, 0.48);
+  --k-accent: #0f8a84;
+  --k-accent-strong: #0c726d;
+  --k-accent-rgb: 15, 138, 132;
+  --k-lc-0: 42, 166, 160;
+  --k-lc-1: 94, 176, 210;
+  --k-lc-2: 72, 194, 178;
+  --k-lc-strength: 0.16;
+  --k-wheel-bg: rgba(246, 249, 252, 0.88);
+  --k-wheel-slice: rgba(15, 23, 42, 0.045);
+  --k-wheel-slice-hover: rgba(15, 138, 132, 0.16);
+  --k-wheel-hub: rgba(255, 255, 255, 0.95);
+  color-scheme: light;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+  body {
+    font-family: var(--k-font);
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+    background-color: transparent;
+    color: var(--k-fg);
+    overflow: hidden;
+  }
+}
+
+select option,
+select optgroup {
+  background-color: #11151d;
+  color: #f3f6f8;
+}
+html[data-theme="frost"] select option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--k-line-strong);
+  border-radius: 999px;
+}
+
+.app-drag-region {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ─── Living Cover (Zero-Banding: 10 Cosine Stops, NO filter:blur(), + TPDF 128x128 Dither) ─── */
+.living-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* Cosine falloff w(t) = 0.5 * (1 + cos(pi * t)) at t = 0, .11, .22, .33, .44, .56, .67, .78, .89, 1.0:
+   weights: 1.000, 0.970, 0.885, 0.755, 0.594, 0.406, 0.245, 0.115, 0.030, 0.000 */
+.living-cover__blob {
+  position: absolute;
+  will-change: transform;
+  animation: k-lc-drift 26s ease-in-out infinite alternate;
+}
+
+.living-cover__blob--0 {
+  width: 96vw;
+  height: 96vw;
+  left: -28vw;
+  top: -38vh;
+  background: radial-gradient(
+    closest-side at 50% 50%,
+    rgba(var(--k-lc-0), calc(1.000 * var(--k-lc-strength))) 0%,
+    rgba(var(--k-lc-0), calc(0.970 * var(--k-lc-strength))) 11%,
+    rgba(var(--k-lc-0), calc(0.885 * var(--k-lc-strength))) 22%,
+    rgba(var(--k-lc-0), calc(0.755 * var(--k-lc-strength))) 33%,
+    rgba(var(--k-lc-0), calc(0.594 * var(--k-lc-strength))) 44%,
+    rgba(var(--k-lc-0), calc(0.406 * var(--k-lc-strength))) 56%,
+    rgba(var(--k-lc-0), calc(0.245 * var(--k-lc-strength))) 67%,
+    rgba(var(--k-lc-0), calc(0.115 * var(--k-lc-strength))) 78%,
+    rgba(var(--k-lc-0), calc(0.030 * var(--k-lc-strength))) 89%,
+    rgba(var(--k-lc-0), 0) 100%
+  );
+}
+
+.living-cover__blob--1 {
+  width: 88vw;
+  height: 88vw;
+  right: -24vw;
+  top: -12vh;
+  animation-duration: 32s;
+  animation-delay: -9s;
+  background: radial-gradient(
+    closest-side at 50% 50%,
+    rgba(var(--k-lc-1), calc(0.850 * var(--k-lc-strength))) 0%,
+    rgba(var(--k-lc-1), calc(0.825 * var(--k-lc-strength))) 11%,
+    rgba(var(--k-lc-1), calc(0.752 * var(--k-lc-strength))) 22%,
+    rgba(var(--k-lc-1), calc(0.642 * var(--k-lc-strength))) 33%,
+    rgba(var(--k-lc-1), calc(0.505 * var(--k-lc-strength))) 44%,
+    rgba(var(--k-lc-1), calc(0.345 * var(--k-lc-strength))) 56%,
+    rgba(var(--k-lc-1), calc(0.208 * var(--k-lc-strength))) 67%,
+    rgba(var(--k-lc-1), calc(0.098 * var(--k-lc-strength))) 78%,
+    rgba(var(--k-lc-1), calc(0.025 * var(--k-lc-strength))) 89%,
+    rgba(var(--k-lc-1), 0) 100%
+  );
+}
+
+.living-cover__blob--2 {
+  width: 92vw;
+  height: 92vw;
+  left: 6vw;
+  bottom: -48vh;
+  animation-duration: 36s;
+  animation-delay: -17s;
+  background: radial-gradient(
+    closest-side at 50% 50%,
+    rgba(var(--k-lc-2), calc(0.780 * var(--k-lc-strength))) 0%,
+    rgba(var(--k-lc-2), calc(0.757 * var(--k-lc-strength))) 11%,
+    rgba(var(--k-lc-2), calc(0.690 * var(--k-lc-strength))) 22%,
+    rgba(var(--k-lc-2), calc(0.589 * var(--k-lc-strength))) 33%,
+    rgba(var(--k-lc-2), calc(0.463 * var(--k-lc-strength))) 44%,
+    rgba(var(--k-lc-2), calc(0.317 * var(--k-lc-strength))) 56%,
+    rgba(var(--k-lc-2), calc(0.191 * var(--k-lc-strength))) 67%,
+    rgba(var(--k-lc-2), calc(0.090 * var(--k-lc-strength))) 78%,
+    rgba(var(--k-lc-2), calc(0.023 * var(--k-lc-strength))) 89%,
+    rgba(var(--k-lc-2), 0) 100%
+  );
+}
+
+/* 128x128 TPDF Triangular Dither Layer — eliminates all 8-bit gradient quantization steps */
+.living-cover__dither {
+  position: absolute;
+  inset: 0;
+  background-image: var(--k-dither-url);
+  background-repeat: repeat;
+  background-size: 128px 128px;
+  mix-blend-mode: overlay;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+@keyframes k-lc-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(3.5vw, 4.5vh, 0) scale(1.06);
+  }
+}
+
+/* ─── Kaona Studio Shell & Custom Frameless Window Controls (.k-winbtns) ─── */
+.kaona-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 242px minmax(0, 1fr);
+  height: 100vh;
+  width: 100vw;
+  background-color: var(--k-bg);
+  color: var(--k-fg);
+  overflow: hidden;
+}
+
+.kaona__side {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 12px 14px;
+  border-right: 1px solid var(--k-line);
+  background: var(--k-bg-2);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.kaona__main {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Reserved top bar — drag region stops well before .k-winbtns so window buttons are 100% clickable */
+.kaona__topbar {
+  height: 46px;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 248px 0 28px;
+  border-bottom: 1px solid var(--k-line);
+}
+
+.kaona__topbar-drag {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  -webkit-app-region: drag;
+}
+
+.kaona__content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 28px 34px;
+}
+
+.k-winbar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 32px;
+  z-index: 200;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  -webkit-app-region: no-drag;
+}
+
+.k-winbtns {
+  display: flex;
+  align-items: center;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  background: var(--k-surface);
+  backdrop-filter: blur(16px);
+  border-bottom-left-radius: 11px;
+  border-left: 1px solid var(--k-line);
+  border-bottom: 1px solid var(--k-line);
+  overflow: hidden;
+}
+
+html[dir="rtl"] .kaona__topbar {
+  padding: 0 28px 0 248px;
+}
+
+html[dir="rtl"] .k-winbar {
+  right: auto;
+  left: 0;
+}
+
+html[dir="rtl"] .k-winbtns {
+  border-bottom-left-radius: 0;
+  border-left: 0;
+  border-bottom-right-radius: 11px;
+  border-right: 1px solid var(--k-line);
+}
+
+.k-winbtn {
+  width: 46px;
+  height: 31px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--k-muted);
+  background: transparent;
+  border: 0;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease;
+  cursor: pointer;
+}
+
+.k-winbtn:hover {
+  background: var(--k-panel-2);
+  color: var(--k-fg);
+}
+
+.k-winbtn--bug {
+  width: 40px;
+  height: 31px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--k-muted);
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--k-line);
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease;
+  cursor: pointer;
+}
+
+.k-winbtn--bug:hover,
+.k-winbtn--bug-active {
+  background: rgba(251, 113, 133, 0.14);
+  color: #fb7185;
+}
+
+.k-winbtn--settings {
+  width: 44px;
+  height: 31px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--k-muted);
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--k-line);
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease;
+  cursor: pointer;
+}
+
+.k-winbtn--settings:hover {
+  background: var(--k-panel-2);
+  color: var(--k-fg);
+}
+
+.k-winbtn--settings-active {
+  background: rgba(var(--k-accent-rgb), 0.14);
+  color: var(--k-accent);
+}
+
+.k-winbtn--close:hover {
+  background: #e11d48;
+  color: #ffffff;
+}
+
+/* Unified Kaona Brand Wordmark */
+.kaona-brand-wordmark {
+  font-family: var(--k-font);
+  font-weight: 800;
+  font-size: 19px;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--k-fg);
+}
+
+.brand__light {
+  font-weight: 300;
+  opacity: 0.9;
+}
+
+/* Glass cards & subtle inputs */
+.k-card {
+  background: var(--k-panel);
+  border: 1px solid var(--k-line);
+  border-radius: 14px;
+}
+
+.k-card-elevated {
+  background: var(--k-surface);
+  border: 1px solid var(--k-line-strong);
+  border-radius: 16px;
+}
+
+.k-btn-accent {
+  background: rgba(var(--k-accent-rgb), 0.14);
+  border: 1px solid rgba(var(--k-accent-rgb), 0.34);
+  color: var(--k-accent);
+  transition: all 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.k-btn-accent:hover {
+  background: rgba(var(--k-accent-rgb), 0.23);
+  border-color: rgba(var(--k-accent-rgb), 0.55);
+}
+
+/* High-refresh spring animations for Radial Wheel */
+@keyframes k-wheel-bloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.018);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-wheel-bloom {
+  animation: k-wheel-bloom 135ms cubic-bezier(0.2, 1.15, 0.32, 1) forwards;
+}

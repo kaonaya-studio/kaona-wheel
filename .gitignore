@@ -1,0 +1,30 @@
+node_modules/
+dist/
+release/
+native/*.exe
+native/*.pdb
+native/wheel-hook-macos
+*.local.json
+*.log
+.DS_Store
+Thumbs.db
+
+# Local notes and audit reports (contain exploit details: never publish)
+a-lire/
+
+# Secrets, local data and editor state
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+data/
+.claude/
+.vscode/
+.idea/
+
+# Build outputs
+native/*.dll
+native/__pycache__/
+*.tsbuildinfo

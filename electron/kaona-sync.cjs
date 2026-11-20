@@ -1,0 +1,844 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const crypto = require("node:crypto");
+const configGuard = require("./config-guard.cjs");
+
+const DEFAULT_API_BASE = (process.env.KAONA_API_URL || "https://kaona-api.lucasmoreau.fr").replace(/\/+$/, "");
+const FORBIDDEN_KEY_RE = /key|token|secret|password|passwd|session|salt|cookie/i;
+const VALID_KEY_RE = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
+const MAX_ENTRY_BYTES = 15200; // Strictly under kaona-api's 16384-byte per-key limit
+const MAX_BATCH_BYTES = 40000; // Strictly under kaona-api's 64KB body limit
+
+function profileCloudKey(profileId) {
+  const hex = crypto.createHash("sha1").update(String(profileId || "global")).digest("hex").slice(0, 16);
+  return `wheel.p.${hex}`;
+}
+
+function isSafeSettingKey(k) {
+  return typeof k === "string" && VALID_KEY_RE.test(k) && !FORBIDDEN_KEY_RE.test(k);
+}
+
+function sanitizeActionForCloud(action) {
+  if (!action || typeof action !== "object") return action;
+  const copy = { ...action };
+  if (typeof copy.appIconDataUrl === "string" && copy.appIconDataUrl.length > 1200) {
+    delete copy.appIconDataUrl;
+  }
+  if (copy.type === "sub_wheel" && Array.isArray(copy.slices)) {
+    copy.slices = copy.slices.slice(0, 12).map(sanitizeSliceForCloud);
+  }
+  return copy;
+}
+
+function sanitizeMouseButtonsForCloud(mouseButtons) {
+  if (!mouseButtons || typeof mouseButtons !== "object") return undefined;
+  const out = {};
+  for (const btn of ["Mouse4", "Mouse5", "MiddleClick"]) {
+    if (mouseButtons[btn] && typeof mouseButtons[btn] === "object") {
+      out[btn] = sanitizeActionForCloud(mouseButtons[btn]);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeSliceForCloud(slice) {
+  if (!slice || typeof slice !== "object") return slice;
+  const out = {
+    ...slice,
+    action: sanitizeActionForCloud(slice.action),
+  };
+  if (typeof out.customIconUrl === "string" && out.customIconUrl.length > 1200) {
+    delete out.customIconUrl;
+  }
+  if (out.pushPast && out.pushPast.mode === "sub_fan" && Array.isArray(out.pushPast.items)) {
+    out.pushPast = {
+      ...out.pushPast,
+      items: out.pushPast.items.map((sub) => {
+        const s = { ...sub, action: sanitizeActionForCloud(sub.action) };
+        if (typeof s.customIconUrl === "string" && s.customIconUrl.length > 1200) {
+          delete s.customIconUrl;
+        }
+        return s;
+      }),
+    };
+  }
+  return out;
+}
+
+function sanitizeProfileForCloud(profile) {
+  if (!profile || typeof profile !== "object") return null;
+  const clean = {
+    id: String(profile.id || ""),
+    name: String(profile.name || "Profil"),
+    icon: String(profile.icon || "Sparkles"),
+    isDefault: Boolean(profile.isDefault),
+    enabled: profile.enabled !== false,
+    matchExes: Array.isArray(profile.matchExes) ? profile.matchExes.slice(0, 24) : [],
+    matchTitles: Array.isArray(profile.matchTitles) ? profile.matchTitles.slice(0, 24) : [],
+    matchChildExes: Array.isArray(profile.matchChildExes) ? profile.matchChildExes.slice(0, 24) : undefined,
+    ring1: Array.isArray(profile.ring1) ? profile.ring1.map(sanitizeSliceForCloud) : [],
+    ring2: Array.isArray(profile.ring2) ? profile.ring2.map(sanitizeSliceForCloud) : [],
+    stashedRing1: Array.isArray(profile.stashedRing1) ? profile.stashedRing1.map(sanitizeSliceForCloud) : undefined,
+    mouseButtons: sanitizeMouseButtonsForCloud(profile.mouseButtons),
+  };
+  const bytes = Buffer.byteLength(JSON.stringify(clean), "utf8");
+  if (bytes <= MAX_ENTRY_BYTES) return clean;
+
+  // Ultra-safe fallback if a profile has large embedded icons/stashedRing1
+  const slim = {
+    ...clean,
+    stashedRing1: undefined,
+    ring1: clean.ring1.map((s) => ({ ...s, customIconUrl: undefined })),
+    ring2: clean.ring2.map((s) => ({ ...s, customIconUrl: undefined })),
+  };
+  if (Buffer.byteLength(JSON.stringify(slim), "utf8") <= MAX_ENTRY_BYTES) return slim;
+  return null;
+}
+
+function mergeCloudProfilePreservingLocalIcons(cloudProfile, localProfile) {
+  if (!localProfile) return cloudProfile;
+  const localSliceIcons = new Map();
+  for (const s of [...(localProfile.ring1 || []), ...(localProfile.ring2 || [])]) {
+    if (s && s.id) {
+      localSliceIcons.set(s.id, {
+        customIconUrl: s.customIconUrl,
+        appIconDataUrl: s.action && s.action.appIconDataUrl,
+      });
+    }
+  }
+  const restoreSlice = (s) => {
+    const saved = s && s.id ? localSliceIcons.get(s.id) : null;
+    if (!saved) return s;
+    const next = { ...s };
+    if (!next.customIconUrl && saved.customIconUrl) next.customIconUrl = saved.customIconUrl;
+    if (next.action && !next.action.appIconDataUrl && saved.appIconDataUrl) {
+      next.action = { ...next.action, appIconDataUrl: saved.appIconDataUrl };
+    }
+    return next;
+  };
+  return {
+    ...cloudProfile,
+    ring1: Array.isArray(cloudProfile.ring1) ? cloudProfile.ring1.map(restoreSlice) : [],
+    ring2: Array.isArray(cloudProfile.ring2) ? cloudProfile.ring2.map(restoreSlice) : [],
+  };
+}
+
+function extractSyncedPrefs(settings, deletedProfileIds) {
+  const s = settings || {};
+  return {
+    theme: s.theme || "glass",
+    wheelSkin: s.wheelSkin || "kaona_glass",
+    wheelRingMode: s.wheelRingMode || "paged_single",
+    language: s.language || "auto",
+    wheelScale: typeof s.wheelScale === "number" ? s.wheelScale : 1.0,
+    livingCover: Boolean(s.livingCover),
+    soundHaptics: s.soundHaptics !== false,
+    soundVolume: typeof s.soundVolume === "number" ? s.soundVolume : 0.4,
+    pauseInFullscreen: s.pauseInFullscreen !== false,
+    excludedExes: Array.isArray(s.excludedExes) ? s.excludedExes.slice(0, 64) : [],
+    openAtCenterOfScreen: Boolean(s.openAtCenterOfScreen),
+    osdEnabled: s.osdEnabled !== false,
+    appProfilesEnabled: Boolean(s.appProfilesEnabled),
+    keepRing2Global: s.keepRing2Global !== false,
+    tapBehavior: s.tapBehavior || "custom_action",
+    tapAction: s.tapAction ? sanitizeActionForCloud(s.tapAction) : undefined,
+    tapActionLabel: s.tapActionLabel || "",
+    thumbWheelMode: s.thumbWheelMode || "volume",
+    thumbChordsEnabled: Boolean(s.thumbChordsEnabled),
+    defaultColorFormat: s.defaultColorFormat || "HEX",
+    albumCoverHubBg: s.albumCoverHubBg !== false,
+    dropToWheelEnabled: s.dropToWheelEnabled !== false,
+    magicSelectionRingAuto: s.magicSelectionRingAuto !== false,
+    kaonaCloudAutoSync: s.kaonaCloudAutoSync !== false,
+    onboardingCompleted: Boolean(s.onboardingCompleted),
+    clipboardPrivacyGuard: s.clipboardPrivacyGuard !== false,
+    secondaryTrigger: s.secondaryTrigger
+      ? {
+          enabled: Boolean(s.secondaryTrigger.enabled),
+          kind: s.secondaryTrigger.kind === "mouse" ? "mouse" : "key",
+          mouseButton: s.secondaryTrigger.mouseButton || "Mouse5",
+          vk: typeof s.secondaryTrigger.vk === "number" ? s.secondaryTrigger.vk : 32,
+          charName: String(s.secondaryTrigger.key || "Space").slice(0, 32),
+          ctrl: Boolean(s.secondaryTrigger.ctrl),
+          alt: Boolean(s.secondaryTrigger.alt),
+          shift: Boolean(s.secondaryTrigger.shift),
+          win: Boolean(s.secondaryTrigger.win),
+          label: String(s.secondaryTrigger.label || "").slice(0, 80),
+        }
+      : undefined,
+    deletedProfileIds: Array.isArray(deletedProfileIds) ? deletedProfileIds.slice(0, 64) : [],
+  };
+}
+
+function buildCloudEntriesFromConfig(config) {
+  const entries = {};
+  if (!config || typeof config !== "object") return entries;
+
+  entries["wheel.prefs"] = extractSyncedPrefs(config.settings, config.deletedProfileIds);
+
+  const profiles = Array.isArray(config.profiles) ? config.profiles : [];
+  const profileIds = [];
+  for (const prof of profiles.slice(0, 24)) {
+    if (!prof || !prof.id) continue;
+    const key = profileCloudKey(prof.id);
+    if (!isSafeSettingKey(key)) continue;
+    const cleanProf = sanitizeProfileForCloud(prof);
+    if (cleanProf) {
+      entries[key] = cleanProf;
+      profileIds.push(prof.id);
+    }
+  }
+
+  entries["wheel.p.index"] = {
+    ids: profileIds,
+    deletedIds: Array.isArray(config.deletedProfileIds) ? config.deletedProfileIds.slice(0, 64) : [],
+  };
+
+  if (Array.isArray(config.snippets)) {
+    const snips = config.snippets.slice(0, 80);
+    if (Buffer.byteLength(JSON.stringify(snips), "utf8") <= MAX_ENTRY_BYTES) {
+      entries["wheel.snippets"] = snips;
+    }
+  }
+
+  if (Array.isArray(config.macros)) {
+    const macros = config.macros.slice(0, 40);
+    if (Buffer.byteLength(JSON.stringify(macros), "utf8") <= MAX_ENTRY_BYTES) {
+      entries["wheel.macros"] = macros;
+    }
+  }
+
+  return entries;
+}
+
+function createKaonaCloudSync({
+  app,
+  getConfig,
+  applyMergedConfig,
+  onStateChanged,
+  querySqlite,
+}) {
+  const userDataDir = app.getPath("userData");
+  const appDataDir = app.getPath("appData");
+  const sessionFile = path.join(userDataDir, "kaona-session.json");
+  const metaFile = path.join(userDataDir, "kaona-sync-meta.json");
+
+  let session = null; // { token, user, expiresAt, signedInAt }
+  let syncMeta = { timestamps: {}, lastSyncedAt: null, lastError: null, lastConfigHash: "" };
+  let syncing = false;
+  let pushTimer = null;
+  let periodicTimer = null;
+  let activeDevicePairing = null; // { pollToken, code, expiresAt, interval }
+
+  function loadLocalFiles() {
+    try {
+      if (fs.existsSync(sessionFile)) {
+        const parsed = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+        if (parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
+          if (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now()) {
+            session = parsed;
+          }
+        }
+      }
+    } catch {}
+    try {
+      if (fs.existsSync(metaFile)) {
+        const parsed = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+        if (parsed && typeof parsed === "object") {
+          syncMeta = {
+            timestamps: parsed.timestamps && typeof parsed.timestamps === "object" ? parsed.timestamps : {},
+            lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : null,
+            lastError: null,
+            lastConfigHash: typeof parsed.lastConfigHash === "string" ? parsed.lastConfigHash : "",
+          };
+        }
+      }
+    } catch {}
+  }
+
+  function saveSessionFile() {
+    try {
+      fs.mkdirSync(userDataDir, { recursive: true });
+      if (!session) {
+        if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
+      } else {
+        fs.writeFileSync(sessionFile, JSON.stringify(session, null, 2), "utf8");
+      }
+    } catch {}
+  }
+
+  function saveMetaFile() {
+    try {
+      fs.mkdirSync(userDataDir, { recursive: true });
+      fs.writeFileSync(
+        metaFile,
+        JSON.stringify(
+          {
+            timestamps: syncMeta.timestamps,
+            lastSyncedAt: syncMeta.lastSyncedAt,
+            lastConfigHash: syncMeta.lastConfigHash,
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+    } catch {}
+  }
+
+  function getState() {
+    const cfg = getConfig();
+    const autoSync = cfg?.settings?.kaonaCloudAutoSync !== false;
+    return {
+      signedIn: Boolean(session && session.token && session.user),
+      user: session?.user
+        ? {
+            id: String(session.user.id || ""),
+            email: String(session.user.email || ""),
+            handle: session.user.handle || null,
+          }
+        : null,
+      autoSync,
+      syncing,
+      lastSyncAt: syncMeta.lastSyncedAt ? new Date(syncMeta.lastSyncedAt).toISOString() : null,
+      lastError: syncMeta.lastError || null,
+      devicePairing: activeDevicePairing
+        ? {
+            code: activeDevicePairing.code,
+            pollToken: activeDevicePairing.pollToken,
+            expiresAt: activeDevicePairing.expiresAt ? Date.parse(activeDevicePairing.expiresAt) || 0 : 0,
+          }
+        : null,
+    };
+  }
+
+  function emitState() {
+    if (typeof onStateChanged === "function") {
+      onStateChanged(getState());
+    }
+  }
+
+  async function apiRequest(method, route, body, tokenOverride) {
+    const headers = { Accept: "application/json" };
+    const tok = tokenOverride || (session && session.token);
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    try {
+      const res = await fetch(`${DEFAULT_API_BASE}${route}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res.ok) {
+        const msg = (data && (data.error || data.message)) || `HTTP ${res.status}`;
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function discoverSuiteSessionIfMissing() {
+    if (session && session.token) return true;
+
+    const candidates = [];
+    const siblingDirs = [
+      "Kaona Create",
+      "Kaona PDF",
+      "Kaona Darkroom",
+      "Kaona Video",
+      "Kaona Capture",
+      "Kaona Sample",
+      "Kaona OS",
+      "Kaona Speech",
+    ];
+
+    for (const dirName of siblingDirs) {
+      const p = path.join(appDataDir, dirName, "kaona-session.json");
+      try {
+        if (fs.existsSync(p)) {
+          const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+          if (parsed && typeof parsed.token === "string" && parsed.user) {
+            candidates.push(parsed);
+          }
+        }
+      } catch {}
+    }
+
+    // Also check Kaona Music Tauri SQLite DB (%APPDATA%/fr.lucasmoreau.kaona/kaona.db)
+    if (candidates.length === 0 && typeof querySqlite === "function") {
+      const musicDb = path.join(appDataDir, "fr.lucasmoreau.kaona", "kaona.db");
+      if (fs.existsSync(musicDb)) {
+        try {
+          const rows = await querySqlite(
+            musicDb,
+            "SELECT value FROM settings WHERE key='kaona:session' LIMIT 1"
+          );
+          if (Array.isArray(rows) && rows[0] && rows[0].value) {
+            const parsed = JSON.parse(rows[0].value);
+            if (parsed && typeof parsed.token === "string" && parsed.user) {
+              candidates.push(parsed);
+            }
+          }
+        } catch {}
+      }
+    }
+
+    for (const cand of candidates) {
+      if (cand.expiresAt && Date.parse(cand.expiresAt) <= Date.now()) continue;
+      try {
+        // Validate candidate token against kaona-api before adopting
+        await apiRequest("GET", "/v1/me/settings", undefined, cand.token);
+        session = {
+          token: cand.token,
+          user: cand.user,
+          expiresAt: cand.expiresAt || null,
+          signedInAt: cand.signedInAt || new Date().toISOString(),
+        };
+        saveSessionFile();
+        emitState();
+        return true;
+      } catch {}
+    }
+
+    return false;
+  }
+
+  function deviceLabel() {
+    const host = os.hostname() || "PC";
+    const plat = process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
+    return `Kaona Wheel (${plat} · ${host})`.slice(0, 80);
+  }
+
+  async function requestMagicLink(email) {
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      return { ok: false, error: "Adresse e-mail invalide." };
+    }
+    try {
+      await apiRequest("POST", "/v1/auth/magic-link", { email: cleanEmail }, null);
+      syncMeta.lastError = null;
+      emitState();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message || "Impossible d'envoyer le code." };
+    }
+  }
+
+  async function verifyMagicCode(email, code) {
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const cleanCode = String(code || "").replace(/\s+/g, "").trim();
+    if (!cleanEmail || cleanCode.length < 4) {
+      return { ok: false, error: "Code invalide." };
+    }
+    try {
+      const res = await apiRequest(
+        "POST",
+        "/v1/auth/magic-link/verify",
+        { email: cleanEmail, code: cleanCode, device: deviceLabel() },
+        null
+      );
+      if (!res || !res.token || !res.user) {
+        return { ok: false, error: "Réponse d'authentification incomplète." };
+      }
+      session = {
+        token: res.token,
+        user: res.user,
+        expiresAt: res.expiresAt || null,
+        signedInAt: new Date().toISOString(),
+      };
+      activeDevicePairing = null;
+      syncMeta.lastError = null;
+      saveSessionFile();
+      emitState();
+      await syncNow("signin");
+      return { ok: true, state: getState() };
+    } catch (err) {
+      return { ok: false, error: err.message || "Code incorrect ou expiré." };
+    }
+  }
+
+  async function startDevicePairing() {
+    try {
+      const res = await apiRequest("POST", "/v1/auth/device-code", { device: deviceLabel() }, null);
+      if (!res || !res.code || !res.pollToken) {
+        return { ok: false, error: "Impossible de générer un code d'appareil." };
+      }
+      activeDevicePairing = {
+        code: res.code,
+        pollToken: res.pollToken,
+        expiresAt: res.expiresAt || null,
+        interval: res.interval || 3,
+      };
+      emitState();
+      return { ok: true, code: res.code, expiresAt: res.expiresAt || null };
+    } catch (err) {
+      return { ok: false, error: err.message || "Service Kaona ID indisponible." };
+    }
+  }
+
+  async function pollDevicePairing() {
+    if (!activeDevicePairing || !activeDevicePairing.pollToken) {
+      return { ok: false, pending: false, error: "Aucun appairage en cours." };
+    }
+    try {
+      const res = await apiRequest(
+        "POST",
+        "/v1/auth/device-code/poll",
+        { pollToken: activeDevicePairing.pollToken },
+        null
+      );
+      if (res && res.pending) {
+        return { ok: true, pending: true, code: activeDevicePairing.code };
+      }
+      if (res && res.token && res.user) {
+        session = {
+          token: res.token,
+          user: res.user,
+          expiresAt: res.expiresAt || null,
+          signedInAt: new Date().toISOString(),
+        };
+        activeDevicePairing = null;
+        syncMeta.lastError = null;
+        saveSessionFile();
+        emitState();
+        await syncNow("device_pair");
+        return { ok: true, pending: false, state: getState() };
+      }
+      return { ok: false, pending: false, error: "Code d'appairage expiré." };
+    } catch (err) {
+      if (err.status === 404 || err.status === 410) {
+        activeDevicePairing = null;
+        emitState();
+      }
+      return { ok: false, pending: false, error: err.message || "Erreur d'appairage." };
+    }
+  }
+
+  async function signOut() {
+    const oldToken = session?.token;
+    session = null;
+    activeDevicePairing = null;
+    syncMeta.lastError = null;
+    saveSessionFile();
+    emitState();
+    if (oldToken) {
+      try {
+        await apiRequest("POST", "/v1/auth/logout", {}, oldToken);
+      } catch {}
+    }
+    return { ok: true, state: getState() };
+  }
+
+  function markLocalConfigChanged(config) {
+    const entries = buildCloudEntriesFromConfig(config);
+    const hash = crypto.createHash("sha1").update(JSON.stringify(entries)).digest("hex");
+    if (hash === syncMeta.lastConfigHash) return;
+
+    const now = Date.now();
+    for (const k of Object.keys(entries)) {
+      syncMeta.timestamps[k] = now;
+    }
+    syncMeta.lastConfigHash = hash;
+    saveMetaFile();
+
+    if (session && session.token && config?.settings?.kaonaCloudAutoSync !== false) {
+      schedulePush(2000);
+    }
+  }
+
+  function schedulePush(delayMs = 2000) {
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      pushTimer = null;
+      syncNow("auto").catch(() => {});
+    }, delayMs);
+  }
+
+  async function putEntriesInBatches(toPut) {
+    const keys = Object.keys(toPut);
+    if (keys.length === 0) return;
+
+    let currentBatch = {};
+    let currentBytes = 16;
+
+    for (const k of keys) {
+      if (!isSafeSettingKey(k)) continue;
+      const entry = toPut[k];
+      const entryJson = JSON.stringify(entry.v);
+      if (Buffer.byteLength(entryJson, "utf8") > MAX_ENTRY_BYTES) continue;
+
+      const pairBytes = Buffer.byteLength(JSON.stringify({ [k]: entry }), "utf8");
+      if (currentBytes + pairBytes > MAX_BATCH_BYTES && Object.keys(currentBatch).length > 0) {
+        await apiRequest("PUT", "/v1/me/settings", { values: currentBatch });
+        currentBatch = {};
+        currentBytes = 16;
+      }
+      currentBatch[k] = entry;
+      currentBytes += pairBytes;
+    }
+
+    if (Object.keys(currentBatch).length > 0) {
+      await apiRequest("PUT", "/v1/me/settings", { values: currentBatch });
+    }
+  }
+
+  async function syncNow(reason = "manual") {
+    if (!session || !session.token) {
+      return { ok: false, error: "Non connecté à Kaona ID.", state: getState() };
+    }
+    const cfg = getConfig();
+    // Only syncs the user asked for (button, sign-in, device pairing) run when
+    // automatic sync is switched off; "auto", "startup" and "periodic" do not.
+    const userInitiated = reason === "manual" || reason === "signin" || reason === "device_pair";
+    if (!userInitiated && cfg?.settings?.kaonaCloudAutoSync === false) {
+      return { ok: true, skipped: true, state: getState() };
+    }
+    if (syncing) {
+      return { ok: true, busy: true, state: getState() };
+    }
+
+    syncing = true;
+    syncMeta.lastError = null;
+    emitState();
+
+    try {
+      const remoteRes = await apiRequest("GET", "/v1/me/settings");
+      const remoteValues = (remoteRes && remoteRes.values) || {};
+
+      const currentCfg = JSON.parse(JSON.stringify(getConfig()));
+      const localEntries = buildCloudEntriesFromConfig(currentCfg);
+      let mergedAnyFromRemote = false;
+
+      // 1. Check remote wheel.prefs
+      const remPrefs = remoteValues["wheel.prefs"];
+      const locPrefsAt = syncMeta.timestamps["wheel.prefs"] || 0;
+      if (remPrefs && typeof remPrefs.at === "number" && remPrefs.at > locPrefsAt && remPrefs.v && typeof remPrefs.v === "object") {
+        const p = remPrefs.v;
+        // Remote values are untrusted: typed and bounded by the same validator as imports.
+        const clean = configGuard.sanitizeImportedSettings(p);
+        currentCfg.settings = {
+          ...currentCfg.settings,
+          ...(clean.theme ? { theme: clean.theme } : {}),
+          ...(clean.wheelSkin ? { wheelSkin: clean.wheelSkin } : {}),
+          ...(clean.wheelRingMode ? { wheelRingMode: clean.wheelRingMode } : {}),
+          ...(clean.language ? { language: clean.language } : {}),
+          ...(typeof p.wheelScale === "number" ? { wheelScale: p.wheelScale } : {}),
+          ...(typeof p.livingCover === "boolean" ? { livingCover: p.livingCover } : {}),
+          ...(typeof p.soundHaptics === "boolean" ? { soundHaptics: p.soundHaptics } : {}),
+          ...(typeof p.soundVolume === "number" ? { soundVolume: p.soundVolume } : {}),
+          ...(typeof p.pauseInFullscreen === "boolean" ? { pauseInFullscreen: p.pauseInFullscreen } : {}),
+          ...(Array.isArray(clean.excludedExes) ? { excludedExes: clean.excludedExes } : {}),
+          ...(typeof p.openAtCenterOfScreen === "boolean" ? { openAtCenterOfScreen: p.openAtCenterOfScreen } : {}),
+          ...(typeof p.osdEnabled === "boolean" ? { osdEnabled: p.osdEnabled } : {}),
+          ...(typeof p.appProfilesEnabled === "boolean" ? { appProfilesEnabled: p.appProfilesEnabled } : {}),
+          ...(typeof p.keepRing2Global === "boolean" ? { keepRing2Global: p.keepRing2Global } : {}),
+          ...(clean.tapBehavior ? { tapBehavior: clean.tapBehavior } : {}),
+          ...(clean.tapAction ? { tapAction: clean.tapAction } : {}),
+          ...(typeof clean.tapActionLabel === "string" ? { tapActionLabel: clean.tapActionLabel } : {}),
+          ...(clean.thumbWheelMode ? { thumbWheelMode: clean.thumbWheelMode } : {}),
+          ...(typeof p.thumbChordsEnabled === "boolean" ? { thumbChordsEnabled: p.thumbChordsEnabled } : {}),
+          ...(clean.defaultColorFormat ? { defaultColorFormat: clean.defaultColorFormat } : {}),
+          ...(typeof p.albumCoverHubBg === "boolean" ? { albumCoverHubBg: p.albumCoverHubBg } : {}),
+          ...(typeof p.dropToWheelEnabled === "boolean" ? { dropToWheelEnabled: p.dropToWheelEnabled } : {}),
+          ...(typeof p.magicSelectionRingAuto === "boolean" ? { magicSelectionRingAuto: p.magicSelectionRingAuto } : {}),
+          ...(typeof p.onboardingCompleted === "boolean" ? { onboardingCompleted: p.onboardingCompleted } : {}),
+          // The cloud may switch the clipboard privacy guard on, never off.
+          ...(p.clipboardPrivacyGuard === true ? { clipboardPrivacyGuard: true } : {}),
+          ...(p.secondaryTrigger && typeof p.secondaryTrigger === "object"
+            ? {
+                secondaryTrigger: {
+                  enabled: Boolean(p.secondaryTrigger.enabled),
+                  kind: p.secondaryTrigger.kind === "mouse" ? "mouse" : "key",
+                  mouseButton: ["Mouse4", "Mouse5", "MiddleClick"].includes(p.secondaryTrigger.mouseButton)
+                    ? p.secondaryTrigger.mouseButton
+                    : "Mouse5",
+                  vk: typeof p.secondaryTrigger.vk === "number" ? p.secondaryTrigger.vk : 32,
+                  key: String(p.secondaryTrigger.charName || p.secondaryTrigger.key || "Space").slice(0, 32),
+                  ctrl: Boolean(p.secondaryTrigger.ctrl),
+                  alt: Boolean(p.secondaryTrigger.alt),
+                  shift: Boolean(p.secondaryTrigger.shift),
+                  win: Boolean(p.secondaryTrigger.win),
+                  label: String(p.secondaryTrigger.label || "Alt + Space").slice(0, 80),
+                },
+              }
+            : {}),
+        };
+        if (Array.isArray(p.deletedProfileIds)) {
+          const remoteDeleted = p.deletedProfileIds.filter((id) => typeof id === "string").slice(0, 128);
+          const unionDel = Array.from(new Set([...(currentCfg.deletedProfileIds || []), ...remoteDeleted]));
+          currentCfg.deletedProfileIds = unionDel;
+        }
+        syncMeta.timestamps["wheel.prefs"] = remPrefs.at;
+        mergedAnyFromRemote = true;
+      }
+
+      // 2. Check remote wheel.p.index & wheel.p.<hash> profiles
+      const remIndex = remoteValues["wheel.p.index"];
+      const locIndexAt = syncMeta.timestamps["wheel.p.index"] || 0;
+      if (remIndex && typeof remIndex.at === "number" && remIndex.at > locIndexAt && remIndex.v && typeof remIndex.v === "object") {
+        if (Array.isArray(remIndex.v.deletedIds)) {
+          currentCfg.deletedProfileIds = Array.from(
+            new Set([
+              ...(currentCfg.deletedProfileIds || []),
+              ...remIndex.v.deletedIds.filter((id) => typeof id === "string").slice(0, 128),
+            ])
+          );
+          currentCfg.profiles = (currentCfg.profiles || []).filter(
+            (pr) => pr.id === "global" || !currentCfg.deletedProfileIds.includes(pr.id)
+          );
+        }
+        syncMeta.timestamps["wheel.p.index"] = remIndex.at;
+        mergedAnyFromRemote = true;
+      }
+
+      const deletedSet = new Set(currentCfg.deletedProfileIds || []);
+      for (const [rKey, rEntry] of Object.entries(remoteValues)) {
+        if (!rKey.startsWith("wheel.p.") || rKey === "wheel.p.index") continue;
+        if (!rEntry || typeof rEntry.at !== "number" || !rEntry.v || typeof rEntry.v !== "object") continue;
+        // Closed list of action types and fields; a malformed profile is ignored.
+        const rProf = configGuard.sanitizeProfile(rEntry.v);
+        if (!rProf) continue;
+        if (rProf.id !== "global" && deletedSet.has(rProf.id)) continue;
+
+        const locProfAt = syncMeta.timestamps[rKey] || 0;
+        if (rEntry.at > locProfAt) {
+          const idx = (currentCfg.profiles || []).findIndex((p) => p.id === rProf.id);
+          if (idx >= 0) {
+            currentCfg.profiles[idx] = mergeCloudProfilePreservingLocalIcons(rProf, currentCfg.profiles[idx]);
+          } else {
+            currentCfg.profiles.push(rProf);
+          }
+          syncMeta.timestamps[rKey] = rEntry.at;
+          mergedAnyFromRemote = true;
+        }
+      }
+
+      // 3. Check remote snippets & macros
+      const remSnippets = remoteValues["wheel.snippets"];
+      if (
+        remSnippets &&
+        typeof remSnippets.at === "number" &&
+        remSnippets.at > (syncMeta.timestamps["wheel.snippets"] || 0) &&
+        Array.isArray(remSnippets.v)
+      ) {
+        currentCfg.snippets = configGuard.sanitizeSnippets(remSnippets.v);
+        syncMeta.timestamps["wheel.snippets"] = remSnippets.at;
+        mergedAnyFromRemote = true;
+      }
+
+      const remMacros = remoteValues["wheel.macros"];
+      if (
+        remMacros &&
+        typeof remMacros.at === "number" &&
+        remMacros.at > (syncMeta.timestamps["wheel.macros"] || 0) &&
+        Array.isArray(remMacros.v)
+      ) {
+        currentCfg.macros = configGuard.sanitizeMacros(remMacros.v);
+        syncMeta.timestamps["wheel.macros"] = remMacros.at;
+        mergedAnyFromRemote = true;
+      }
+
+      if (mergedAnyFromRemote && typeof applyMergedConfig === "function") {
+        applyMergedConfig(currentCfg);
+      }
+
+      // 4. Push any local entries missing on remote or newer locally
+      const finalEntries = mergedAnyFromRemote ? buildCloudEntriesFromConfig(currentCfg) : localEntries;
+      const now = Date.now();
+      const toPut = {};
+      for (const [k, val] of Object.entries(finalEntries)) {
+        if (!isSafeSettingKey(k)) continue;
+        const remAt = remoteValues[k] && typeof remoteValues[k].at === "number" ? remoteValues[k].at : 0;
+        const locAt = syncMeta.timestamps[k] || 0;
+        if (remAt === 0 || locAt > remAt) {
+          const effectiveAt = Math.max(now, locAt, remAt + 1);
+          toPut[k] = { v: val, at: effectiveAt };
+          syncMeta.timestamps[k] = effectiveAt;
+        }
+      }
+
+      if (Object.keys(toPut).length > 0) {
+        await putEntriesInBatches(toPut);
+      }
+
+      syncMeta.lastConfigHash = crypto
+        .createHash("sha1")
+        .update(JSON.stringify(finalEntries))
+        .digest("hex");
+      syncMeta.lastSyncedAt = Date.now();
+      syncMeta.lastError = null;
+      saveMetaFile();
+
+      syncing = false;
+      emitState();
+      return { ok: true, state: getState() };
+    } catch (err) {
+      syncing = false;
+      if (err && err.status === 401) {
+        session = null;
+        saveSessionFile();
+        syncMeta.lastError = "Session Kaona ID expirée. Veuillez vous reconnecter.";
+      } else {
+        syncMeta.lastError = err?.message || "Erreur de synchronisation Cloud.";
+      }
+      emitState();
+      return { ok: false, error: syncMeta.lastError, state: getState() };
+    }
+  }
+
+  async function init() {
+    loadLocalFiles();
+    await discoverSuiteSessionIfMissing();
+    emitState();
+
+    if (session && session.token) {
+      syncNow("startup").catch(() => {});
+    }
+
+    if (periodicTimer) clearInterval(periodicTimer);
+    periodicTimer = setInterval(() => {
+      if (session && session.token && getConfig()?.settings?.kaonaCloudAutoSync !== false) {
+        syncNow("periodic").catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+  }
+
+  return {
+    init,
+    getState,
+    requestMagicLink,
+    verifyMagicCode,
+    startDevicePairing,
+    pollDevicePairing,
+    signOut,
+    markLocalConfigChanged,
+    schedulePush,
+    syncNow,
+    profileCloudKey,
+    isSafeSettingKey,
+    buildCloudEntriesFromConfig,
+  };
+}
+
+module.exports = {
+  createKaonaCloudSync,
+  profileCloudKey,
+  isSafeSettingKey,
+  buildCloudEntriesFromConfig,
+};

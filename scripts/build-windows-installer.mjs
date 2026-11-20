@@ -1,0 +1,369 @@
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { packAsar } from "./pack-asar.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, "..");
+const releaseDir = path.resolve(root, "release");
+const unpackedDir = path.join(releaseDir, "win-unpacked");
+const asarStageDir = path.join(releaseDir, "asar-stage");
+const outAsarPath = path.join(unpackedDir, "resources", "app.asar");
+const electronDist = path.join(root, "node_modules", "electron", "dist");
+const iconIco = path.join(root, "build", "icon.ico");
+const rceditBin = path.join(
+  root,
+  "node_modules",
+  "rcedit",
+  "bin",
+  "rcedit-x64.exe"
+);
+
+function stopRunningInstances() {
+  if (process.platform !== "win32") return;
+  if (process.argv.includes("--no-kill")) return;
+  for (const exeName of ["Kaona Wheel.exe", "wheel-hook.exe"]) {
+    try {
+      execFileSync("taskkill.exe", ["/F", "/IM", exeName], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      // Process not running
+    }
+  }
+}
+
+function stampExeWithIcon(exePath, version, origFilename = "Kaona Wheel.exe") {
+  if (!fs.existsSync(rceditBin) || !fs.existsSync(exePath)) return;
+  execFileSync(
+    rceditBin,
+    [
+      exePath,
+      "--set-icon",
+      iconIco,
+      "--set-version-string",
+      "ProductName",
+      "Kaona Wheel",
+      "--set-version-string",
+      "FileDescription",
+      "Kaona Wheel",
+      "--set-version-string",
+      "CompanyName",
+      "Kaona",
+      "--set-version-string",
+      "LegalCopyright",
+      "Copyright © 2026 Lucas Moreau",
+      "--set-version-string",
+      "OriginalFilename",
+      origFilename,
+      "--set-file-version",
+      version,
+      "--set-product-version",
+      version,
+    ],
+    { windowsHide: true }
+  );
+}
+
+async function main() {
+  stopRunningInstances();
+
+  console.log("1. Préparation de release/win-unpacked...");
+  fs.rmSync(unpackedDir, { recursive: true, force: true });
+  fs.mkdirSync(unpackedDir, { recursive: true });
+
+  // Copy Electron runtime
+  fs.cpSync(electronDist, unpackedDir, { recursive: true });
+
+  // Remove any leftover renamed exe before renaming electron.exe
+  const extraCopy = path.join(unpackedDir, "Kaona Wheel.exe");
+  if (fs.existsSync(extraCopy)) {
+    fs.rmSync(extraCopy, { force: true });
+  }
+
+  // Remove default_app.asar so Electron loads resources/app.asar directly
+  const defaultAsar = path.join(unpackedDir, "resources", "default_app.asar");
+  if (fs.existsSync(defaultAsar)) {
+    fs.rmSync(defaultAsar, { force: true });
+  }
+
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(root, "package.json"), "utf8")
+  );
+
+  // Stage clean production application bundle (zero .cs/.swift source files)
+  fs.rmSync(asarStageDir, { recursive: true, force: true });
+  fs.mkdirSync(asarStageDir, { recursive: true });
+  fs.cpSync(path.join(root, "dist"), path.join(asarStageDir, "dist"), {
+    recursive: true,
+  });
+  fs.cpSync(
+    path.join(root, "electron"),
+    path.join(asarStageDir, "electron"),
+    { recursive: true }
+  );
+
+  // Copy compiled Win32 hook binary ONLY (never bundle raw C# source)
+  const stageNativeDir = path.join(asarStageDir, "native");
+  fs.mkdirSync(stageNativeDir, { recursive: true });
+  const stageHookExe = path.join(stageNativeDir, "wheel-hook.exe");
+  fs.copyFileSync(path.join(root, "native", "wheel-hook.exe"), stageHookExe);
+
+  // Copy icons
+  fs.mkdirSync(path.join(asarStageDir, "build"), { recursive: true });
+  fs.copyFileSync(iconIco, path.join(asarStageDir, "build", "icon.ico"));
+  fs.copyFileSync(
+    path.join(root, "build", "icon.png"),
+    path.join(asarStageDir, "build", "icon.png")
+  );
+
+  const prodPkg = {
+    name: pkg.name,
+    productName: "Kaona Wheel",
+    version: pkg.version,
+    description: pkg.description,
+    author: pkg.author,
+    main: "electron/main.cjs",
+  };
+  fs.writeFileSync(
+    path.join(asarStageDir, "package.json"),
+    JSON.stringify(prodPkg, null, 2),
+    "utf8"
+  );
+
+  // Rename electron.exe -> Kaona Wheel.exe and stamp official icon & metadata via rcedit-x64.exe
+  const oldExe = path.join(unpackedDir, "electron.exe");
+  const newExe = path.join(unpackedDir, "Kaona Wheel.exe");
+  fs.renameSync(oldExe, newExe);
+
+  console.log(
+    "2. Application de l’icône officielle Kaona Wheel (Aura Turquoise Boréale) & empaquetage ASAR..."
+  );
+  stampExeWithIcon(newExe, pkg.version);
+  try {
+    stampExeWithIcon(stageHookExe, pkg.version, "wheel-hook.exe");
+    stampExeWithIcon(path.join(root, "native", "wheel-hook.exe"), pkg.version, "wheel-hook.exe");
+  } catch {}
+
+  // Pack resources/app.asar + resources/app.asar.unpacked (native/ & build/)
+  packAsar({
+    srcDir: asarStageDir,
+    outAsarPath,
+    unpackPrefixes: ["native/", "build/"],
+  });
+  fs.rmSync(asarStageDir, { recursive: true, force: true });
+
+  // Stamp dev executable in node_modules/electron/dist as well
+  try {
+    stampExeWithIcon(path.join(electronDist, "electron.exe"), pkg.version);
+  } catch {}
+
+  // Compile Windows NSIS Setup Installer if makensis is present
+  const makensisCandidates = [
+    path.join(os.homedir(), "AppData", "Local", "tauri", "NSIS", "makensis.exe"),
+    "C:\\Program Files (x86)\\NSIS\\makensis.exe",
+    "C:\\Program Files\\NSIS\\makensis.exe",
+  ];
+  const makensis = makensisCandidates.find((p) => fs.existsSync(p));
+
+  const setupExePath = path.join(
+    releaseDir,
+    `Kaona Wheel_${pkg.version}_x64-setup.exe`
+  );
+
+  if (makensis) {
+    console.log("3. Compilation de l’installeur Windows NSIS :", setupExePath);
+    const nsiScriptPath = path.join(releaseDir, "installer.nsi");
+
+    // The uninstaller removes exactly what the installer wrote, file by file,
+    // then the folders if they are empty. It never deletes a folder recursively:
+    // whatever else lives in the chosen directory is left untouched.
+    const nsisPath = (rel) => rel.split(path.sep).join("\\").replace(/\$/g, "$$$$");
+    const uninstallFiles = [];
+    const uninstallDirs = [];
+    const walkInstalled = (dir, rel) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const childRel = rel ? path.join(rel, entry.name) : entry.name;
+        if (entry.isDirectory()) {
+          walkInstalled(path.join(dir, entry.name), childRel);
+          uninstallDirs.push(childRel);
+        } else {
+          uninstallFiles.push(childRel);
+        }
+      }
+    };
+    walkInstalled(unpackedDir, "");
+    const uninstallLines = [
+      ...uninstallFiles.map((rel) => `  Delete "$INSTDIR\\${nsisPath(rel)}"`),
+      `  Delete "$INSTDIR\\resources\\install-locale.json"`,
+      `  Delete "$INSTDIR\\Uninstall Kaona Wheel.exe"`,
+      ...uninstallDirs.map((rel) => `  RMDir "$INSTDIR\\${nsisPath(rel)}"`),
+      `  RMDir "$INSTDIR"`,
+    ].join("\n");
+
+    const nsiContent = `
+Unicode true
+!include "MUI2.nsh"
+
+Name "Kaona Wheel"
+OutFile "${setupExePath.replace(/\\/g, "\\\\")}"
+InstallDir "$LOCALAPPDATA\\Programs\\Kaona Wheel"
+InstallDirRegKey HKCU "Software\\Kaona Wheel" "Install_Dir"
+RequestExecutionLevel user
+
+!define MUI_ICON "${iconIco.replace(/\\/g, "\\\\")}"
+!define MUI_UNICON "${iconIco.replace(/\\/g, "\\\\")}"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\\Kaona Wheel.exe"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+; English first = default fallback language; NSIS auto-detects OS language among all 15 supported locales
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Italian"
+!insertmacro MUI_LANGUAGE "Portuguese"
+!insertmacro MUI_LANGUAGE "Dutch"
+!insertmacro MUI_LANGUAGE "Polish"
+!insertmacro MUI_LANGUAGE "Turkish"
+!insertmacro MUI_LANGUAGE "Russian"
+!insertmacro MUI_LANGUAGE "Arabic"
+!insertmacro MUI_LANGUAGE "Swedish"
+!insertmacro MUI_LANGUAGE "Japanese"
+!insertmacro MUI_LANGUAGE "Korean"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Function .onInit
+  !insertmacro MUI_LANGDLL_DISPLAY
+FunctionEnd
+
+; The install folder must be a dedicated "Kaona Wheel" folder (12 = length of "\\Kaona Wheel").
+Function .onVerifyInstDir
+  StrCpy $0 $INSTDIR "" -12
+  StrCmp $0 "\\Kaona Wheel" +2
+    Abort
+FunctionEnd
+
+Section "Kaona Wheel" SecMain
+  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "Kaona Wheel.exe"'
+  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "wheel-hook.exe"'
+  SetOutPath "$INSTDIR"
+  File /r "${unpackedDir.replace(/\\/g, "\\\\")}\\*.*"
+
+  ; Persist detected/chosen installer language into resources/app/install-locale.json
+  StrCpy $0 "en"
+  StrCmp $LANGUAGE \${LANG_FRENCH} 0 +2
+    StrCpy $0 "fr"
+  StrCmp $LANGUAGE \${LANG_SPANISH} 0 +2
+    StrCpy $0 "es"
+  StrCmp $LANGUAGE \${LANG_GERMAN} 0 +2
+    StrCpy $0 "de"
+  StrCmp $LANGUAGE \${LANG_ITALIAN} 0 +2
+    StrCpy $0 "it"
+  StrCmp $LANGUAGE \${LANG_PORTUGUESE} 0 +2
+    StrCpy $0 "pt"
+  StrCmp $LANGUAGE \${LANG_DUTCH} 0 +2
+    StrCpy $0 "nl"
+  StrCmp $LANGUAGE \${LANG_POLISH} 0 +2
+    StrCpy $0 "pl"
+  StrCmp $LANGUAGE \${LANG_TURKISH} 0 +2
+    StrCpy $0 "tr"
+  StrCmp $LANGUAGE \${LANG_RUSSIAN} 0 +2
+    StrCpy $0 "ru"
+  StrCmp $LANGUAGE \${LANG_ARABIC} 0 +2
+    StrCpy $0 "ar"
+  StrCmp $LANGUAGE \${LANG_SWEDISH} 0 +2
+    StrCpy $0 "sv"
+  StrCmp $LANGUAGE \${LANG_JAPANESE} 0 +2
+    StrCpy $0 "ja"
+  StrCmp $LANGUAGE \${LANG_KOREAN} 0 +2
+    StrCpy $0 "ko"
+  StrCmp $LANGUAGE \${LANG_SIMPCHINESE} 0 +2
+    StrCpy $0 "zh"
+
+  FileOpen $1 "$INSTDIR\\resources\\install-locale.json" w
+  FileWrite $1 '{"locale":"$0"}'
+  FileClose $1
+
+  WriteRegStr HKCU "Software\\Kaona Wheel" "Install_Dir" "$INSTDIR"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "DisplayName" "Kaona Wheel"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "DisplayIcon" "$INSTDIR\\Kaona Wheel.exe"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "DisplayVersion" "${pkg.version}"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "Publisher" "Lucas Moreau (Kaona)"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "UninstallString" '"$INSTDIR\\Uninstall Kaona Wheel.exe"'
+  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "NoModify" 1
+  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "NoRepair" 1
+
+  WriteUninstaller "$INSTDIR\\Uninstall Kaona Wheel.exe"
+
+  CreateDirectory "$SMPROGRAMS\\Kaona Wheel"
+  CreateShortcut "$SMPROGRAMS\\Kaona Wheel\\Kaona Wheel.lnk" "$INSTDIR\\Kaona Wheel.exe" "" "$INSTDIR\\Kaona Wheel.exe" 0
+  CreateShortcut "$DESKTOP\\Kaona Wheel.lnk" "$INSTDIR\\Kaona Wheel.exe" "" "$INSTDIR\\Kaona Wheel.exe" 0
+SectionEnd
+
+Section "Uninstall"
+  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "Kaona Wheel.exe"'
+  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "wheel-hook.exe"'
+  Delete "$DESKTOP\\Kaona Wheel.lnk"
+  Delete "$SMPROGRAMS\\Kaona Wheel\\Kaona Wheel.lnk"
+  RMDir "$SMPROGRAMS\\Kaona Wheel"
+${uninstallLines}
+  DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "electron.app.Kaona Wheel"
+  DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "Kaona Wheel"
+  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel"
+  DeleteRegKey HKCU "Software\\Kaona Wheel"
+SectionEnd
+`;
+    fs.writeFileSync(nsiScriptPath, nsiContent, "utf8");
+    execFileSync(makensis, ["/V2", nsiScriptPath], { stdio: "inherit" });
+    console.log("✓ Installeur Windows créé avec succès :", setupExePath);
+  }
+
+  // Sync Kaona Wheel.exe + resources/app.asar (+ app.asar.unpacked) to %LOCALAPPDATA%\Programs\Kaona Wheel if installed
+  try {
+    const installedRootDir = path.join(
+      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
+      "Programs",
+      "Kaona Wheel"
+    );
+    const installedResourcesDir = path.join(installedRootDir, "resources");
+    if (fs.existsSync(installedResourcesDir)) {
+      fs.rmSync(path.join(installedResourcesDir, "app"), { recursive: true, force: true });
+      fs.rmSync(path.join(installedResourcesDir, "app.asar"), { force: true });
+      fs.rmSync(path.join(installedResourcesDir, "app.asar.unpacked"), {
+        recursive: true,
+        force: true,
+      });
+      fs.copyFileSync(outAsarPath, path.join(installedResourcesDir, "app.asar"));
+      if (fs.existsSync(`${outAsarPath}.unpacked`)) {
+        fs.cpSync(
+          `${outAsarPath}.unpacked`,
+          path.join(installedResourcesDir, "app.asar.unpacked"),
+          { recursive: true, force: true }
+        );
+      }
+      fs.copyFileSync(newExe, path.join(installedRootDir, "Kaona Wheel.exe"));
+      console.log("✓ Synchronisé (ASAR) avec l’installation locale :", installedRootDir);
+    }
+  } catch (syncErr) {
+    console.warn("Synchronisation locale ignorée :", syncErr?.message || syncErr);
+  }
+
+  console.log("✓ Application autonome créée :", newExe);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

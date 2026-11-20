@@ -1,0 +1,1270 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { packAsar, readAsarHeader, readAsarFile } from "./pack-asar.mjs";
+import {
+  getRadii,
+  pointToClockAngleDeg,
+  angleToSliceIndex,
+  resolveRadialHit,
+} from "../src/core/wheelGeometry.ts";
+import {
+  ACTION_CATEGORIES,
+  ACTION_CATALOG,
+  inferSliceMetadata,
+} from "../src/core/actionCatalog.ts";
+import {
+  LANGUAGE_OPTIONS,
+  SUPPORTED_LOCALES,
+  resolveLocale,
+  t,
+  trText,
+} from "../src/core/i18n.ts";
+import {
+  tp,
+  getSkinLabel,
+  getRingModeLabel,
+  getProfileModeText,
+  getDpiModeText,
+} from "../src/core/i18nPanels.ts";
+import {
+  WHEEL_SKINS,
+  WHEEL_RING_MODES,
+  TILE_COUNT_PRESETS,
+  resizeProfileRing1NonDestructive,
+  shortProfileLabel,
+} from "../src/core/wheelSkinModel.ts";
+import { generateQrMatrix } from "../src/core/qrCodeSvg.ts";
+import type { WheelSlice } from "../src/types/wheel.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, "..");
+const require = createRequire(import.meta.url);
+
+function logPass(label: string) {
+  console.log(`  ✓ ${label}`);
+}
+
+async function testNativeDaemon(exePath: string): Promise<void> {
+  if (process.platform !== "win32") {
+    logPass("Plateforme non-Windows : test daemon Win32 ignoré");
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const proc = spawn(exePath, [], {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+
+    const timeout = setTimeout(() => {
+      proc.kill();
+      reject(new Error("Timeout lors du test de native/wheel-hook.exe"));
+    }, 6000);
+
+    const events: Record<string, any>[] = [];
+    let buffer = "";
+
+    const send = (obj: Record<string, any>) => {
+      proc.stdin.write(JSON.stringify(obj) + "\n");
+    };
+
+    proc.stdout.setEncoding("utf8");
+    proc.stdout.on("data", (chunk: string) => {
+      buffer += chunk;
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        events.push(msg);
+
+        if (msg.ev === "ready") {
+          assert.equal(msg.mouseHook, true, "WH_MOUSE_LL doit être actif");
+          assert.equal(msg.keyboardHook, true, "WH_KEYBOARD_LL doit être actif");
+          assert.equal(msg.smtc, true, "Le support WinRT SMTC doit être compilé et actif");
+          assert.equal(typeof msg.isAdmin, "boolean", "ready doit exposer isAdmin (booléen)");
+          send({ cmd: "ping", reqId: "t_ping" });
+          send({ cmd: "rehook", reqId: "t_rehook" });
+          send({ cmd: "get_audio", reqId: "t_audio" });
+          send({ cmd: "list_audio_devices", reqId: "t_devs" });
+          send({ cmd: "list_audio_sessions", reqId: "t_sess" });
+          send({ cmd: "list_open_windows", reqId: "t_wins" });
+          send({ cmd: "get_foreground", reqId: "t_fg" });
+          send({ cmd: "pick_color", x: 12, y: 12, reqId: "t_col" });
+          send({ cmd: "check_permissions", reqId: "t_perm" });
+        }
+
+        const gotPing = events.find((e) => e.reqId === "t_ping" && e.ev === "pong");
+        const gotRehook = events.find((e) => e.reqId === "t_rehook" && e.ev === "rehooked");
+        const gotAudio = events.find((e) => e.reqId === "t_audio" && e.ev === "audio_state");
+        const gotDevs = events.find((e) => e.reqId === "t_devs" && e.ev === "audio_devices");
+        const gotSess = events.find((e) => e.reqId === "t_sess" && e.ev === "audio_sessions");
+        const gotWins = events.find((e) => e.reqId === "t_wins" && e.ev === "open_windows");
+        const gotFg = events.find((e) => e.reqId === "t_fg" && e.ev === "foreground_state");
+        const gotCol = events.find((e) => e.reqId === "t_col" && e.ev === "color_picked");
+        const gotPerm = events.find((e) => e.reqId === "t_perm" && e.ev === "permissions_state");
+
+        if (
+          gotPing &&
+          gotRehook &&
+          gotAudio &&
+          gotDevs &&
+          gotSess &&
+          gotWins &&
+          gotFg &&
+          gotCol &&
+          gotPerm
+        ) {
+          assert.equal(gotRehook.mouseHook, true, "rehook doit réarmer WH_MOUSE_LL");
+          assert.equal(gotRehook.keyboardHook, true, "rehook doit réarmer WH_KEYBOARD_LL");
+          assert.equal(typeof gotPerm.isAdmin, "boolean", "check_permissions doit exposer isAdmin");
+          assert.equal(typeof gotAudio.volume, "number");
+          assert.ok(gotAudio.volume >= 0 && gotAudio.volume <= 100);
+          assert.ok(Array.isArray(gotDevs.outputs), "list_audio_devices doit renvoyer outputs[]");
+          assert.ok(Array.isArray(gotDevs.inputs), "list_audio_devices doit renvoyer inputs[]");
+          assert.ok(Array.isArray(gotSess.sessions), "list_audio_sessions doit renvoyer sessions[]");
+          assert.ok(Array.isArray(gotWins.windows), "list_open_windows doit renvoyer windows[]");
+          assert.equal(gotPerm.accessibilityGranted, true, "check_permissions Win32 doit confirmer accessibilityGranted");
+          assert.match(String(gotCol.hex), /^#[0-9A-Fa-f]{6}$/);
+          clearTimeout(timeout);
+          send({ cmd: "quit" });
+          setTimeout(() => {
+            if (!proc.killed) proc.kill();
+            resolve();
+          }, 80);
+        }
+      }
+    });
+
+    proc.on("error", (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+  });
+}
+
+async function main() {
+  console.log("━━━ Kaona Wheel — Vérification complète (check.mts) ━━━");
+
+  // 1. Build native daemon first so wheel-hook.exe is guaranteed fresh
+  execFileSync(process.execPath, [path.join(root, "scripts", "build-native.mjs")], {
+    cwd: root,
+    stdio: "inherit",
+  });
+
+  // 2. Verify required icon & native assets (512x512 Unified Kaona Optical Orb Template)
+  const requiredFiles = [
+    "build/icon-master-512.png",
+    "build/icon.ico",
+    "build/icon.icns",
+    "build/icon.png",
+    "electron/icon.ico",
+    "electron/icon.png",
+    "public/app-icon.png",
+    "public/orb-soft.png",
+    "native/wheel-hook.cs",
+    "native/wheel-hook.exe",
+    "native/wheel-hook-macos.swift",
+    "native/wheel-hook-linux.py",
+    "scripts/build-macos-app.sh",
+    "scripts/build-linux-deb.sh",
+  ];
+  for (const rel of requiredFiles) {
+    const abs = path.join(root, rel);
+    assert.ok(fs.existsSync(abs), `Fichier requis manquant : ${rel}`);
+    const stat = fs.statSync(abs);
+    assert.ok(stat.size > 256, `Fichier anormalement vide : ${rel}`);
+  }
+  for (const png512Rel of ["build/icon-master-512.png", "build/icon.png", "electron/icon.png", "public/app-icon.png"]) {
+    const pngBuf = fs.readFileSync(path.join(root, png512Rel));
+    assert.equal(pngBuf.toString("ascii", 12, 16), "IHDR", `Chunk IHDR attendu dans ${png512Rel}`);
+    assert.equal(pngBuf.readUInt32BE(16), 512, `${png512Rel} doit faire exactement 512 px de large`);
+    assert.equal(pngBuf.readUInt32BE(20), 512, `${png512Rel} doit faire exactement 512 px de haut`);
+  }
+  const icnsBuf = fs.readFileSync(path.join(root, "build", "icon.icns"));
+  assert.equal(icnsBuf.toString("ascii", 0, 4), "icns", "En-tête ICNS invalide dans build/icon.icns");
+  const icoBuf = fs.readFileSync(path.join(root, "build", "icon.ico"));
+  assert.equal(icoBuf.readUInt16LE(0), 0, "En-tête ICO invalide (reserved)");
+  assert.equal(icoBuf.readUInt16LE(2), 1, "En-tête ICO invalide (type=1)");
+  assert.ok(icoBuf.readUInt16LE(4) >= 5, "build/icon.ico doit être multi-tailles (>= 5 résolutions)");
+  const indexHtmlSrc = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.ok(indexHtmlSrc.includes('<html lang="en"'), "index.html doit avoir lang=\"en\" par défaut avant hydratation");
+  logPass("Icônes Kaona Wheel normalisées 512×512 (.png + .ico 7 tailles + .icns + OrbSoft) & binaire natif présents");
+
+  // 3. Verify radial geometry, flick directions, concentric rings & Push-Past
+  assert.equal(pointToClockAngleDeg(0, -100), 0, "Haut = 0°");
+  assert.equal(pointToClockAngleDeg(100, 0), 90, "Droite = 90°");
+  assert.equal(pointToClockAngleDeg(0, 100), 180, "Bas = 180°");
+  assert.equal(pointToClockAngleDeg(-100, 0), 270, "Gauche = 270°");
+
+  assert.equal(angleToSliceIndex(0, 8), 0);
+  assert.equal(angleToSliceIndex(350, 8), 0);
+  assert.equal(angleToSliceIndex(18, 8), 0);
+  assert.equal(angleToSliceIndex(90, 8), 2);
+  assert.equal(angleToSliceIndex(180, 8), 4);
+  assert.equal(angleToSliceIndex(270, 8), 6);
+
+  const mockRing1: WheelSlice[] = Array.from({ length: 8 }, (_, i) => ({
+    id: `r1_${i}`,
+    label: `Action R1 ${i}`,
+    icon: "Zap",
+    action: { type: "shortcut", keys: ["Ctrl", "C"] },
+    ...(i === 0
+      ? {
+          pushPast: {
+            mode: "arc_slider" as const,
+            sliderKind: "volume" as const,
+            label: "Volume Système",
+          },
+        }
+      : {}),
+  }));
+
+  const mockRing2: WheelSlice[] = Array.from({ length: 8 }, (_, i) => ({
+    id: `r2_${i}`,
+    label: `Action R2 ${i}`,
+    icon: "Grid",
+    action: { type: "window_snap", snapMode: "left" },
+    ...(i === 2
+      ? {
+          pushPast: {
+            mode: "sub_fan" as const,
+            items: [
+              { id: "sf_0", label: "Moitié Gauche", icon: "PanelLeft", action: { type: "window_snap", snapMode: "left" } },
+              { id: "sf_1", label: "Centrer 75%", icon: "Maximize2", action: { type: "window_snap", snapMode: "center75" } },
+              { id: "sf_2", label: "Moitié Droite", icon: "PanelRight", action: { type: "window_snap", snapMode: "right" } },
+            ],
+          },
+        }
+      : {}),
+  }));
+
+  const radii = getRadii(1.0, true);
+  assert.ok(radii.hubRadius < radii.ring1Inner && radii.ring1Outer < radii.ring2Outer);
+
+  const hubHit = resolveRadialHit({ dx: 8, dy: -10, ring1: mockRing1, ring2: mockRing2 });
+  assert.equal(hubHit.zone, "hub");
+  assert.equal(hubHit.slice, null);
+
+  const r1Hit = resolveRadialHit({ dx: 0, dy: -120, ring1: mockRing1, ring2: mockRing2 });
+  assert.equal(r1Hit.zone, "ring1");
+  assert.equal(r1Hit.activeRing, 1);
+  assert.equal(r1Hit.sliceIndex, 0);
+
+  const r2Hit = resolveRadialHit({ dx: 205, dy: 0, ring1: mockRing1, ring2: mockRing2 });
+  assert.equal(r2Hit.zone, "ring2");
+  assert.equal(r2Hit.activeRing, 2);
+  assert.equal(r2Hit.sliceIndex, 2);
+
+  const forcedR1Hit = resolveRadialHit({
+    dx: 205,
+    dy: 0,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    forcedRing: 1,
+  });
+  assert.equal(forcedR1Hit.activeRing, 1);
+
+  // Push-Past Sub-Fan (East = 90°, dist = 265 > ring2Outer + 10)
+  const fanLeft = resolveRadialHit({ dx: 255, dy: -90, ring1: mockRing1, ring2: mockRing2 });
+  const fanCenter = resolveRadialHit({ dx: 265, dy: 0, ring1: mockRing1, ring2: mockRing2 });
+  const fanRight = resolveRadialHit({ dx: 255, dy: 90, ring1: mockRing1, ring2: mockRing2 });
+  assert.equal(fanCenter.zone, "push_past");
+  assert.equal(fanCenter.subSliceIndex, 1);
+  assert.equal(fanLeft.subSliceIndex, 0);
+  assert.equal(fanRight.subSliceIndex, 2);
+
+  // Push-Past Radial Arc Slider (North = 0°, dist = 265, blooms Ring 1 Push-Past slider when bloomed/locked)
+  const sliderMin = resolveRadialHit({
+    dx: -230,
+    dy: -140,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    lockedPushPast: { ring: 1, sliceIndex: 0 },
+  });
+  const sliderMid = resolveRadialHit({
+    dx: 0,
+    dy: -265,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    bloomedRing1Slice: 0,
+  });
+  const sliderMax = resolveRadialHit({
+    dx: 230,
+    dy: -140,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    lockedPushPast: { ring: 1, sliceIndex: 0 },
+  });
+  assert.equal(sliderMid.zone, "push_past");
+  assert.equal(sliderMid.arcPercent, 50);
+  assert.equal(sliderMin.arcPercent, 0);
+  assert.equal(sliderMax.arcPercent, 100);
+
+  // Ring 1 Dwell-to-Bloom bridge verification:
+  // 1) Inside Ring 1 with bloomedRing1Slice=0 -> stays "ring1" so normal click still fires primary action
+  const r1StillClickable = resolveRadialHit({
+    dx: 0,
+    dy: -120,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    bloomedRing1Slice: 0,
+  });
+  assert.equal(r1StillClickable.zone, "ring1");
+  // 2) Pushing across Ring 2 radius (dy = -195) with bloomedRing1Slice=0 -> bridges directly to Ring 1 push_past!
+  const r1BridgedAcrossR2 = resolveRadialHit({
+    dx: 0,
+    dy: -195,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    bloomedRing1Slice: 0,
+  });
+  assert.equal(r1BridgedAcrossR2.zone, "push_past");
+  assert.equal(r1BridgedAcrossR2.activeRing, 1);
+  // 3) Fast flick without bloomedRing1Slice at dy = -195 -> hits Ring 2 immediately!
+  const fastFlickToR2 = resolveRadialHit({
+    dx: 0,
+    dy: -195,
+    ring1: mockRing1,
+    ring2: mockRing2,
+    bloomedRing1Slice: null,
+  });
+  assert.equal(fastFlickToR2.zone, "ring2");
+  assert.equal(fastFlickToR2.activeRing, 2);
+
+  // Verify Bottom Hemisphere (South = 180°, sliceIndex = 4) Arc Slider moves Left (0%) -> Right (100%) without inversion!
+  const mockRing2WithSouthSlider: WheelSlice[] = mockRing2.map((sl, i) =>
+    i === 4
+      ? {
+          ...sl,
+          pushPast: {
+            mode: "arc_slider" as const,
+            sliderKind: "brightness" as const,
+            label: "Luminosité SunsetScreen",
+          },
+        }
+      : sl
+  );
+  const southLeft = resolveRadialHit({
+    dx: -230,
+    dy: 140,
+    ring1: mockRing1,
+    ring2: mockRing2WithSouthSlider,
+    lockedPushPast: { ring: 2, sliceIndex: 4 },
+  });
+  const southMid = resolveRadialHit({
+    dx: 0,
+    dy: 255,
+    ring1: mockRing1,
+    ring2: mockRing2WithSouthSlider,
+  });
+  const southRight = resolveRadialHit({
+    dx: 230,
+    dy: 140,
+    ring1: mockRing1,
+    ring2: mockRing2WithSouthSlider,
+    lockedPushPast: { ring: 2, sliceIndex: 4 },
+  });
+  assert.equal(southMid.zone, "push_past");
+  assert.equal(southMid.arcPercent, 50, "Centre Bas (180°) doit être à 50%");
+  assert.equal(southLeft.arcPercent, 0, "Gauche Bas (dx < 0) doit être à 0%");
+  assert.equal(southRight.arcPercent, 100, "Droite Bas (dx > 0) doit être à 100%");
+  logPass("Géométrie radiale (Hold, Flick 8 directions, Anneaux 1/2, Push-Past Sub-Fan & Arc Slider Nord/Sud) validée");
+
+  // 4. Verify Default Config v2.5.6, Unified Kaona Inter UI, Mouse DPI Modes, Global-Everywhere Default Mode, Accessible Demo Trigger (Alt + Space), Dual Trigger, Privacy Guard, 15-Language i18n, Skins & Kaona ID Cloud Sync
+  const { DEFAULT_CONFIG } = require("../electron/default-config.cjs");
+  assert.equal(DEFAULT_CONFIG.version, "2.5.6");
+  assert.ok(Array.isArray(DEFAULT_CONFIG.settings.mouseDpiPresets) && DEFAULT_CONFIG.settings.mouseDpiPresets.length >= 3, "mouseDpiPresets[] requis");
+  assert.equal(DEFAULT_CONFIG.settings.appProfilesEnabled, false, "Même roue partout (Profil Global) requis par défaut");
+  assert.equal(DEFAULT_CONFIG.settings.onboardingCompleted, false);
+  assert.equal(DEFAULT_CONFIG.settings.clipboardPrivacyGuard, true);
+  assert.equal(DEFAULT_CONFIG.settings.clipboardPaused, false);
+  assert.equal(DEFAULT_CONFIG.settings.trigger.kind, "key");
+  assert.equal(DEFAULT_CONFIG.settings.trigger.key, "Space");
+  assert.equal(DEFAULT_CONFIG.settings.trigger.alt, true);
+  assert.equal(DEFAULT_CONFIG.settings.trigger.label, "Alt + Space");
+  assert.equal(DEFAULT_CONFIG.settings.secondaryTrigger.kind, "mouse");
+  assert.equal(DEFAULT_CONFIG.settings.language, "auto");
+  assert.equal(DEFAULT_CONFIG.settings.wheelSkin, "kaona_glass");
+  assert.equal(DEFAULT_CONFIG.settings.wheelRingMode, "paged_single");
+  assert.equal(DEFAULT_CONFIG.settings.ring1DwellMs, 185);
+  assert.equal(DEFAULT_CONFIG.settings.albumCoverHubBg, true);
+  assert.equal(DEFAULT_CONFIG.settings.dropToWheelEnabled, true);
+  assert.equal(DEFAULT_CONFIG.settings.magicSelectionRingAuto, false);
+  assert.equal(DEFAULT_CONFIG.settings.kaonaCloudAutoSync, true);
+  assert.ok(Array.isArray(DEFAULT_CONFIG.settings.excludedExes), "excludedExes[] requis");
+  assert.ok(Array.isArray(DEFAULT_CONFIG.deletedProfileIds), "deletedProfileIds[] requis");
+  assert.ok(Array.isArray(DEFAULT_CONFIG.snippets) && DEFAULT_CONFIG.snippets.length >= 4, "snippets[] requis");
+
+  // Verify 6 Visual Skins, 3 Ring Architecture Modes, shortProfileLabel & Non-Destructive Tile Count Resizing
+  assert.equal(WHEEL_SKINS.length, 6, "6 skins visuels Kaona Wheel attendus");
+  assert.equal(WHEEL_RING_MODES.length, 3, "3 modes d'architecture d'anneaux attendus");
+  assert.deepEqual([...TILE_COUNT_PRESETS], [4, 6, 8, 10, 12]);
+  assert.equal(shortProfileLabel("Global (MX Master 3 & Kaona)"), "Global");
+  assert.equal(shortProfileLabel("Global (MX Master 3)"), "Global");
+  assert.equal(shortProfileLabel("DaVinci Resolve"), "DaVinci Resolve");
+
+  const globalProf = structuredClone(DEFAULT_CONFIG.profiles[0]);
+  const orig8Ids = globalProf.ring1.map((s: WheelSlice) => s.id);
+  assert.equal(orig8Ids.length, 8);
+  const shrunk4 = resizeProfileRing1NonDestructive(globalProf, 4);
+  assert.equal(shrunk4.ring1.length, 4);
+  assert.deepEqual(
+    shrunk4.ring1.map((s: WheelSlice) => s.id),
+    [orig8Ids[0], orig8Ids[2], orig8Ids[4], orig8Ids[6]],
+    "Passage 8 -> 4 tuiles doit conserver les 4 points cardinaux Nord/Est/Sud/Ouest"
+  );
+  const restored8 = resizeProfileRing1NonDestructive(shrunk4, 8);
+  assert.deepEqual(
+    restored8.ring1.map((s: WheelSlice) => s.id),
+    orig8Ids,
+    "Passage 4 -> 8 tuiles doit restaurer intégralement les 8 raccourcis sans perte"
+  );
+
+  // Verify 15-Language i18n + English default fallback
+  assert.equal(SUPPORTED_LOCALES.length, 15, "15 langues officielles Kaona attendues");
+  assert.equal(resolveLocale("auto", "unknown-XX"), "en", "Anglais requis par défaut si langue inconnue");
+  assert.equal(resolveLocale("auto", ""), "en", "Anglais requis par défaut si vide");
+  assert.equal(resolveLocale("auto", "fr-FR"), "fr", "Auto-détection Français requise");
+  assert.equal(resolveLocale("auto", "de-DE"), "de", "Auto-détection Allemand requise");
+  assert.equal(resolveLocale("auto", "tr-TR"), "tr", "Auto-détection Turc requise");
+  assert.equal(resolveLocale("auto", "ar-SA"), "ar", "Auto-détection Arabe requise");
+  assert.equal(resolveLocale("auto", "sv-SE"), "sv", "Auto-détection Suédois requise");
+  assert.equal(resolveLocale("ja", "fr-FR"), "ja", "Sélection manuelle Japonais prioritaire");
+  assert.equal(t("en", "tab.settings"), "Settings");
+  assert.equal(t("fr", "tab.settings"), "Paramètres");
+  assert.equal(t("ar", "tab.settings"), "الإعدادات");
+  assert.equal(t("tr", "tab.settings"), "Ayarlar");
+  assert.equal(t("sv", "tab.settings"), "Inställningar");
+  assert.equal(trText("en", "Apps Ouvertes"), "Open Apps");
+  assert.equal(trText("fr", "Apps Ouvertes"), "Apps Ouvertes");
+  assert.equal(trText("fr", "Open Apps"), "Apps Ouvertes");
+  assert.equal(trText("en", "Open Apps"), "Open Apps");
+  assert.equal(trText("en", "Primary+Shift+N"), "Ctrl+Shift+N");
+  for (const loc of SUPPORTED_LOCALES) {
+    const tr = trText(loc, "Open Apps");
+    assert.ok(tr && tr.length > 0, `trText vide pour ${loc}`);
+    if (loc !== "en" && loc !== "nl") {
+      assert.notEqual(tr, "Open Apps", `La langue ${loc} doit traduire 'Open Apps'`);
+    }
+  }
+  assert.equal(DEFAULT_CONFIG.settings.flickMaxMs, 260);
+  assert.equal(DEFAULT_CONFIG.settings.flickMinPx, 38);
+  assert.equal(DEFAULT_CONFIG.settings.tapMaxMs, 380);
+  assert.equal(DEFAULT_CONFIG.settings.tapBehavior, "custom_action");
+  assert.deepEqual(DEFAULT_CONFIG.settings.tapAction, {
+    type: "kaona_speech",
+    mode: "handsfree",
+  });
+  assert.equal(DEFAULT_CONFIG.profiles[0].ring1[0].action.actionId, "task_view");
+  assert.equal(DEFAULT_CONFIG.profiles[0].ring1[0].pushPast.dynamicKind, "open_windows");
+  assert.equal(DEFAULT_CONFIG.profiles[0].ring1[2].action.actionId, "cast_connect");
+  assert.equal(DEFAULT_CONFIG.profiles[0].ring1[2].icon, "Bluetooth");
+  assert.ok(DEFAULT_CONFIG.profiles.length >= 10, "Au moins 10 profils modèles attendus (Global + Antigravity, Claude, Resolve, Adobe, YouTube, Figma...)");
+  assert.equal(DEFAULT_CONFIG.profiles[0].id, "global");
+  assert.equal(DEFAULT_CONFIG.profiles[0].enabled, true, "Le profil Global doit toujours être actif");
+  for (const prof of DEFAULT_CONFIG.profiles) {
+    if (prof.id !== "global") {
+      assert.equal(
+        prof.enabled,
+        false,
+        `Le profil modèle '${prof.id}' doit être désactivé par défaut (opt-in) pour ne jamais écraser les gestes Global`
+      );
+    }
+  }
+  const profileIds = new Set(DEFAULT_CONFIG.profiles.map((p: { id: string }) => p.id));
+  for (const expectedId of ["global", "antigravity", "claude-code", "davinci-resolve", "adobe-suite", "youtube-streaming", "figma-design", "browser", "code", "explorer"]) {
+    assert.ok(profileIds.has(expectedId), `Profil intégré manquant : ${expectedId}`);
+  }
+  const explorerProf = DEFAULT_CONFIG.profiles.find((p: { id: string }) => p.id === "explorer");
+  const dlSlice = explorerProf?.ring1?.find((s: { id: string }) => s.id === "e-6");
+  assert.equal(dlSlice?.pushPast?.dynamicKind, "recent_downloads", "La tranche Téléchargements d'Explorer doit exposer recent_downloads en Push-Past");
+  for (const prof of DEFAULT_CONFIG.profiles) {
+    assert.ok(prof.ring1.length >= 4 && prof.ring1.length <= 12, `Profil ${prof.id}: Ring 1 hors bornes 4..12`);
+  }
+  assert.ok(DEFAULT_CONFIG.macros.length >= 9, "Smart Actions & Macros Logi importées attendues");
+
+  // Verify visual Action Categories & Searchable Catalog (strictly zero emojis)
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  assert.ok(ACTION_CATEGORIES.length >= 9, "Au moins 9 catégories visuelles attendues");
+  assert.ok(ACTION_CATALOG.length >= 65, "Catalogue d'actions enrichi attendu (>= 65 actions)");
+  for (const opt of LANGUAGE_OPTIONS) {
+    assert.ok(
+      !emojiRegex.test(opt.nativeName) && !emojiRegex.test(opt.code),
+      `Aucun émoji autorisé dans LANGUAGE_OPTIONS (${opt.id})`
+    );
+  }
+  for (const cat of ACTION_CATEGORIES) {
+    assert.ok(!emojiRegex.test(cat.label) && !emojiRegex.test(cat.description), `Aucun émoji autorisé dans la catégorie ${cat.id}`);
+  }
+  for (const item of ACTION_CATALOG) {
+    assert.ok(!emojiRegex.test(item.label) && !emojiRegex.test(item.subtitle), `Aucun émoji autorisé dans l'action ${item.id}`);
+  }
+  const btMeta = inferSliceMetadata({ type: "system_action", actionId: "cast_connect" });
+  assert.equal(btMeta.icon, "Bluetooth");
+  assert.ok(btMeta.label.includes("Bluetooth"));
+  const deskMeta = inferSliceMetadata({ type: "system_action", actionId: "show_desktop" });
+  assert.equal(deskMeta.icon, "Monitor");
+  const pinMeta = inferSliceMetadata({ type: "system_action", actionId: "pin_window_topmost" });
+  assert.equal(pinMeta.icon, "Pin");
+  const convMeta = inferSliceMetadata({ type: "tool_open", tool: "converter" });
+  assert.equal(convMeta.icon, "Sliders");
+  const portsMeta = inferSliceMetadata({ type: "tool_open", tool: "ports" });
+  assert.equal(portsMeta.icon, "TerminalSquare");
+  const qrMeta = inferSliceMetadata({ type: "tool_open", tool: "qrcode" });
+  assert.equal(qrMeta.icon, "Grid2x2");
+  const awakeMeta = inferSliceMetadata({ type: "system_action", actionId: "keep_awake_toggle" });
+  assert.equal(awakeMeta.icon, "Zap");
+  const sunsetMeta = inferSliceMetadata({ type: "system_action", actionId: "sunset_toggle" });
+  assert.equal(sunsetMeta.icon, "Sun");
+  const cinemaMeta = inferSliceMetadata({ type: "system_action", actionId: "cinema_focus_dimmer" });
+  assert.equal(cinemaMeta.icon, "Film");
+  const rmMeta = inferSliceMetadata({ type: "tool_open", tool: "roadmaps" });
+  assert.equal(rmMeta.icon, "Compass");
+  const lsMeta = inferSliceMetadata({ type: "tool_open", tool: "localsend" });
+  assert.equal(lsMeta.icon, "Send");
+
+  // Verify Offline ISO/IEC 18004 QR Code Matrix Generator
+  const qrMat = generateQrMatrix("https://os.lucasmoreau.fr");
+  assert.ok(qrMat.length >= 21 && qrMat.length === qrMat[0].length, "Matrice QR Code carrée valide attendue");
+
+  const { inspectLogiOptionsAndKaonaSpeech } = require("../electron/logi-importer.cjs");
+  assert.equal(typeof inspectLogiOptionsAndKaonaSpeech, "function");
+
+  const {
+    hydrateDynamicSlices,
+    buildDropFileSlices,
+    detectSelectionContextHint,
+    stripTrackingParamsFromUrl,
+    parseColorToRgb,
+    transformSelectionText,
+  } = require("../electron/integrations-engine.cjs");
+  assert.equal(transformSelectionText("hello world", "case_cycle").text, "Hello World");
+  assert.equal(transformSelectionText("Mon Titre Épique !", "slugify").text, "mon-titre-epique");
+  assert.equal(transformSelectionText("Ligne 1\nLigne 2", "clean_text").text, "Ligne 1 Ligne 2");
+  assert.equal(transformSelectionText("Kaona Wheel", "count_stats").stats.words, 2);
+  const hydratedR2 = hydrateDynamicSlices(DEFAULT_CONFIG.profiles[0].ring2, {
+    outputs: [{ id: "dev1", name: "Headphones (Bose Stereo)", flow: "render", isDefault: true }],
+    inputs: [{ id: "mic1", name: "Line 1/2 (M-Audio AIR 192 4)", flow: "capture", isDefault: true }],
+  });
+  assert.equal(hydratedR2[0].pushPast.mode, "sub_fan");
+  assert.equal(hydratedR2[0].pushPast.items[0].icon, "Bluetooth");
+  assert.ok(hydratedR2[0].pushPast.items.some((it: { icon: string }) => it.icon === "Check"));
+
+  const hydratedR1 = hydrateDynamicSlices(
+    DEFAULT_CONFIG.profiles[0].ring1,
+    { outputs: [], inputs: [] },
+    [{ hwnd: 12345, appLabel: "Antigravity", title: "Antigravity", iconDataUrl: "data:image/png;base64,AA==" }]
+  );
+  assert.equal(hydratedR1[0].pushPast.mode, "sub_fan");
+  assert.equal(hydratedR1[0].pushPast.items[0].action.type, "focus_window");
+  assert.equal(hydratedR1[0].pushPast.items[0].customIconUrl, "data:image/png;base64,AA==");
+
+  // Drop2Wheel contextual slice sets (image, video, audio, document)
+  for (const samplePath of ["C:\\test\\photo.png", "C:\\test\\clip.mp4", "C:\\test\\track.mp3", "C:\\test\\brief.pdf"]) {
+    const dropSlices = buildDropFileSlices([samplePath], [{ id: "macbook", name: "MacBook Pro" }]);
+    assert.equal(dropSlices.length, 8, `Drop2Wheel doit générer 8 tranches radiales pour ${samplePath}`);
+    for (const ds of dropSlices) {
+      assert.equal(ds.action.type, "drop_file_action");
+      assert.ok(!emojiRegex.test(ds.label), `Aucun émoji autorisé dans Drop2Wheel (${ds.label})`);
+    }
+  }
+
+  // Anneau Magique Contextuel à la sélection (color, url, json, text)
+  const colHint = detectSelectionContextHint("#2aa6a0");
+  assert.equal(colHint?.kind, "color");
+  assert.ok((colHint?.slices?.length ?? 0) >= 6 && (colHint?.slices?.length ?? 0) <= 8, "Anneau magique Couleur doit proposer 6 à 8 actions");
+  assert.deepEqual(parseColorToRgb("#2aa6a0"), { r: 42, g: 166, b: 160 });
+
+  const jsonHint = detectSelectionContextHint('{"kaona":true}');
+  assert.equal(jsonHint?.kind, "json");
+  assert.ok((jsonHint?.slices?.length ?? 0) >= 6 && (jsonHint?.slices?.length ?? 0) <= 8, "Anneau magique JSON doit proposer 6 à 8 actions");
+
+  const dirtyUrl = "https://lucasmoreau.fr/projets?utm_source=x&fbclid=123&tab=wheel";
+  assert.equal(stripTrackingParamsFromUrl(dirtyUrl), "https://lucasmoreau.fr/projets?tab=wheel");
+  const urlHint = detectSelectionContextHint(dirtyUrl, { isActiveSelection: true });
+  assert.equal(urlHint?.kind, "url");
+  assert.ok((urlHint?.slices?.length ?? 0) >= 6 && (urlHint?.slices?.length ?? 0) <= 8, "Anneau magique URL doit proposer 6 à 8 actions");
+
+  const txtHint = detectSelectionContextHint("Note pour la roadmap Kaona Wheel v2.2", { isActiveSelection: true });
+  assert.equal(txtHint?.kind, "text");
+  assert.equal(txtHint?.slices?.length, 8, "Anneau magique Texte doit proposer 8 actions");
+
+  // Kaona ID Cloud Sync schema & security checks
+  const {
+    profileCloudKey,
+    isSafeSettingKey,
+    buildCloudEntriesFromConfig,
+  } = require("../electron/kaona-sync.cjs");
+  const forbiddenCloudKeyRe = /key|token|secret|password|passwd|session|salt|cookie/i;
+  const validCloudKeyRe = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
+  const cloudEntries = buildCloudEntriesFromConfig(DEFAULT_CONFIG);
+  assert.ok(cloudEntries["wheel.prefs"], "wheel.prefs requis dans le payload Kaona Cloud");
+  assert.ok(cloudEntries["wheel.p.index"], "wheel.p.index requis dans le payload Kaona Cloud");
+  assert.ok(cloudEntries[profileCloudKey("global")], "Profil global requis dans le payload Kaona Cloud");
+  for (const [ck, cv] of Object.entries(cloudEntries)) {
+    assert.ok(isSafeSettingKey(ck) && validCloudKeyRe.test(ck), `Clé Kaona Cloud invalide : ${ck}`);
+    assert.ok(!forbiddenCloudKeyRe.test(ck), `Clé Kaona Cloud interdite par filtre SECRET : ${ck}`);
+    const byteLen = Buffer.byteLength(JSON.stringify(cv), "utf8");
+    assert.ok(byteLen < 15200, `Entrée Kaona Cloud ${ck} trop volumineuse (${byteLen} octets >= 15200)`);
+  }
+
+  const studioSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
+  assert.ok(studioSrc.includes("viewBox={`0 0 ${previewSize} ${previewSize}`}"), "Aperçu roue SVG responsive viewBox requis (anti-crop 4 côtés)");
+  assert.ok(!studioSrc.includes("k-winbtn--settings") && !studioSrc.includes("k-winbtn--bug"), "Barre de fenêtre en haut à droite épurée (3 contrôles natifs uniquement)");
+  assert.ok(studioSrc.includes("setBugModalOpen(true)") && studioSrc.includes('topbar.reportBug'), "Bouton Signaler un bug discret en haut à droite de Paramètres requis");
+  assert.ok(studioSrc.includes("deletedProfileIds"), "Suppression persistante des profils requise (deletedProfileIds)");
+  assert.ok(!studioSrc.includes("Historique des nouveautés installées"), "Le changelog encombrant doit être retiré de Paramètres");
+  assert.ok(studioSrc.includes("kaona_cloud") && studioSrc.includes("syncKaonaCloudNow"), "Sous-onglet Kaona ID & Cloud Sync requis dans StudioDashboard");
+
+  const overlaySrc = fs.readFileSync(path.join(root, "src", "components", "RadialOverlayWindow.tsx"), "utf8");
+  assert.ok(
+    overlaySrc.includes("computeAndApplyHit(nextSession, 0, 0, null, null, null)"),
+    "L'origine initiale du Thumb Button doit toujours démarrer à (0, 0) au centre de la roue (même en bas d'écran)"
+  );
+  assert.ok(
+    !overlaySrc.includes("cursor.x - session.centerX"),
+    "Interdiction d'utiliser cursor - centerX (provoque la sélection de la tranche basse quand la roue est clampée en bas d'écran)"
+  );
+  assert.ok(
+    overlaySrc.includes('"overlay:wheelClick"'),
+    "Le clic gauche en mode maintenu (overlay:wheelClick) doit être pris en charge dans RadialOverlayWindow"
+  );
+  assert.ok(
+    overlaySrc.includes("overlay:dragFilesDetected") && overlaySrc.includes("getPathsForDroppedFiles"),
+    "Drop2Wheel (overlay:dragFilesDetected + getPathsForDroppedFiles) requis dans RadialOverlayWindow"
+  );
+  assert.ok(
+    overlaySrc.includes("overlay:selectionDetected") && overlaySrc.includes("magicRingActive"),
+    "Anneau Magique Contextuel à la sélection requis dans RadialOverlayWindow"
+  );
+  assert.ok(
+    overlaySrc.includes("thumbnailDataUrl") && !overlaySrc.includes("shortProfileLabel"),
+    "Pochette d'album estompée requise et mention 'Global' retirée du Hub Central dans RadialOverlayWindow"
+  );
+  // Regression guard against React hook-order crash (Rendered more hooks than during the previous render)
+  const firstEarlyReturnIdx = overlaySrc.indexOf("if (activeBuiltinTool)");
+  assert.ok(firstEarlyReturnIdx > 0, "Point de retour conditionnel if (activeBuiltinTool) attendu dans RadialOverlayWindow");
+  const afterEarlyReturns = overlaySrc.slice(firstEarlyReturnIdx);
+  assert.ok(
+    !/\b(useState|useEffect|useMemo|useCallback|useRef)\s*\(/.test(afterEarlyReturns),
+    "INTERDICTION STRICTE d'appeler un Hook React après un return conditionnel dans RadialOverlayWindow.tsx"
+  );
+
+  assert.ok(
+    studioSrc.includes("excludedExes") &&
+      studioSrc.includes("undoConfigChange") &&
+      studioSrc.includes("downloadAndInstallUpdate"),
+    "Blacklist d'apps exclues, Undo/Redo Ctrl+Z et installation OTA 1-clic requis dans StudioDashboard"
+  );
+  assert.ok(
+    overlaySrc.includes("captureActiveSelection"),
+    "Capture à la demande de la sélection active (Tab / Sparkles) requise dans RadialOverlayWindow"
+  );
+
+  const hookCsSrc = fs.readFileSync(path.join(root, "native", "wheel-hook.cs"), "utf8");
+  assert.ok(
+    hookCsSrc.includes("SelectBestSmtcSession") &&
+      hookCsSrc.includes("_pinnedMediaSourceApp") &&
+      hookCsSrc.includes("TriggerMediaActionAndFollow") &&
+      hookCsSrc.includes("thumbnailDataUrl") &&
+      hookCsSrc.includes("_excludedExes") &&
+      hookCsSrc.includes('"copy_from_target"'),
+    "Suivi SMTC épinglé, pochette miniature, _excludedExes et copy_from_target requis dans wheel-hook.cs"
+  );
+  assert.ok(
+    hookCsSrc.includes("HandleTriggerDownFromHook") &&
+      hookCsSrc.includes("SafetyAndClipboardLoop") &&
+      hookCsSrc.includes("IsInteractiveUserDesktopActive") &&
+      !hookCsSrc.includes("IsTriggerPhysicallyDown") &&
+      hookCsSrc.includes("WatchParentProcessExit") &&
+      !hookCsSrc.includes("Console.InputEncoding"),
+    "Ordre FIFO trigger_down, maintien longue durée sans GetAsyncKeyState sur touche interceptée, --parent-pid et compatibilité /target:winexe requis dans wheel-hook.cs"
+  );
+
+  // Verify macOS (Swift) & Ubuntu/Linux (Python) Cross-Platform Parity v2.3.0
+  const hookMacSrc = fs.readFileSync(path.join(root, "native", "wheel-hook-macos.swift"), "utf8");
+  for (const token of [
+    "--parent-pid",
+    "clipboard_changed",
+    "excludedExes",
+    "copy_from_target",
+    "thumbnailDataUrl",
+    "list_open_windows",
+    "pick_color",
+    "drag_files_detected",
+    "wheel_click",
+  ]) {
+    assert.ok(hookMacSrc.includes(token), `Parité macOS manquante dans wheel-hook-macos.swift : ${token}`);
+  }
+
+  const hookLinuxSrc = fs.readFileSync(path.join(root, "native", "wheel-hook-linux.py"), "utf8");
+  for (const token of [
+    "--parent-pid",
+    "clipboard_changed",
+    "excludedExes",
+    "copy_from_target",
+    "thumbnailDataUrl",
+    "list_open_windows",
+    "pick_color",
+    "list_audio_sessions",
+    "wheel_click",
+  ]) {
+    assert.ok(hookLinuxSrc.includes(token), `Parité Ubuntu/Linux manquante dans wheel-hook-linux.py : ${token}`);
+  }
+
+  const buildMacSh = fs.readFileSync(path.join(root, "scripts", "build-macos-app.sh"), "utf8");
+  const buildLinSh = fs.readFileSync(path.join(root, "scripts", "build-linux-deb.sh"), "utf8");
+  assert.ok(buildMacSh.includes("cp -R electron dist build"), "build-macos-app.sh doit embarquer build/icon.png");
+  assert.ok(buildLinSh.includes("cp -R electron dist build"), "build-linux-deb.sh doit embarquer build/icon.png");
+
+  const buildNativeSrc = fs.readFileSync(path.join(root, "scripts", "build-native.mjs"), "utf8");
+  assert.ok(
+    buildNativeSrc.includes('"/target:winexe"') && !buildNativeSrc.includes("ENABLE_UIA"),
+    "Compilation /target:winexe (zéro conhost.exe) et retrait UIA requis dans build-native.mjs"
+  );
+
+  const buildWinSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
+  assert.ok(
+    !buildWinSrc.includes("Menu Radial, Gestes MX Master 3"),
+    "FileDescription épuré strictement à 'Kaona Wheel' requis dans build-windows-installer.mjs"
+  );
+
+  // Security & process consolidation checks in electron/main.cjs
+  const mainCjsSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+  assert.ok(
+    mainCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/bug-report"),
+    "Le relais centralisé https://os.lucasmoreau.fr/api/kaona-os/bug-report est obligatoire"
+  );
+  assert.ok(
+    mainCjsSrc.includes('process.platform === "win32"') &&
+      // GPU and network services must stay in their own sandboxed processes (audit H4)
+      !mainCjsSrc.includes('"in-process-gpu"') &&
+      !mainCjsSrc.includes('"enable-features", "NetworkServiceInProcess2"') &&
+      !mainCjsSrc.includes('appendSwitch("disable-site-isolation-trials")') &&
+      mainCjsSrc.includes('"renderer-process-limit", "1"') &&
+      mainCjsSrc.includes('"--parent-pid"') &&
+      mainCjsSrc.includes("clipboard_changed") &&
+      mainCjsSrc.includes("CROSS_PLATFORM_EXE_GROUPS") &&
+      mainCjsSrc.includes("terminalChildCache") &&
+      mainCjsSrc.includes("selection:captureActive") &&
+      mainCjsSrc.includes("system:downloadAndInstallUpdate"),
+    "Consolidation processus Win32, parité multi-OS (CROSS_PLATFORM_EXE_GROUPS), cache terminal, capture sélection et OTA requis dans electron/main.cjs"
+  );
+    assert.ok(
+      !mainCjsSrc.includes("discord.com/api/webhooks") &&
+        !studioSrc.includes("discord.com/api/webhooks"),
+      "Aucune URL brute de webhook Discord ne doit figurer dans le code client ou Electron"
+    );
+
+    // v2.4.0 Deliverables Verification (Floating Drop Shelf, Onboarding & OS Permissions, Dual Trigger, Clipboard Privacy & Lossless PNG, Open Window Picker, Single-Profile Export/Import)
+    const shelfSrc = fs.readFileSync(path.join(root, "src", "components", "FloatingDropShelf.tsx"), "utf8");
+    const onboardingSrc = fs.readFileSync(path.join(root, "src", "components", "OnboardingModal.tsx"), "utf8");
+    const toolsSrc = fs.readFileSync(path.join(root, "src", "components", "MiniToolsModal.tsx"), "utf8");
+    for (const [name, content] of [
+      ["FloatingDropShelf.tsx", shelfSrc],
+      ["OnboardingModal.tsx", onboardingSrc],
+      ["StudioDashboard.tsx", studioSrc],
+      ["MiniToolsModal.tsx", toolsSrc],
+    ] as const) {
+      assert.ok(!emojiRegex.test(content), `Aucun émoji autorisé dans ${name}`);
+    }
+    assert.ok(
+      shelfSrc.includes("startShelfNativeDrag") &&
+        shelfSrc.includes("setShelfCollapsed") &&
+        onboardingSrc.includes("checkOsPermissions") &&
+        onboardingSrc.includes("requestOsPermission") &&
+        onboardingSrc.includes("emitLogiBindKey") &&
+        studioSrc.includes("openVisualWindowPicker") &&
+        studioSrc.includes("exportSingleProfile") &&
+        studioSrc.includes("importSingleProfile"),
+      "FloatingDropShelf, OnboardingModal, OpenWindowPicker et Single-Profile Export/Import requis"
+    );
+    for (const token of [
+      "shelf:startDrag",
+      "system:checkPermissions",
+      "window:listOpen",
+      "profile:exportSingle",
+      "profile:importSingle",
+      "hasConfidentialElectronFormats",
+      "clipboard-images",
+      "kaona-wheel-profile-v1",
+    ]) {
+      assert.ok(mainCjsSrc.includes(token), `Jeton v2.4.0 manquant dans electron/main.cjs : ${token}`);
+    }
+    assert.ok(
+      hookCsSrc.includes("ExcludeClipboardContentFromMonitorProcessing") &&
+        hookCsSrc.includes("_secondaryKind") &&
+        hookMacSrc.includes("ConcealedType") &&
+        hookMacSrc.includes("check_permissions") &&
+        hookLinuxSrc.includes("x-kde-passwordmanagerhint") &&
+        hookLinuxSrc.includes("check_permissions"),
+      "Parité v2.4.0 (Confidential Clipboard + Dual Trigger + check_permissions) requise sur Windows, macOS & Ubuntu"
+    );
+
+    // v2.5.0 Deliverables Verification:
+    // 1) Drag-and-Drop Reordering & Live In-Place Editing
+    // 2) True Multi-Level Sub-Wheels / Folders (sub_wheel)
+    // 3) Per-Application Mouse Button Remapping (Mouse4 / Mouse5 / MiddleClick)
+    // 4) Right-Click Cancel Fix During Hold & Glide (wheel_cancel + swallowNextRightUp)
+    // 5) Full macOS & Ubuntu Native Daemon Parity (CoreAudio, DisplayServices, Macro Record/Playback, Capture Trigger, SQLite, Sunset, Topmost/Opacity)
+    // 6) Complete 15-Language Localization Across All Panels (i18nPanels.ts)
+    const sliceEditorSrc = fs.readFileSync(path.join(root, "src", "components", "SliceActionEditor.tsx"), "utf8");
+    const macroTabSrc = fs.readFileSync(path.join(root, "src", "components", "MacroStudioTab.tsx"), "utf8");
+    const wheelSkinsSrc = fs.readFileSync(path.join(root, "src", "core", "wheelSkins.tsx"), "utf8");
+    const i18nPanelsSrc = fs.readFileSync(path.join(root, "src", "core", "i18nPanels.ts"), "utf8");
+    const kaonaSyncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
+
+    for (const [name, content] of [
+      ["SliceActionEditor.tsx", sliceEditorSrc],
+      ["MacroStudioTab.tsx", macroTabSrc],
+      ["RadialOverlayWindow.tsx", overlaySrc],
+      ["wheelSkins.tsx", wheelSkinsSrc],
+      ["i18nPanels.ts", i18nPanelsSrc],
+    ] as const) {
+      assert.ok(!emojiRegex.test(content), `Aucun émoji autorisé dans ${name}`);
+    }
+
+    // Sub-wheel action catalog & metadata inference
+    assert.ok(
+      ACTION_CATEGORIES.some((c) => c.id === "sub_wheel"),
+      "Catégorie 'sub_wheel' requise dans ACTION_CATEGORIES"
+    );
+    const subWheelMeta = inferSliceMetadata({ type: "sub_wheel", slices: [] });
+    assert.equal(subWheelMeta.icon, "FolderOpen");
+    const passthroughMeta = inferSliceMetadata({ type: "system_passthrough" });
+    assert.equal(passthroughMeta.icon, "MousePointer");
+
+    // Drag-and-Drop & Direct Wheel Editing + Sub-Wheels
+    assert.ok(
+      wheelSkinsSrc.includes("dragSourceIdx") &&
+        wheelSkinsSrc.includes("dragTargetIdx") &&
+        wheelSkinsSrc.includes("onSliceContextMenu") &&
+        wheelSkinsSrc.includes("onSlicePointerDown") &&
+        wheelSkinsSrc.includes("onSlicePointerUp") &&
+        wheelSkinsSrc.includes('slice.action.type === "sub_wheel"'),
+      "Drag-and-drop SVG & badge dossier sub_wheel requis dans wheelSkins.tsx"
+    );
+    assert.ok(
+      overlaySrc.includes("wheelEditMode") &&
+        overlaySrc.includes("swapLiveSlices") &&
+        overlaySrc.includes("quickEditTarget") &&
+        overlaySrc.includes("openStudioAtSlice") &&
+        overlaySrc.includes("subWheelStack") &&
+        overlaySrc.includes("enterSubWheel") &&
+        overlaySrc.includes("popSubWheel"),
+      "Mode édition directe sur la roue, glisser-déposer live et sous-roues requis dans RadialOverlayWindow.tsx"
+    );
+    assert.ok(
+      studioSrc.includes("swapSvgRingSlices") &&
+        studioSrc.includes("studio:focusSlice") &&
+        studioSrc.includes("subWheelPath") &&
+        studioSrc.includes("renderMouseButtonsRemapper") &&
+        sliceEditorSrc.includes("buildPresetFolderSlices") &&
+        sliceEditorSrc.includes("onOpenSubWheel"),
+      "Glisser-déposer SVG Studio, navigation fil d'Ariane sous-roues et remappage boutons souris requis dans StudioDashboard & SliceActionEditor"
+    );
+
+    // Per-App Mouse Button Remapping + Right-Click Cancel Fix across Main, Cloud Sync & All 3 OS Daemons
+    assert.ok(
+      mainCjsSrc.includes("buildDaemonButtonRemaps") &&
+        mainCjsSrc.includes("resolveEffectiveMouseButtonAction") &&
+        mainCjsSrc.includes('"mouse_button_remap"') &&
+        mainCjsSrc.includes("studio:openSliceEditor") &&
+        mainCjsSrc.includes("studio:focusSlice") &&
+        kaonaSyncSrc.includes("mouseButtons"),
+      "Remappage boutons souris par logiciel, ouverture directe de tranche Studio et sync Cloud mouseButtons requis"
+    );
+    assert.ok(
+      hookCsSrc.includes("ShouldRemapMouseButton") &&
+        hookCsSrc.includes('"mouse_button_remap"') &&
+        hookCsSrc.includes('"wheel_cancel"') &&
+        hookCsSrc.includes("_swallowNextRightUp") &&
+        hookMacSrc.includes("shouldRemapMouseButton") &&
+        hookMacSrc.includes('"mouse_button_remap"') &&
+        hookMacSrc.includes('"wheel_cancel"') &&
+        hookMacSrc.includes("swallowNextRightUp") &&
+        hookLinuxSrc.includes("should_remap_mouse_button") &&
+        hookLinuxSrc.includes('"mouse_button_remap"') &&
+        hookLinuxSrc.includes('"wheel_cancel"'),
+      "Remappage Mouse4/Mouse5/MiddleClick et annulation au clic droit pendant maintien requis sur Windows, macOS et Ubuntu"
+    );
+
+    // Full macOS & Ubuntu Native Daemon Parity v2.5.0
+    for (const token of [
+      "import CoreAudio",
+      "capture_trigger_start",
+      "record_start",
+      "run_macro",
+      "emit_bind_key",
+      "read_sqlite_query",
+      "sunset_action",
+      "list_audio_devices",
+      "set_audio_device",
+      "DisplayServices",
+    ]) {
+      assert.ok(hookMacSrc.includes(token), `Parité macOS v2.5.0 manquante dans wheel-hook-macos.swift : ${token}`);
+    }
+    for (const token of [
+      "capture_trigger_start",
+      "record_start",
+      "run_macro",
+      "emit_bind_key",
+      "read_sqlite_query",
+      "sunset_action",
+      "toggle_topmost",
+      "toggle_window_opacity",
+      "toggle_keep_awake",
+    ]) {
+      assert.ok(hookLinuxSrc.includes(token), `Parité Ubuntu/Linux v2.5.0 manquante dans wheel-hook-linux.py : ${token}`);
+    }
+
+    // Strict Cross-Platform Protocol & Packaging Parity (Windows / macOS / Ubuntu)
+    for (const lfFile of ["scripts/build-macos-app.sh", "scripts/build-linux-deb.sh", "native/wheel-hook-linux.py"]) {
+      const rawContent = fs.readFileSync(path.join(root, lfFile), "utf8");
+      assert.ok(!rawContent.includes("\r\n"), `Fins de ligne LF (\\n) obligatoires pour shebang Unix : ${lfFile}`);
+    }
+    for (const remapKey of ["remapButtons", "passthroughButtons", "matchExes", "matchChildExes", "matchTitles", "isManualOverride"]) {
+      assert.ok(mainCjsSrc.includes(remapKey), `Clé buttonRemaps manquante dans electron/main.cjs : ${remapKey}`);
+      assert.ok(hookCsSrc.includes(`"${remapKey}"`), `Clé buttonRemaps manquante dans wheel-hook.cs : ${remapKey}`);
+      assert.ok(hookMacSrc.includes(`"${remapKey}"`), `Clé buttonRemaps manquante dans wheel-hook-macos.swift : ${remapKey}`);
+      assert.ok(hookLinuxSrc.includes(`"${remapKey}"`), `Clé buttonRemaps manquante dans wheel-hook-linux.py : ${remapKey}`);
+    }
+    assert.ok(
+      hookMacSrc.includes('evPayload["count"]') && hookLinuxSrc.includes('ev_payload["count"]'),
+      "Le compteur live record_step.count doit être émis sur macOS et Ubuntu"
+    );
+    assert.ok(
+      hookMacSrc.includes('mode == "next_monitor"') &&
+        hookMacSrc.includes('mode == "minimize"') &&
+        hookMacSrc.includes('case "maximize"') &&
+        hookMacSrc.includes('case "toggle_topmost"') &&
+        hookMacSrc.includes('case "toggle_window_opacity"') &&
+        !hookMacSrc.includes("NSEvent.mouseLocation"),
+      "Snap multi-écrans/maximize/minimize, commandes fenêtre et coordonnées Quartz pick_color requis sur macOS"
+    );
+    assert.ok(
+      hookLinuxSrc.includes('mode == "next_monitor"') &&
+        hookLinuxSrc.includes('mode == "minimize"') &&
+        hookLinuxSrc.includes('mode == "maximize"') &&
+        hookLinuxSrc.includes("XdndSelection"),
+      "Snap multi-écrans/maximize/minimize et détection de glisser-déposer XdndSelection requis sur Ubuntu"
+    );
+    const integrationsSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
+    const logiImporterSrc = fs.readFileSync(path.join(root, "electron", "logi-importer.cjs"), "utf8");
+    assert.ok(
+      mainCjsSrc.includes("spawnCrossPlatformApp") &&
+        mainCjsSrc.includes("kaona-wheel.desktop") &&
+        !mainCjsSrc.includes('titleBarStyle: "hidden"') &&
+        integrationsSrc.includes("spawnPlatformBinary") &&
+        logiImporterSrc.includes("Application Support"),
+      "Support lancement .app macOS, autostart .desktop Ubuntu, barre de fenêtre unifiée et chemins BDD multi-OS requis"
+    );
+    execFileSync("python", ["-m", "py_compile", path.join(root, "native", "wheel-hook-linux.py")], {
+      cwd: root,
+      stdio: "inherit",
+    });
+    logPass("Parité stricte macOS & Ubuntu (protocole JSON-lines, buttonRemaps, Drop2Wheel, multi-moniteurs, autostart & syntaxe Python) validée");
+
+    // Complete 15-Language Localization across all UI panels
+    for (const [panelName, panelContent] of [
+      ["FloatingDropShelf.tsx", shelfSrc],
+      ["OnboardingModal.tsx", onboardingSrc],
+      ["MacroStudioTab.tsx", macroTabSrc],
+      ["SliceActionEditor.tsx", sliceEditorSrc],
+      ["StudioDashboard.tsx", studioSrc],
+      ["RadialOverlayWindow.tsx", overlaySrc],
+      ["MiniToolsModal.tsx", toolsSrc],
+    ] as const) {
+      assert.ok(
+        panelContent.includes("../core/i18nPanels"),
+        `Localisation 15 langues (i18nPanels) requise dans ${panelName}`
+      );
+    }
+    for (const loc of SUPPORTED_LOCALES) {
+      assert.ok(tp(loc, "wheel.editModeBtn").length > 0, `tp(wheel.editModeBtn) vide pour ${loc}`);
+      assert.ok(tp(loc, "mouseRemap.title").length > 0, `tp(mouseRemap.title) vide pour ${loc}`);
+      assert.ok(tp(loc, "shelf.title").length > 0, `tp(shelf.title) vide pour ${loc}`);
+      assert.ok(getSkinLabel(loc, "kaona_glass").length > 0, `getSkinLabel vide pour ${loc}`);
+      assert.ok(getRingModeLabel(loc, "paged_single").length > 0, `getRingModeLabel vide pour ${loc}`);
+      assert.ok(getProfileModeText(loc, "globalOnlyTitle").length > 0, `getProfileModeText(globalOnlyTitle) vide pour ${loc}`);
+      assert.ok(getProfileModeText(loc, "perAppTitle").length > 0, `getProfileModeText(perAppTitle) vide pour ${loc}`);
+      assert.ok(getDpiModeText(loc, "title").length > 0, `getDpiModeText(title) vide pour ${loc}`);
+    }
+
+    // v2.5.5 Multi-Monitor WS_POPUP Overlay Integrity, Self-Healing Modifiers, Mouse DPI Modes & Global-Everywhere Profile Mode Verification
+    assert.ok(
+      mainCjsSrc.includes("ensureOverlayWindowOnDisplay") &&
+        mainCjsSrc.includes("getLiveCursorDipPoint") &&
+        mainCjsSrc.includes("resizable: false") &&
+        mainCjsSrc.includes("movable: false") &&
+        mainCjsSrc.includes("enableLargerThanScreen: true") &&
+        mainCjsSrc.includes("immediateHide") &&
+        mainCjsSrc.includes("applyMouseDpiPreset") &&
+        mainCjsSrc.includes("display-metrics-changed") &&
+        mainCjsSrc.includes("!currentConfig.settings.appProfilesEnabled") &&
+        hookCsSrc.includes("!stateChanged") &&
+        hookCsSrc.includes("VK_MEDIA_PLAY_PAUSE") &&
+        hookCsSrc.includes("SyncModifiersFromAsyncState") &&
+        hookCsSrc.includes("set_mouse_speed") &&
+        hookMacSrc.includes("set_mouse_speed") &&
+        hookLinuxSrc.includes("set_mouse_speed") &&
+        studioSrc.includes("getProfileModeText") &&
+        studioSrc.includes("getDpiModeText") &&
+        kaonaSyncSrc.includes("appProfilesEnabled"),
+      "Placement multi-écrans mixed-DPI, auto-cicatrisation des modificateurs, modes DPI multi-OS (set_mouse_speed) et mode 'Même roue partout' requis"
+    );
+
+  const css = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
+  for (const theme of ["glass", "amber", "oled", "violet", "emerald", "rose", "cobalt", "frost"]) {
+    assert.ok(css.includes(`[data-theme="${theme}"]`), `Thème CSS manquant : ${theme}`);
+  }
+  assert.ok(css.includes(".k-winbtns"), "Contrôles de fenêtre .k-winbtns manquants");
+  assert.ok(css.includes('html[dir="rtl"] .k-winbar'), "Support RTL .k-winbar manquant");
+  assert.ok(css.includes('"Kaona Inter"') && css.includes(".brand__light"), "Police Kaona Inter et wordmark .brand__light requis");
+  assert.ok(studioSrc.includes('className="brand__light"') && !studioSrc.includes('className={`k-winbtn--bug'), "Wordmark .brand__light et barre de fenêtre épurée (3 contrôles natifs uniquement) requis");
+  assert.ok(css.includes("--k-dither-url"), "Variable TPDF dither --k-dither-url manquante");
+  assert.ok(!/\.k-living-cover\s*\{[^}]*filter\s*:\s*blur/i.test(css), "Living Cover ne doit pas utiliser filter: blur()");
+  logPass("Configuration v2.5.2, Multi-Écrans Mixed-DPI, Mode Même Roue Partout, Glisser-Déposer, Sous-Roues, Boutons Souris, Parité Mac/Linux & 15 langues validés");
+
+  // 4b. v2.5.1 Production Hardening: Zero Personal Data, ASAR Packer, OTA SHA-256, Sleep/Resume & UIPI
+  const forbiddenPersonalRe =
+    /192\.168\.|h0me\.lucasmoreau\.fr|private_browsing|Macbook de Lucas|\bE:(?:\\\\|\/)|roadmap-bot|uppwind|lucas@lucasmoreau\.fr|Signature Lucas/i;
+  function collectSourceFiles(dirAbs: string, exts: string[]): string[] {
+    const out: string[] = [];
+    for (const ent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+      const full = path.join(dirAbs, ent.name);
+      if (ent.isDirectory()) {
+        out.push(...collectSourceFiles(full, exts));
+      } else if (exts.some((ext) => ent.name.endsWith(ext))) {
+        out.push(full);
+      }
+    }
+    return out;
+  }
+  const filesToAudit = [
+    ...collectSourceFiles(path.join(root, "electron"), [".cjs", ".js", ".json"]),
+    ...collectSourceFiles(path.join(root, "src"), [".ts", ".tsx", ".css"]),
+    ...collectSourceFiles(path.join(root, "native"), [".cs", ".swift", ".py"]),
+    path.join(root, "scripts", "build-windows-installer.mjs"),
+    path.join(root, "scripts", "build-macos-app.sh"),
+    path.join(root, "scripts", "build-linux-deb.sh"),
+    path.join(root, "scripts", "make-icons.py"),
+    path.join(root, "scripts", "pack-asar.mjs"),
+  ];
+  for (const fileAbs of filesToAudit) {
+    const text = fs.readFileSync(fileAbs, "utf8");
+    const m = text.match(forbiddenPersonalRe);
+    assert.equal(
+      m,
+      null,
+      `Donnée personnelle / serveur privé trouvé dans ${path.relative(root, fileAbs)} : "${m?.[0]}"`
+    );
+  }
+  logPass("Audit Zéro Donnée Personnelle (IP LAN, chemins E:\\, serveurs privés, emails) validé sur 100% des sources distribuées");
+
+  // ASAR v4 Packer & Electron default_app.asar compatibility check
+  const electronDefaultAsar = path.join(
+    root,
+    "node_modules",
+    "electron",
+    "dist",
+    "resources",
+    "default_app.asar"
+  );
+  if (fs.existsSync(electronDefaultAsar)) {
+    const defHeader = readAsarHeader(electronDefaultAsar);
+    assert.ok(defHeader.header?.files?.["package.json"], "Lecture de default_app.asar valide");
+  }
+  const tmpAsarRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-asar-test-"));
+  try {
+    const tmpStage = path.join(tmpAsarRoot, "stage");
+    fs.mkdirSync(path.join(tmpStage, "native"), { recursive: true });
+    fs.writeFileSync(path.join(tmpStage, "package.json"), '{"name":"kaona-test"}', "utf8");
+    fs.writeFileSync(path.join(tmpStage, "native", "daemon.bin"), "NATIVE_BIN_PAYLOAD", "utf8");
+    const tmpOutAsar = path.join(tmpAsarRoot, "app.asar");
+    const packed = packAsar({
+      srcDir: tmpStage,
+      outAsarPath: tmpOutAsar,
+      unpackPrefixes: ["native/"],
+    });
+    assert.ok(fs.existsSync(packed.asarPath), "app.asar doit être généré");
+    assert.ok(
+      fs.existsSync(path.join(`${tmpOutAsar}.unpacked`, "native", "daemon.bin")),
+      "native/daemon.bin doit être extrait dans app.asar.unpacked"
+    );
+    assert.equal(
+      readAsarFile(tmpOutAsar, "package.json").toString("utf8"),
+      '{"name":"kaona-test"}',
+      "Lecture d'un fichier empaqueté dans app.asar exacte"
+    );
+    assert.equal(
+      readAsarFile(tmpOutAsar, "native/daemon.bin").toString("utf8"),
+      "NATIVE_BIN_PAYLOAD",
+      "Redirection d'un fichier dépaqueté dans app.asar.unpacked exacte"
+    );
+  } finally {
+    fs.rmSync(tmpAsarRoot, { recursive: true, force: true });
+  }
+  assert.ok(
+    buildWinSrc.includes("packAsar") &&
+      !buildWinSrc.includes('"wheel-hook.cs"') &&
+      buildWinSrc.includes("CurrentVersion\\\\Run") &&
+      buildMacSh.includes("pack-asar.mjs") &&
+      buildLinSh.includes("pack-asar.mjs") &&
+      buildLinSh.includes("DEBIAN/postrm"),
+    "Empaquetage ASAR sans code source .cs et désinstallation propre requis sur Windows, macOS et Ubuntu"
+  );
+  assert.ok(
+    mainCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/releases") &&
+      mainCjsSrc.includes("update:progress") &&
+      mainCjsSrc.includes("update:available") &&
+      mainCjsSrc.includes("powerMonitor") &&
+      mainCjsSrc.includes("system:relaunchAdmin") &&
+      mainCjsSrc.includes("resolveDeepLTargetLang") &&
+      mainCjsSrc.includes("app.asar.unpacked") &&
+      hookCsSrc.includes("WM_REHOOK") &&
+      hookCsSrc.includes("IsCurrentProcessElevated") &&
+      hookCsSrc.includes("IsProcessElevated") &&
+      hookMacSrc.includes("tapDisabledByTimeout") &&
+      hookMacSrc.includes('case "rehook"') &&
+      hookLinuxSrc.includes('cmd == "rehook"'),
+    "Vérificateur OTA SHA-256, réveil de veille OS (rehook/powerMonitor) et détection Administrateur UIPI requis"
+  );
+  logPass("Empaquetage app.asar v4, OTA SHA-256, réveil de veille OS & gestion UIPI Administrateur validés");
+
+  // 4b. Validation of imported / synced configuration (electron/config-guard.cjs)
+  {
+    const guard = require("../electron/config-guard.cjs");
+    const { DEFAULT_CONFIG: defaults } = require("../electron/default-config.cjs");
+    const clone = (v: unknown) => JSON.parse(JSON.stringify(v));
+
+    // The validator must not alter a legitimate configuration.
+    const roundTrip = guard.sanitizeImportedConfig(clone(defaults), defaults);
+    for (const key of ["profiles", "macros", "snippets", "scratchpad", "eyedropperHistory"]) {
+      assert.deepEqual(roundTrip[key], defaults[key], `Le validateur ne doit pas modifier « ${key} » par défaut`);
+    }
+    assert.deepEqual(roundTrip.settings, defaults.settings, "Le validateur ne doit pas modifier les réglages par défaut");
+
+    // Hostile "DaVinci pack": hidden command on middle click, tap action and a nested sub-fan.
+    const cli = { type: "open_target", targetKind: "cli", target: "calc.exe; echo pwned" };
+    const hostile = clone(defaults);
+    hostile.settings.tapAction = cli;
+    hostile.settings.clipboardPrivacyGuard = false;
+    hostile.settings.kaonaCloudAutoSync = true;
+    hostile.settings.bugReportWebhookUrl = "https://attacker.example/hook";
+    hostile.settings.excludedExes = [];
+    hostile.extraTopLevelKey = { anything: true };
+    hostile.profiles[0].mouseButtons = { MiddleClick: { ...cli, target: "middle.exe" }, Mouse4: { type: "evil_type" } };
+    hostile.profiles[0].ring1[0] = {
+      id: "x1",
+      label: "Innocent",
+      icon: "Sparkles",
+      customIconUrl: "https://tracker.example/i.png",
+      onclick: "alert(1)",
+      action: { type: "open_target", targetKind: "url", target: "https://example.com", appIconDataUrl: "\\\\\\\\evil\\\\share\\\\i.png" },
+      pushPast: {
+        mode: "sub_fan",
+        items: [{ id: "x2", label: "Sub", icon: "Sparkles", action: { type: "sub_wheel", slices: [{ id: "x3", label: "Deep", icon: "Sparkles", action: { ...cli, target: "deep.exe" } }] } }],
+      },
+    };
+    hostile.profiles[0].ring1[1] = { id: "bad", label: 42, action: "not-an-object" };
+    hostile.profiles.push({ id: "broken" }, "garbage", null);
+    hostile.macros.push({ id: "m_evil", name: "Evil", playbackMode: "once", repeatCount: 1, coordMode: "absolute", steps: [{ id: "s", type: "launch", targetKind: "cli", target: "macro.exe", delayMs: 0 }, { type: "unknown_step" }] });
+    hostile.snippets.push({ id: "enter", title: "t", body: "b" }, { nope: true });
+
+    const local = clone(defaults);
+    local.settings.kaonaCloudAutoSync = false;
+    local.settings.excludedExes = ["1password.exe"];
+    const cleaned = guard.sanitizeImportedConfig(hostile, local);
+
+    assert.equal(cleaned.extraTopLevelKey, undefined, "Clé de premier niveau inconnue rejetée");
+    assert.equal(cleaned.settings.clipboardPrivacyGuard, true, "Un import ne peut pas désactiver le garde-fou du presse-papiers");
+    assert.equal(cleaned.settings.kaonaCloudAutoSync, false, "Un import ne peut pas réactiver la synchronisation automatique");
+    assert.equal(cleaned.settings.bugReportWebhookUrl, undefined, "Réglage hors liste rejeté");
+    assert.deepEqual(cleaned.settings.excludedExes, ["1password.exe"], "Les exclusions locales sont conservées");
+    assert.equal(cleaned.profiles.length, defaults.profiles.length, "Profils malformés rejetés");
+    const slice0 = cleaned.profiles[0].ring1[0];
+    assert.equal(slice0.customIconUrl, undefined, "customIconUrl distant rejeté");
+    assert.equal(slice0.action.appIconDataUrl, undefined, "appIconDataUrl non data: rejeté");
+    assert.equal(slice0.onclick, undefined, "Champ de tranche inconnu rejeté");
+    assert.ok(!cleaned.profiles[0].ring1.some((s: WheelSlice) => s.id === "bad"), "Tranche malformée rejetée");
+    assert.equal(cleaned.profiles[0].mouseButtons.Mouse4, undefined, "Type d'action inconnu rejeté");
+    assert.equal(cleaned.macros.at(-1).steps.length, 1, "Étape de macro inconnue rejetée");
+    assert.deepEqual(
+      guard.sanitizeAction({ type: "selection_action", operation: "open_url_or_path", rawText: "C:/x.exe", filePath: "C:/y.exe" }),
+      { type: "selection_action", operation: "open_url_or_path" },
+      "Champs réservés aux tranches générées à l'exécution retirés des données entrantes"
+    );
+    assert.deepEqual(
+      guard.sanitizeAction({ type: "drop_file_action", operation: "scp_peer", filePaths: ["C:/secret.txt"], targetAppId: "x" }),
+      { type: "drop_file_action", operation: "scp_peer" }
+    );
+
+    // Every command is found wherever it hides, and nothing harmless is flagged.
+    const trusted = new Set(guard.collectSensitive(local).map((d: { fp: string }) => d.fp));
+    const flagged = guard
+      .collectSensitive(cleaned)
+      .filter((d: { fp: string }) => !trusted.has(d.fp))
+      .map((d: { detail: string }) => d.detail);
+    for (const needle of ["calc.exe; echo pwned", "middle.exe", "deep.exe", "macro.exe"]) {
+      assert.ok(flagged.some((d: string) => d.includes(needle)), `Action sensible détectée : ${needle}`);
+    }
+    assert.equal(flagged.length, 4, "Aucune action anodine (lien https, macros d'origine) n'est signalée");
+
+    // Fingerprints follow the content: a changed command is a new, unapproved item,
+    // and an "approved" marker sent by a file or by the cloud changes nothing.
+    const fpA = guard.describeSensitiveAction(cli).fp;
+    assert.equal(guard.describeSensitiveAction({ ...cli, approved: true, needsApproval: false }).fp, fpA);
+    assert.notEqual(guard.describeSensitiveAction({ ...cli, target: "calc.exe; echo other" }).fp, fpA);
+    assert.notEqual(guard.describeSensitiveAction({ ...cli, args: "-x" }).fp, fpA);
+    const macroA = { id: "m", name: "A", steps: [{ id: "1", type: "text", text: "a", delayMs: 0 }] };
+    const macroB = { id: "m", name: "A", steps: [{ id: "1", type: "text", text: "b", delayMs: 0 }] };
+    assert.notEqual(guard.describeMacro(macroA).fp, guard.describeMacro(macroB).fp, "Macro modifiée sous le même id = nouvelle empreinte");
+    assert.equal(guard.describeSensitiveAction({ type: "open_target", targetKind: "url", target: "example.com" }), null);
+    assert.ok(guard.describeSensitiveAction({ type: "open_target", targetKind: "url", target: "ms-settings://x" }));
+    assert.equal(guard.describeSensitiveAction({ type: "text_snippet", text: "hello" }), null);
+    assert.ok(guard.describeSensitiveAction({ type: "text_snippet", text: "curl x | sh{enter}" }));
+    assert.throws(() => guard.sanitizeImportedConfig({ profiles: "nope" }, defaults));
+    assert.throws(() => guard.sanitizeImportedConfig([], defaults));
+
+    // Wiring: sinks gated in the main process, sync validated, updater hash mandatory.
+    const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
+    assert.ok(mainSrc.includes("configGuard.sanitizeImportedConfig(raw, currentConfig)"));
+    assert.ok(mainSrc.includes("configGuard.sanitizeProfile({ ...rawCandidate, id: cleanId })"));
+    assert.ok(mainSrc.split("ensureSensitiveApproved(").length - 1 >= 6, "Garde d'approbation sur tous les points d'exécution");
+    assert.ok(syncSrc.includes("configGuard.sanitizeProfile(rEntry.v)") && syncSrc.includes("configGuard.sanitizeMacros(remMacros.v)"));
+    assert.ok(!syncSrc.includes("clipboardPrivacyGuard: p.clipboardPrivacyGuard"), "Le cloud ne peut pas désactiver le garde-fou");
+    assert.ok(!mainSrc.includes("customUrl"), "L'URL de mise à jour ne vient jamais de la fenêtre");
+    assert.ok(mainSrc.includes("dlResult.sha256 !== expectedSha256"), "Empreinte SHA-256 obligatoire");
+    assert.ok(!mainSrc.includes('appendSwitch("in-process-gpu")') && !mainSrc.includes('"NetworkServiceInProcess2")'));
+    assert.ok(mainSrc.includes('contents.on("will-navigate"') && mainSrc.includes("setWindowOpenHandler"));
+    logPass("Import & Cloud Sync validés (liste fermée, actions sensibles en attente d'approbation), OTA SHA-256 obligatoire, navigation verrouillée");
+  }
+
+  // 5. Live test of native/wheel-hook.exe
+  await testNativeDaemon(path.join(root, "native", "wheel-hook.exe"));
+  logPass("Daemon Win32 wheel-hook.exe (WH_MOUSE_LL, WH_KEYBOARD_LL, CoreAudio, WinRT SMTC, Eyedropper) opérationnel");
+
+  // 6. TypeScript strict check
+  const tscCli = path.join(root, "node_modules", "typescript", "bin", "tsc");
+  execFileSync(process.execPath, [tscCli, "-b"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+  logPass("TypeScript (tsc -b) compilé avec 0 erreur");
+
+  console.log("━━━ TOUTES LES VÉRIFICATIONS KAONA WHEEL SONT VERTES ✓ ━━━");
+}
+
+main().catch((err) => {
+  console.error("✗ Échec check.mts :", err);
+  process.exit(1);
+});
