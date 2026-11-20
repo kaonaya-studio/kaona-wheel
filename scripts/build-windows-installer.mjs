@@ -4,6 +4,7 @@ import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { packAsar } from "./pack-asar.mjs";
+import { flipFuses, FuseVersion, FuseV1Options } from "@electron/fuses";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -26,7 +27,7 @@ function stopRunningInstances() {
   if (process.argv.includes("--no-kill")) return;
   for (const exeName of ["Kaona Wheel.exe", "wheel-hook.exe"]) {
     try {
-      execFileSync("taskkill.exe", ["/F", "/IM", exeName], {
+      execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/F", "/IM", exeName], {
         stdio: "ignore",
         windowsHide: true,
       });
@@ -143,6 +144,21 @@ async function main() {
     "2. Application de l’icône officielle Kaona Wheel (Aura Turquoise Boréale) & empaquetage ASAR..."
   );
   stampExeWithIcon(newExe, pkg.version);
+
+  // Electron fuses, on the shipped copy only (never on node_modules/electron,
+  // which `npm start` and `npm run dev` use):
+  //  - no ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect: the signed app
+  //    cannot be turned into a generic Node.js runner;
+  //  - the app is only ever loaded from resources/app.asar.
+  // Asar integrity validation is not enabled: it needs the header hash
+  // embedded as an exe resource, which this build does not produce yet.
+  await flipFuses(newExe, {
+    version: FuseVersion.V1,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  });
   try {
     stampExeWithIcon(stageHookExe, pkg.version, "wheel-hook.exe");
     stampExeWithIcon(path.join(root, "native", "wheel-hook.exe"), pkg.version, "wheel-hook.exe");
@@ -315,6 +331,10 @@ SectionEnd
 Section "Uninstall"
   nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "Kaona Wheel.exe"'
   nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "wheel-hook.exe"'
+  ; User data (settings, Kaona ID session, clipboard history) is kept unless the user asks.
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Supprimer aussi vos réglages, votre session Kaona ID et l'historique du presse-papiers ?$\\r$\\nAlso delete your settings, Kaona ID session and clipboard history?" /SD IDNO IDNO keepUserData
+    RMDir /r "$APPDATA\\Kaona Wheel"
+  keepUserData:
   Delete "$DESKTOP\\Kaona Wheel.lnk"
   Delete "$SMPROGRAMS\\Kaona Wheel\\Kaona Wheel.lnk"
   RMDir "$SMPROGRAMS\\Kaona Wheel"

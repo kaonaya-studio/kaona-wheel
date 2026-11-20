@@ -11,6 +11,7 @@ const {
   dialog,
   globalShortcut,
   powerMonitor,
+  safeStorage,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -23,6 +24,7 @@ const { spawn, execFile } = require("child_process");
 const execFileAsync = promisify(execFile);
 const { DEFAULT_CONFIG } = require("./default-config.cjs");
 const configGuard = require("./config-guard.cjs");
+const localSecrets = require("./local-secrets.cjs");
 
 const KAONA_OS_ORIGIN = "https://os.lucasmoreau.fr";
 const KAONA_BUG_REPORT_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/bug-report";
@@ -194,6 +196,9 @@ let lanShareServer = null;
 let lanSharePort = 0;
 const lanSharedFiles = new Map();
 let lastUipiToastAt = 0;
+const MACRO_RECORD_MAX_MS = 60 * 1000;
+let macroRecordTimer = null;
+let lastListedPortPids = new Set();
 
 let liveState = {
   isAdmin: false,
@@ -355,6 +360,29 @@ function msgLocale(frText, enText) {
     currentConfig && currentConfig.settings && currentConfig.settings.language
   );
   return loc === "fr" ? frText : enText;
+}
+
+// ─── Elevation (Windows) ─────────────────────────────────────────────────────
+// Read once from the process token, independently of the native daemon, so a
+// launch made before the daemon answers is not mistaken for a standard one.
+const WINDOWS_SYSTEM32 = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
+let processElevatedPromise = null;
+let processElevatedSnapshot = false;
+function isProcessElevated() {
+  if (process.platform !== "win32") return Promise.resolve(false);
+  if (!processElevatedPromise) {
+    processElevatedPromise = execFileAsync(path.join(WINDOWS_SYSTEM32, "whoami.exe"), ["/groups"], {
+      windowsHide: true,
+      timeout: 8000,
+    })
+      .then(({ stdout }) => /S-1-16-12288|S-1-16-16384/.test(String(stdout)))
+      .catch(() => !!liveState.isAdmin)
+      .then((elevated) => {
+        processElevatedSnapshot = elevated;
+        return elevated;
+      });
+  }
+  return processElevatedPromise;
 }
 
 function maybeWarnUipiBlockedInput() {
@@ -783,21 +811,61 @@ async function confirmImportOfSensitive(items, summaryLine) {
   return res.response === 2 ? "trust" : res.response === 1 ? "ask" : "cancel";
 }
 
+// Unpinned clipboard entries are forgotten after this long; pinned ones stay.
+const CLIPBOARD_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+function dropExpiredClipboardItems(items) {
+  const cutoff = Date.now() - CLIPBOARD_RETENTION_MS;
+  return items.filter((it) => {
+    if (!it || typeof it !== "object") return false;
+    if (it.pinned) return true;
+    const at = Date.parse(it.copiedAt || "");
+    return Number.isFinite(at) && at >= cutoff;
+  });
+}
+
 function loadClipboardHistory() {
-  try {
-    const p = getClipboardPath();
-    if (fs.existsSync(p)) {
-      const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
-      if (Array.isArray(parsed)) return parsed.slice(0, 60);
-    }
-  } catch {}
-  return [];
+  // Encrypted with safeStorage when available (see local-secrets.cjs); a
+  // legacy clear-text file is read once and rewritten encrypted.
+  const read = localSecrets.readSealedJsonFile(getClipboardPath(), safeStorage);
+  if (!read || !Array.isArray(read.value)) return [];
+  const items = dropExpiredClipboardItems(read.value.slice(0, 60));
+  if (!read.sealed || items.length !== read.value.length) {
+    clipboardItems = items;
+    persistClipboardHistory();
+  }
+  return items;
 }
 
 function persistClipboardHistory() {
   try {
-    fs.writeFileSync(getClipboardPath(), JSON.stringify(clipboardItems.slice(0, 60), null, 2), "utf8");
+    localSecrets.writeSealedJsonFile(getClipboardPath(), clipboardItems.slice(0, 60), safeStorage);
   } catch {}
+}
+
+/** Full-resolution clipboard images are stored encrypted too (sealed bytes, .png name kept). */
+function readClipboardImageFile(imagePath) {
+  try {
+    const bytes = localSecrets.openBytes(fs.readFileSync(imagePath), safeStorage);
+    if (!bytes) return null;
+    const img = nativeImage.createFromBuffer(bytes);
+    return img && !img.isEmpty() ? img : null;
+  } catch {
+    return null;
+  }
+}
+
+function sealLegacyClipboardImages() {
+  if (!localSecrets.canEncrypt(safeStorage)) return;
+  for (const it of clipboardItems) {
+    if (!it || !it.imagePath) continue;
+    try {
+      const raw = fs.readFileSync(it.imagePath);
+      if (localSecrets.openBytes(raw, safeStorage) === raw) {
+        fs.writeFileSync(it.imagePath, localSecrets.sealBytes(raw, safeStorage), { mode: 0o600 });
+      }
+    } catch {}
+  }
 }
 
 // ─── Perceptual sRGB -> Oklab -> OKLCH Color Math ────────────────────────────
@@ -1036,7 +1104,18 @@ function sendToDaemon(cmdObj) {
   return false;
 }
 
+// The daemons can read any SQLite file: only these fixed, read-only queries
+// (Logi Options+, Kaona Speech, Kaona Music session) are ever sent to them.
+const ALLOWED_SQLITE_QUERIES = new Set([
+  "SELECT key, value FROM settings",
+  "SELECT file FROM data LIMIT 1",
+  "SELECT value FROM settings WHERE key='kaona:session' LIMIT 1",
+]);
+
 function requestFromDaemon(cmdObj, timeoutMs = 900) {
+  if (cmdObj && cmdObj.cmd === "read_sqlite_query" && !ALLOWED_SQLITE_QUERIES.has(String(cmdObj.sql || ""))) {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     const reqId = `r_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const timer = setTimeout(() => {
@@ -1394,7 +1473,8 @@ function handleDaemonEvent(msg) {
     }
 
     case "clipboard_changed": {
-      captureClipboardSnapshotOnce(!!msg.confidential);
+      liveState.lastClipboardConfidential = !!msg.confidential;
+      captureClipboardSnapshotOnce(!!msg.confidential, typeof msg.ownerExe === "string" ? msg.ownerExe : "");
       break;
     }
 
@@ -1673,6 +1753,10 @@ function handleDaemonEvent(msg) {
     }
 
     case "record_stopped": {
+      if (macroRecordTimer) {
+        clearTimeout(macroRecordTimer);
+        macroRecordTimer = null;
+      }
       if (studioWindow && !studioWindow.isDestroyed()) {
         studioWindow.webContents.send("macro:recordStopped", msg.steps || []);
       }
@@ -2737,6 +2821,23 @@ function spawnCrossPlatformApp(targetPath, args = []) {
   return true;
 }
 
+const BLOCKED_URL_SCHEMES = new Set([
+  "file:",
+  "smb:",
+  "javascript:",
+  "vbscript:",
+  "data:",
+  "jar:",
+  "ms-msdt:",
+  "search-ms:",
+  "search:",
+  "ms-officecmd:",
+  "ms-appinstaller:",
+  "ms-cxh:",
+  "ms-cxh-full:",
+  "shell:",
+]);
+
 async function launchTarget(action) {
   try {
     const kind = action.targetKind || "app";
@@ -2750,6 +2851,19 @@ async function launchTarget(action) {
       return { ok: false, blocked: true };
     }
 
+    // Elevated (Administrator mode): everything this process starts would run
+    // as Administrator too. Only folders and web links stay allowed.
+    if (!["folder", "special_folder", "url"].includes(kind) && (await isProcessElevated())) {
+      broadcast("toast:notify", {
+        label: msgLocale(
+          "Mode Administrateur : les commandes et programmes ne sont pas lancés. Relancez Kaona Wheel normalement pour les utiliser.",
+          "Administrator mode: commands and programs are not launched. Restart Kaona Wheel normally to use them."
+        ),
+        icon: "Shield",
+      });
+      return { ok: false, blocked: true, reason: "elevated" };
+    }
+
     if (kind === "special_folder") {
       try {
         target = app.getPath(target);
@@ -2761,8 +2875,24 @@ async function launchTarget(action) {
     }
 
     if (kind === "url") {
-      if (!/^https?:\/\//i.test(target) && !target.includes("://")) {
+      // "example.com", "localhost:3000" → https://… ; "mailto:", "spotify:", "x://" keep their scheme.
+      if (!/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(target)) {
         target = "https://" + target;
+      }
+      let scheme = "";
+      try {
+        scheme = new URL(target).protocol.toLowerCase();
+      } catch {
+        return { ok: false, error: "INVALID_URL" };
+      }
+      // Local files, network shares and script handlers are never opened
+      // through a "link" slice: use a file or folder slice for local paths.
+      if (BLOCKED_URL_SCHEMES.has(scheme)) {
+        broadcast("toast:notify", {
+          label: msgLocale(`Lien refusé (schéma ${scheme})`, `Link refused (${scheme} scheme)`),
+          icon: "AlertTriangle",
+        });
+        return { ok: false, blocked: true, reason: "scheme" };
       }
       await shell.openExternal(target);
       return { ok: true };
@@ -3372,33 +3502,42 @@ async function launchKaonaEcosystemApp(appId) {
 }
 
 // ─── Clipboard Preservation, Desktop Scenes & Smart File/Media Actions ───────
-async function withPreservedClipboard(fn) {
-  suppressClipboardWatchUntil = Date.now() + 1400;
-  let prevText = "";
-  let prevImg = null;
-  let hadImg = false;
+/**
+ * Snapshot of the clipboard taken before a selection probe (Ctrl+C) and the
+ * matching restore. Only text or an image can be put back. Content a password
+ * manager marked confidential is cleared instead of being written back in
+ * clear text without its marker (the OS history would then record it).
+ */
+function snapshotClipboardForRestore() {
+  const snap = { text: "", image: null, confidential: false };
   try {
     const formats = clipboard.availableFormats();
+    snap.confidential =
+      hasConfidentialElectronFormats(formats) || isConfidentialForegroundApp() || !!liveState.lastClipboardConfidential;
     if (formats.some((f) => f.startsWith("image/"))) {
       const img = clipboard.readImage();
-      if (img && !img.isEmpty()) {
-        prevImg = img;
-        hadImg = true;
-      }
+      if (img && !img.isEmpty()) snap.image = img;
     }
-    prevText = clipboard.readText() || "";
+    snap.text = clipboard.readText() || "";
   } catch {}
+  return snap;
+}
 
+function restoreClipboardSnapshot(snap) {
   try {
-    return await fn(prevText);
+    if (!snap || snap.confidential) clipboard.clear();
+    else if (snap.image) clipboard.writeImage(snap.image);
+    else clipboard.writeText(snap.text);
+  } catch {}
+}
+
+async function withPreservedClipboard(fn) {
+  suppressClipboardWatchUntil = Date.now() + 1400;
+  const snap = snapshotClipboardForRestore();
+  try {
+    return await fn(snap.confidential ? "" : snap.text);
   } finally {
-    try {
-      if (hadImg && prevImg) {
-        clipboard.writeImage(prevImg);
-      } else {
-        clipboard.writeText(prevText);
-      }
-    } catch {}
+    restoreClipboardSnapshot(snap);
   }
 }
 
@@ -3434,7 +3573,6 @@ function findFfmpegBinary() {
       } catch {}
     }
     const fallbacks = [
-      path.join(localAppData, "Programs", "LNV", "Stremio-4", "ffmpeg.exe"),
       "C:\\ffmpeg\\bin\\ffmpeg.exe",
     ];
     for (const f of fallbacks) {
@@ -3451,7 +3589,7 @@ async function executeDesktopScene(sceneId) {
   const outputs = (liveState.audioDevices && liveState.audioDevices.outputs) || [];
 
   if (sceneId === "scene_cinema_lg") {
-    const tvOrBose = outputs.find((d) => /lg|oled|tv|bose|hdmi/i.test(d.name));
+    const tvOrBose = outputs.find((d) => /\btv\b|hdmi|oled|soundbar|barre de son|television|téléviseur/i.test(d.name));
     if (tvOrBose) {
       sendToDaemon({ cmd: "set_audio_device", deviceId: tvOrBose.id, flow: "render" });
     }
@@ -3466,7 +3604,7 @@ async function executeDesktopScene(sceneId) {
   }
 
   if (sceneId === "scene_studio_audio") {
-    const studioCard = outputs.find((d) => /m-audio|air\s*192|focusrite|scarlett|asio|studio/i.test(d.name));
+    const studioCard = outputs.find((d) => /m-audio|focusrite|scarlett|motu|audient|steinberg|asio|studio/i.test(d.name));
     if (studioCard) {
       sendToDaemon({ cmd: "set_audio_device", deviceId: studioCard.id, flow: "render" });
     }
@@ -3653,56 +3791,128 @@ function computeFileSha256(filePath) {
   });
 }
 
-async function ensureLanShareServer() {
-  if (lanShareServer && lanSharePort > 0) return lanSharePort;
-  return new Promise((resolve, reject) => {
-    const srv = http.createServer((req, res) => {
-      try {
-        const u = new URL(req.url || "/", "http://127.0.0.1");
-        const parts = u.pathname.split("/").filter(Boolean);
-        if (parts[0] !== "dl" || !parts[1]) {
-          res.writeHead(404);
-          res.end("Not Found");
-          return;
-        }
-        const entry = lanSharedFiles.get(parts[1]);
-        if (!entry || entry.expiresAt < Date.now() || !fs.existsSync(entry.filePath)) {
-          lanSharedFiles.delete(parts[1]);
-          res.writeHead(410);
-          res.end("Link expired");
-          return;
-        }
-        const stat = fs.statSync(entry.filePath);
-        const fileName = path.basename(entry.filePath);
-        res.writeHead(200, {
-          "Content-Type": "application/octet-stream",
-          "Content-Length": stat.size,
-          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
-        });
-        fs.createReadStream(entry.filePath).pipe(res);
-      } catch {
-        res.writeHead(500);
-        res.end("Error");
-      }
+// LAN share: one HTTP server bound to the LAN address only (not 0.0.0.0, so
+// not on a VPN or other interfaces), links valid 25 minutes and for a few
+// completed downloads, server closed as soon as no link is left.
+const LAN_SHARE_TTL_MS = 25 * 60 * 1000;
+const LAN_SHARE_MAX_DOWNLOADS = 3;
+let lanShareHost = "";
+let lanShareSweepTimer = null;
+
+function closeLanShareServerIfIdle() {
+  const now = Date.now();
+  for (const [token, entry] of lanSharedFiles) {
+    if (entry.expiresAt < now || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS) lanSharedFiles.delete(token);
+  }
+  if (lanSharedFiles.size > 0 || !lanShareServer) return;
+  try {
+    lanShareServer.close();
+  } catch {}
+  lanShareServer = null;
+  lanSharePort = 0;
+  lanShareHost = "";
+  if (lanShareSweepTimer) {
+    clearInterval(lanShareSweepTimer);
+    lanShareSweepTimer = null;
+  }
+}
+
+function handleLanShareRequest(req, res) {
+  const fail = (code, text) => {
+    if (!res.headersSent) res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(text);
+  };
+  try {
+    if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "Method Not Allowed");
+    const u = new URL(req.url || "/", "http://127.0.0.1");
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts[0] !== "dl" || !parts[1]) return fail(404, "Not Found");
+    const entry = lanSharedFiles.get(parts[1]);
+    let stat = null;
+    try {
+      stat = entry ? fs.statSync(entry.filePath) : null;
+    } catch {}
+    if (!entry || entry.expiresAt < Date.now() || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS || !stat || !stat.isFile()) {
+      lanSharedFiles.delete(parts[1]);
+      setImmediate(closeLanShareServerIfIdle);
+      return fail(410, "Link expired");
+    }
+    res.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": stat.size,
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(entry.filePath))}`,
+      "Cache-Control": "no-store",
     });
+    if (req.method === "HEAD") return res.end();
+    const stream = fs.createReadStream(entry.filePath);
+    stream.on("error", () => res.destroy());
+    res.on("finish", () => {
+      // Only a download sent in full counts (phones often probe or resume first).
+      entry.downloads += 1;
+      setImmediate(closeLanShareServerIfIdle);
+    });
+    stream.pipe(res);
+  } catch {
+    fail(500, "Error");
+  }
+}
+
+async function ensureLanShareServer(host) {
+  if (lanShareServer && lanSharePort > 0 && lanShareHost === host) return lanSharePort;
+  if (lanShareServer) {
+    try {
+      lanShareServer.close();
+    } catch {}
+    lanShareServer = null;
+  }
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer(handleLanShareRequest);
     srv.on("error", reject);
-    srv.listen(0, "0.0.0.0", () => {
+    srv.on("clientError", (_err, socket) => socket.destroy());
+    srv.listen(0, host, () => {
       const addr = srv.address();
       lanSharePort = addr && typeof addr === "object" ? addr.port : 0;
       lanShareServer = srv;
+      lanShareHost = host;
+      if (!lanShareSweepTimer) {
+        lanShareSweepTimer = setInterval(closeLanShareServerIfIdle, 60 * 1000);
+        lanShareSweepTimer.unref();
+      }
       resolve(lanSharePort);
     });
   });
 }
 
 async function startEphemeralLanFileShare(filePath) {
-  const port = await ensureLanShareServer();
-  const token = crypto.randomBytes(8).toString("hex");
+  let stat = null;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {}
+  if (!stat || !stat.isFile()) {
+    broadcast("toast:notify", {
+      label: msgLocale(
+        "Partage LAN : seuls les fichiers peuvent être partagés (compressez un dossier en ZIP d'abord).",
+        "LAN share: only files can be shared (zip a folder first)."
+      ),
+      icon: "AlertTriangle",
+    });
+    return { ok: false, error: "NOT_A_FILE" };
+  }
+  const lanIp = getLocalLanIp();
+  if (lanIp === "127.0.0.1") {
+    broadcast("toast:notify", {
+      label: msgLocale("Partage LAN : aucun réseau local détecté.", "LAN share: no local network found."),
+      icon: "AlertTriangle",
+    });
+    return { ok: false, error: "NO_LAN" };
+  }
+  const port = await ensureLanShareServer(lanIp);
+  const token = crypto.randomBytes(16).toString("hex");
   lanSharedFiles.set(token, {
     filePath,
-    expiresAt: Date.now() + 25 * 60 * 1000,
+    expiresAt: Date.now() + LAN_SHARE_TTL_MS,
+    downloads: 0,
   });
-  const lanIp = getLocalLanIp();
   const url = `http://${lanIp}:${port}/dl/${token}/${encodeURIComponent(path.basename(filePath))}`;
   openOverlayTool({
     tool: "qrcode",
@@ -3711,6 +3921,11 @@ async function startEphemeralLanFileShare(filePath) {
   });
   return { ok: true, url };
 }
+
+const WINDOWS_ELEVATED_RELAUNCH_COMMAND =
+  "$a = ConvertFrom-Json -InputObject $env:KW_RELAUNCH_ARGS; " +
+  "if ($a.args.Count -gt 0) { Start-Process -FilePath $a.exe -ArgumentList $a.args -Verb RunAs } " +
+  "else { Start-Process -FilePath $a.exe -Verb RunAs }";
 
 const WINDOWS_ZIP_COMMAND =
   "$a = ConvertFrom-Json -InputObject $env:KW_ZIP_ARGS; " +
@@ -4066,17 +4281,24 @@ async function submitDiscordBugReport(payload = {}) {
 const PASSWORD_MANAGER_EXE_RE =
   /^(1password|bitwarden|keepass|keepassxc|proton\s*pass|protonpass|dashlane|enpass|lastpass|keychain\s*access)/i;
 
-const SECRET_CLIPBOARD_TOKEN_RE =
-  /\b(sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}|rk_live_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{33,})\b/;
 
-const PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
-const SINGLE_JWT_RE = /^(Bearer\s+)?eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}$/;
+function normalizeExeForMatch(name) {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.(exe|app)$/i, "");
+}
 
-function isConfidentialForegroundApp() {
-  const rawExe = String((liveState.lastForeground && liveState.lastForeground.exeName) || "")
-    .replace(/\.(exe|app)$/i, "")
-    .trim();
-  return !!rawExe && PASSWORD_MANAGER_EXE_RE.test(rawExe);
+/**
+ * Password managers and the apps the user excluded. `ownerExe` is the app that
+ * filled the clipboard (Windows daemon); otherwise the last known foreground app.
+ */
+function isConfidentialForegroundApp(ownerExe = "") {
+  const rawExe = normalizeExeForMatch(ownerExe || (liveState.lastForeground && liveState.lastForeground.exeName));
+  if (!rawExe) return false;
+  if (PASSWORD_MANAGER_EXE_RE.test(rawExe)) return true;
+  const excluded = (currentConfig && currentConfig.settings && currentConfig.settings.clipboardExcludedExes) || [];
+  return Array.isArray(excluded) && excluded.some((x) => normalizeExeForMatch(x) === rawExe);
 }
 
 function hasConfidentialElectronFormats(formats) {
@@ -4086,14 +4308,7 @@ function hasConfidentialElectronFormats(formats) {
   );
 }
 
-function isLikelySecretText(rawText) {
-  const s = String(rawText || "").trim();
-  if (!s || s.length < 16) return false;
-  if (PRIVATE_KEY_BLOCK_RE.test(s)) return true;
-  if (SECRET_CLIPBOARD_TOKEN_RE.test(s)) return true;
-  if (!s.includes("\n") && s.length <= 2400 && SINGLE_JWT_RE.test(s)) return true;
-  return false;
-}
+const isLikelySecretText = configGuard.isLikelySecretText;
 
 function pruneOrphanClipboardImages() {
   try {
@@ -4116,16 +4331,18 @@ function pruneOrphanClipboardImages() {
   } catch {}
 }
 
-function captureClipboardSnapshotOnce(daemonConfidential = false) {
+function captureClipboardSnapshotOnce(daemonConfidential = false, ownerExe = "") {
   if (Date.now() < suppressClipboardWatchUntil) return;
   const s = (currentConfig && currentConfig.settings) || {};
   if (s.clipboardPaused) return;
+  const pausedUntil = Date.parse(s.clipboardPausedUntil || "");
+  if (Number.isFinite(pausedUntil) && Date.now() < pausedUntil) return;
   const privacyGuard = s.clipboardPrivacyGuard !== false;
 
   try {
     const formats = clipboard.availableFormats();
     if (privacyGuard) {
-      if (daemonConfidential || hasConfidentialElectronFormats(formats) || isConfidentialForegroundApp()) {
+      if (daemonConfidential || hasConfidentialElectronFormats(formats) || isConfidentialForegroundApp(ownerExe)) {
         return;
       }
     }
@@ -4144,7 +4361,7 @@ function captureClipboardSnapshotOnce(daemonConfidential = false) {
           let fullImgPath = "";
           try {
             fullImgPath = path.join(getClipboardImagesDir(), `${clipId}.png`);
-            fs.writeFileSync(fullImgPath, img.toPNG());
+            fs.writeFileSync(fullImgPath, localSecrets.sealBytes(img.toPNG(), safeStorage), { mode: 0o600 });
           } catch {
             fullImgPath = "";
           }
@@ -4192,6 +4409,17 @@ function captureClipboardSnapshotOnce(daemonConfidential = false) {
 function startClipboardWatcher() {
   clipboardItems = loadClipboardHistory();
   pruneOrphanClipboardImages();
+  sealLegacyClipboardImages();
+  // Retention sweep for long-running sessions.
+  setInterval(() => {
+    const kept = dropExpiredClipboardItems(clipboardItems);
+    if (kept.length !== clipboardItems.length) {
+      clipboardItems = kept;
+      persistClipboardHistory();
+      pruneOrphanClipboardImages();
+      broadcast("clipboard:updated", clipboardItems);
+    }
+  }, 60 * 60 * 1000).unref();
   captureClipboardSnapshotOnce();
   // Native daemons (Win32 C#, macOS Swift NSPasteboard.changeCount, Ubuntu Python xclip/wl-paste)
   // emit "clipboard_changed" directly; fallback timer only polls if daemon is not running yet.
@@ -5078,7 +5306,7 @@ function registerIpcHandlers() {
   }));
 
   ipcMain.handle("wheel:saveConfig", (_e, nextConfig) => {
-    currentConfig = deepMergeConfig(nextConfig, { isRuntimeSave: true });
+    currentConfig = configGuard.stripUnsafeIconUrls(deepMergeConfig(nextConfig, { isRuntimeSave: true }));
     persistConfig();
     syncDaemonConfig();
     rebuildTrayMenu();
@@ -5096,6 +5324,25 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("wheel:exportConfig", async () => {
+    const kind = await dialog.showMessageBox(studioWindow, {
+      type: "question",
+      title: "Kaona Wheel",
+      message: msgLocale("Que voulez-vous exporter ?", "What do you want to export?"),
+      detail: msgLocale(
+        "Export à partager : profils, macros, thème et réglages de la roue. Sans bloc-notes, extraits, historique de la pipette ni réglages propres à cet appareil ; les éléments qui contiennent une clé d'API ou un jeton sont retirés.\n\nSauvegarde complète : tout, y compris le bloc-notes et les extraits. À garder pour vous.",
+        "Shareable export: profiles, macros, theme and wheel settings. No scratchpad, snippets, eyedropper history or device-specific settings; items containing an API key or token are removed.\n\nFull backup: everything, including the scratchpad and snippets. Keep it to yourself."
+      ),
+      buttons: [
+        msgLocale("Annuler", "Cancel"),
+        msgLocale("Export à partager", "Shareable export"),
+        msgLocale("Sauvegarde complète", "Full backup"),
+      ],
+      defaultId: 1,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (kind.response === 0) return { ok: false };
+    const shareable = kind.response === 1;
     const res = await dialog.showSaveDialog(studioWindow, {
       title: msgLocale(
         "Exporter la configuration Kaona Wheel",
@@ -5119,8 +5366,34 @@ function registerIpcHandlers() {
     } else if (!outPath.endsWith(".json")) {
       outPath += ".kaonawheel.json";
     }
-    fs.writeFileSync(outPath, JSON.stringify(currentConfig, null, 2), "utf8");
-    return { ok: true, filePath: outPath };
+    let payload = currentConfig;
+    let removed = 0;
+    if (shareable) {
+      const profiles = (currentConfig.profiles || []).filter((p) => !configGuard.containsSecretText(p));
+      const macros = (currentConfig.macros || []).filter((mc) => !configGuard.containsSecretText(mc));
+      removed =
+        (currentConfig.profiles || []).length - profiles.length + (currentConfig.macros || []).length - macros.length;
+      const settings = { ...currentConfig.settings };
+      for (const key of [
+        "paused",
+        "clipboardPaused",
+        "clipboardPrivacyGuard",
+        "kaonaCloudAutoSync",
+        "launchAtStartup",
+        "startMinimized",
+        "closeBehavior",
+        "excludedExes",
+        "manualProfileOverride",
+        "bugReportWebhookUrl",
+        "onboardingCompleted",
+      ]) {
+        delete settings[key];
+      }
+      if (configGuard.containsSecretText(settings.tapAction)) delete settings.tapAction;
+      payload = { version: currentConfig.version, settings, profiles, macros };
+    }
+    fs.writeFileSync(outPath, JSON.stringify(payload, null, 2), "utf8");
+    return { ok: true, filePath: outPath, shareable, removed };
   });
 
   ipcMain.handle("wheel:importConfig", async () => {
@@ -5201,7 +5474,8 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.on("overlay:setInteractive", (_e, { interactive, focusableInput }) => {
+  ipcMain.on("overlay:setInteractive", (_e, payload) => {
+    const { interactive, focusableInput } = payload && typeof payload === "object" ? payload : {};
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     overlayWindow.setIgnoreMouseEvents(!interactive);
     if (focusableInput) {
@@ -5371,9 +5645,26 @@ function registerIpcHandlers() {
 
   ipcMain.handle("macro:recordStart", (_e, recordMoves) => {
     sendToDaemon({ cmd: "record_start", recordMoves: !!recordMoves });
-    return { ok: true };
+    // Every key is recorded while this runs (passwords included): hard stop.
+    if (macroRecordTimer) clearTimeout(macroRecordTimer);
+    macroRecordTimer = setTimeout(() => {
+      macroRecordTimer = null;
+      sendToDaemon({ cmd: "record_stop" });
+      broadcast("toast:notify", {
+        label: msgLocale(
+          "Enregistrement de macro arrêté automatiquement après 60 secondes.",
+          "Macro recording stopped automatically after 60 seconds."
+        ),
+        icon: "Circle",
+      });
+    }, MACRO_RECORD_MAX_MS);
+    return { ok: true, maxMs: MACRO_RECORD_MAX_MS };
   });
   ipcMain.handle("macro:recordStop", () => {
+    if (macroRecordTimer) {
+      clearTimeout(macroRecordTimer);
+      macroRecordTimer = null;
+    }
     sendToDaemon({ cmd: "record_stop" });
     return { ok: true };
   });
@@ -5509,16 +5800,8 @@ function registerIpcHandlers() {
   // On-Demand Active Selection Capture (Magic Selection Ring via Tab or Sparkles pill)
   ipcMain.handle("selection:captureActive", async () => {
     suppressClipboardWatchUntil = Date.now() + 1400;
-    let prevText = "";
-    let prevImg = null;
-    try {
-      const formats = clipboard.availableFormats();
-      if (formats.some((f) => f.startsWith("image/"))) {
-        const img = clipboard.readImage();
-        if (img && !img.isEmpty()) prevImg = img;
-      }
-      prevText = clipboard.readText() || "";
-    } catch {}
+    const snap = snapshotClipboardForRestore();
+    const prevText = snap.confidential ? "" : snap.text;
 
     try {
       clipboard.writeText("");
@@ -5538,14 +5821,8 @@ function registerIpcHandlers() {
           break;
         }
       }
-      // Restore user's previous clipboard transparently
-      try {
-        if (prevImg) {
-          clipboard.writeImage(prevImg);
-        } else {
-          clipboard.writeText(prevText);
-        }
-      } catch {}
+      // Restore user's previous clipboard (cleared if it was confidential)
+      restoreClipboardSnapshot(snap);
 
       const effective = captured || prevText.trim();
       if (!effective) return null;
@@ -5558,10 +5835,7 @@ function registerIpcHandlers() {
       }
       return hint;
     } catch {
-      try {
-        if (prevImg) clipboard.writeImage(prevImg);
-        else clipboard.writeText(prevText);
-      } catch {}
+      restoreClipboardSnapshot(snap);
       return null;
     } finally {
       suppressClipboardWatchUntil = Date.now() + 350;
@@ -5579,10 +5853,8 @@ function registerIpcHandlers() {
     if (item.kind === "image") {
       let fullImg = null;
       if (item.imagePath && fs.existsSync(item.imagePath)) {
-        try {
-          const diskImg = nativeImage.createFromPath(item.imagePath);
-          if (diskImg && !diskImg.isEmpty()) fullImg = diskImg;
-        } catch {}
+        const diskImg = readClipboardImageFile(item.imagePath);
+        if (diskImg) fullImg = diskImg;
       }
       if (!fullImg && item.imageDataUrl) {
         fullImg = nativeImage.createFromDataURL(item.imageDataUrl);
@@ -5938,7 +6210,7 @@ function registerIpcHandlers() {
       startedAt: APP_STARTED_AT,
       daemonPid: hookProc && hookProc.pid ? hookProc.pid : null,
       daemonReady: !!daemonReady,
-      isAdmin: !!liveState.isAdmin,
+      isAdmin: !!liveState.isAdmin || processElevatedSnapshot,
       ...(cachedRemoteRelease.downloadUrl ? { downloadUrl: cachedRemoteRelease.downloadUrl } : {}),
       ...(cachedRemoteRelease.releaseNotes ? { releaseNotes: cachedRemoteRelease.releaseNotes } : {}),
       ...(cachedRemoteRelease.sha256 ? { sha256: cachedRemoteRelease.sha256 } : {}),
@@ -6159,16 +6431,15 @@ function registerIpcHandlers() {
     if (liveState.isAdmin) {
       return { ok: true, alreadyAdmin: true };
     }
-    const exeEsc = process.execPath.replace(/'/g, "''");
-    const rootEsc = ROOT_DIR.replace(/'/g, "''");
-    const psCmd = app.isPackaged
-      ? `Start-Process -FilePath '${exeEsc}' -Verb RunAs`
-      : `Start-Process -FilePath '${exeEsc}' -ArgumentList '"${rootEsc}"' -Verb RunAs`;
+    const relaunchArgs = JSON.stringify({
+      exe: process.execPath,
+      args: app.isPackaged ? [] : [`"${ROOT_DIR}"`],
+    });
     try {
       await execFileAsync(
-        "powershell.exe",
-        ["-NoProfile", "-WindowStyle", "Hidden", "-Command", psCmd],
-        { windowsHide: true, timeout: 25000 }
+        path.join(WINDOWS_SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_ELEVATED_RELAUNCH_COMMAND],
+        { windowsHide: true, timeout: 25000, env: { ...process.env, KW_RELAUNCH_ARGS: relaunchArgs } }
       );
       isQuitting = true;
       closeShelfWindow();
@@ -6206,16 +6477,31 @@ function registerIpcHandlers() {
     return { ok: true, keepAwake: next };
   });
 
-  ipcMain.handle("system:listLocalPorts", () => listLocalPortsAndNetwork());
+  ipcMain.handle("system:listLocalPorts", async () => {
+    const state = await listLocalPortsAndNetwork();
+    lastListedPortPids = new Set(((state && state.ports) || []).map((p) => Number(p.pid)).filter(Boolean));
+    return state;
+  });
 
   ipcMain.handle("system:killPortProcess", async (_e, pid) => {
     const numPid = Number(pid);
-    if (!numPid || numPid <= 4 || numPid === process.pid) {
+    if (!Number.isInteger(numPid) || numPid <= 4 || numPid === process.pid) {
       return { ok: false, error: "PID protégé" };
+    }
+    // The PID must still be listening on a port right now, and must have been
+    // shown in the ports list: no arbitrary process can be killed.
+    if (!lastListedPortPids.has(numPid)) {
+      return { ok: false, error: msgLocale("Processus absent de la liste des ports.", "Process not in the ports list.") };
+    }
+    const fresh = await listLocalPortsAndNetwork();
+    if (!((fresh && fresh.ports) || []).some((p) => Number(p.pid) === numPid)) {
+      return { ok: false, error: msgLocale("Ce processus n'écoute plus sur aucun port.", "This process no longer listens on a port.") };
     }
     try {
       if (process.platform === "win32") {
-        await execFileAsync("taskkill.exe", ["/PID", String(numPid), "/F"], { windowsHide: true });
+        await execFileAsync(path.join(WINDOWS_SYSTEM32, "taskkill.exe"), ["/PID", String(numPid), "/F"], {
+          windowsHide: true,
+        });
       } else {
         process.kill(numPid, "SIGTERM");
       }
@@ -6613,6 +6899,9 @@ function registerIpcHandlers() {
   ipcMain.handle("kaonaAccount:signOut", () =>
     kaonaCloudSync ? kaonaCloudSync.signOut() : { ok: true }
   );
+  ipcMain.handle("kaonaAccount:grantConsent", () =>
+    kaonaCloudSync ? kaonaCloudSync.grantConsent() : { ok: false, error: "Sync non initialisé" }
+  );
   ipcMain.handle("kaonaAccount:syncNow", () =>
     kaonaCloudSync ? kaonaCloudSync.syncNow("manual") : { ok: false, error: "Sync non initialisé" }
   );
@@ -6892,9 +7181,12 @@ async function addRoadmapNote({ target, folder, text, priority }) {
       ),
     };
   }
+  // The folder ends up inside a command run over SSH: letters (any script),
+  // digits, spaces, hyphens and underscores only.
   const cleanFolder = String(folder || board.defaultFolder || "General")
-    .replace(/["`$\\]/g, "")
-    .trim();
+    .replace(/[^\p{L}\p{N} _-]/gu, "")
+    .trim()
+    .slice(0, 60) || "General";
   const cleanPrio = String(priority || "").replace(/[^a-z]/gi, "");
 
   try {
@@ -7303,6 +7595,7 @@ app.whenReady().then(() => {
     onStateChanged: (accountState) => {
       broadcast("kaonaAccount:updated", accountState);
     },
+    safeStorage,
     querySqlite: async (dbPath, sql) => {
       const resp = await requestFromDaemon({ cmd: "read_sqlite_query", dbPath, sql }, 2000);
       return resp && Array.isArray(resp.rows) ? resp.rows : [];

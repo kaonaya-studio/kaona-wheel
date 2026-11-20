@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { safeIconSrc } from "../core/safeImage";
 import type {
   AudioState,
   BuiltinToolId,
@@ -2273,8 +2274,8 @@ export const RadialOverlayWindow: React.FC = () => {
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-center shrink-0">
-                        {cand.customIconUrl ? (
-                          <img src={cand.customIconUrl} alt="" className="w-4 h-4 object-contain" />
+                        {safeIconSrc(cand.customIconUrl) ? (
+                          <img src={safeIconSrc(cand.customIconUrl)} alt="" className="w-4 h-4 object-contain" />
                         ) : (
                           <KaonaIcon
                             name={cand.icon}
@@ -2747,8 +2748,8 @@ export const RadialOverlayWindow: React.FC = () => {
                     >
                       <div className="w-full h-full flex flex-col items-center justify-center text-center">
                         <div className={subHovered ? "text-[var(--k-accent)]" : "text-[var(--k-fg)]"}>
-                          {sub.customIconUrl ? (
-                            <img src={sub.customIconUrl} alt="" className="w-4 h-4 object-contain" />
+                          {safeIconSrc(sub.customIconUrl) ? (
+                            <img src={safeIconSrc(sub.customIconUrl)} alt="" className="w-4 h-4 object-contain" />
                           ) : (
                             <KaonaIcon name={sub.icon} size={14} />
                           )}

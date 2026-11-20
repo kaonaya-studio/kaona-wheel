@@ -529,6 +529,10 @@ export interface WheelSettings {
   onboardingCompleted?: boolean;
   clipboardPrivacyGuard?: boolean;
   clipboardPaused?: boolean;
+  /** Clipboard history paused until this ISO date (the "5 minutes" button). */
+  clipboardPausedUntil?: string;
+  /** Apps whose copies never enter the clipboard history (e.g. "keepass.exe"). */
+  clipboardExcludedExes?: string[];
   language?: KaonaLanguageSetting;
   theme: KaonaThemeId;
   wheelSkin?: WheelSkinId;
@@ -784,6 +788,11 @@ export interface KaonaAccountState {
   syncing: boolean;
   lastSyncAt: string | null;
   lastError?: string | null;
+  /** Signed in, but the user has not yet agreed to sync this device. */
+  needsConsent?: boolean;
+  /** Synced items held back because they contain an API key, private key or token. */
+  withheldCount?: number;
+  cloudDisabled?: boolean;
   devicePairing?: {
     code: string;
     pollToken: string;

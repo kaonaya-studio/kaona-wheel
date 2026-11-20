@@ -195,6 +195,7 @@ interface KaonaWheelAPI {
   }>;
   signOutKaonaAccount: () => Promise<{ ok: boolean; state?: KaonaAccountState }>;
   syncKaonaCloudNow: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
+  grantKaonaSyncConsent: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   onEvent: <T = unknown>(channel: string, listener: (payload: T) => void) => () => void;
 }
 
@@ -551,5 +552,6 @@ export const wheelBridge: KaonaWheelAPI =
         pollKaonaDevicePairing: async () => ({ ok: false }),
         signOutKaonaAccount: async () => ({ ok: true }),
         syncKaonaCloudNow: async () => ({ ok: false }),
+        grantKaonaSyncConsent: async () => ({ ok: false }),
         onEvent: () => () => {},
       };

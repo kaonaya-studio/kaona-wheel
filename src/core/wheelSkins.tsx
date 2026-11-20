@@ -1,4 +1,5 @@
 import React from "react";
+import { safeIconSrc } from "./safeImage";
 import type { SupportedLocale, WheelSkinId, WheelSlice } from "../types/wheel";
 import { describeAnnularSector, describeArcStroke, polarToCartesian } from "./wheelGeometry";
 import { KaonaIcon } from "./icons";
@@ -319,9 +320,9 @@ export function renderStyledWheelRing(opts: {
               className="pointer-events-none"
             >
               <div className="w-full h-full flex flex-col items-center justify-center text-center">
-                {slice.action.type === "open_target" && slice.action.appIconDataUrl ? (
+                {slice.action.type === "open_target" && safeIconSrc(slice.action.appIconDataUrl) ? (
                   <img
-                    src={slice.action.appIconDataUrl}
+                    src={safeIconSrc(slice.action.appIconDataUrl)}
                     alt=""
                     style={{ width: iconSize + 2, height: iconSize + 2 }}
                     className="rounded-sm object-contain"

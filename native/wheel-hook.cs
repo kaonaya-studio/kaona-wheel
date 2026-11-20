@@ -316,11 +316,21 @@ namespace KaonaWheelNative
                     {
                         lastClipSeq = curSeq;
                         bool isConf = IsClipboardConfidential();
+                        // Process that put the content on the clipboard (owner window), so
+                        // per-app exclusions do not depend on the last wheel opening.
+                        string ownerExe = "";
+                        try
+                        {
+                            IntPtr owner = GetClipboardOwner();
+                            ownerExe = QueryForegroundExeLower(owner != IntPtr.Zero ? owner : GetForegroundWindow());
+                        }
+                        catch { }
                         Emit(new Dictionary<string, object>
                         {
                             { "ev", "clipboard_changed" },
                             { "seq", curSeq },
-                            { "confidential", isConf }
+                            { "confidential", isConf },
+                            { "ownerExe", ownerExe }
                         });
                     }
                 }
@@ -1253,9 +1263,18 @@ namespace KaonaWheelNative
                             CloseClipboard();
                         }
                     }
+                    else
+                    {
+                        // Clipboard busy: the marker could not be read. Treat as confidential.
+                        return true;
+                    }
                 }
             }
-            catch { }
+            catch
+            {
+                // Unknown state: never let the history record it.
+                return true;
+            }
             return false;
         }
 
@@ -3965,6 +3984,7 @@ namespace KaonaWheelNative
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("user32.dll")] private static extern IntPtr GetClipboardOwner();
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, out int TokenInformation, int TokenInformationLength, out int ReturnLength);
@@ -4856,6 +4876,10 @@ namespace KaonaWheelNative
         {
             var results = new List<Dictionary<string, object>>();
             if (string.IsNullOrEmpty(dbPath) || !File.Exists(dbPath) || string.IsNullOrEmpty(sql))
+                return results;
+            // Read-only queries only: a single SELECT statement, nothing else.
+            string trimmedSql = sql.Trim();
+            if (!trimmedSql.StartsWith("SELECT ", StringComparison.OrdinalIgnoreCase) || trimmedSql.IndexOf(';') >= 0)
                 return results;
 
             lock (_sqliteCopyLock)

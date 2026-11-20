@@ -1249,6 +1249,78 @@ async function main() {
     logPass("Import & Cloud Sync validés (liste fermée, actions sensibles en attente d'approbation), OTA SHA-256 obligatoire, navigation verrouillée");
   }
 
+  // 4c. Audit step 2: local secrets, cloud privacy, icons, admin mode, LAN share
+  {
+    const guard = require("../electron/config-guard.cjs");
+    const secrets = require("../electron/local-secrets.cjs");
+    const sync = require("../electron/kaona-sync.cjs");
+    const { DEFAULT_CONFIG: defaults } = require("../electron/default-config.cjs");
+    const clone = (v: unknown) => JSON.parse(JSON.stringify(v));
+
+    // Encrypted files: fake safeStorage (reversible, but never the clear text).
+    const fakeSafe = {
+      isEncryptionAvailable: () => true,
+      encryptString: (s: string) => Buffer.from(Buffer.from(s, "utf8").toString("base64").split("").reverse().join(""), "utf8"),
+      decryptString: (b: Buffer) => Buffer.from(b.toString("utf8").split("").reverse().join(""), "base64").toString("utf8"),
+    };
+    const session = { token: "tok_1234567890abcdef", user: { id: "u" } };
+    const sealed = secrets.sealJson(session, fakeSafe);
+    assert.ok(!sealed.includes("tok_1234567890abcdef"), "Le jeton n'apparaît jamais en clair une fois chiffré");
+    assert.deepEqual(secrets.openJson(sealed, fakeSafe), { value: session, sealed: true });
+    assert.deepEqual(secrets.openJson(JSON.stringify(session), fakeSafe), { value: session, sealed: false }, "Ancien fichier en clair relu (migration)");
+    assert.equal(secrets.openJson(sealed, { isEncryptionAvailable: () => false }), null, "Fichier chiffré illisible sans la clé");
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    assert.ok(secrets.openBytes(secrets.sealBytes(png, fakeSafe), fakeSafe).equals(png));
+    assert.equal(secrets.openBytes(png, fakeSafe), png, "Ancienne image PNG en clair relue");
+
+    // KAONA_API_URL: HTTPS, or HTTP on this machine only; anything else disables sync.
+    assert.equal(sync.resolveApiBase(undefined), "https://kaona-api.lucasmoreau.fr");
+    assert.equal(sync.resolveApiBase("https://staging.example.com/"), "https://staging.example.com");
+    assert.equal(sync.resolveApiBase("http://127.0.0.1:9"), "http://127.0.0.1:9");
+    assert.equal(sync.resolveApiBase("http://evil.example.com"), null);
+    assert.equal(sync.resolveApiBase("not a url"), null);
+
+    // Secret-looking content is withheld from sync in both directions.
+    const cfg = clone(defaults);
+    cfg.snippets.push({ id: "s_key", title: "OpenAI", body: "sk-proj-abcdefghijklmnopqrstuvwxyz0123" });
+    const entries = sync.buildCloudEntriesFromConfig(cfg);
+    const withheld = sync.findWithheldKeys(entries);
+    assert.deepEqual(Array.from(withheld), ["wheel.snippets"], "Seule la clé contenant un secret est retenue");
+    assert.equal(sync.findWithheldKeys(sync.buildCloudEntriesFromConfig(defaults)).size, 0, "Configuration par défaut : rien de retenu");
+
+    // Icons: only data:image URLs survive a save.
+    const iconCfg = { profiles: [{ ring1: [{ customIconUrl: "file://srv/share/i.png", action: { type: "open_target", appIconDataUrl: "https://tracker.example/i.png" } }] }] };
+    guard.stripUnsafeIconUrls(iconCfg);
+    assert.equal(iconCfg.profiles[0].ring1[0].customIconUrl, undefined);
+    assert.equal(iconCfg.profiles[0].ring1[0].action.appIconDataUrl, undefined);
+    assert.equal(JSON.stringify(guard.stripUnsafeIconUrls(clone(defaults))), JSON.stringify(defaults), "Icônes par défaut conservées");
+
+    // Links: imported non-web schemes need approval, web and mail links do not.
+    for (const t of ["example.com", "localhost:3000", "https://a.b", "mailto:a@b.c"]) {
+      assert.equal(guard.describeSensitiveAction({ type: "open_target", targetKind: "url", target: t }), null, t);
+    }
+    for (const t of ["file:///C:/x.exe", "spotify:track:1", "ms-settings:display"]) {
+      assert.ok(guard.describeSensitiveAction({ type: "open_target", targetKind: "url", target: t }), t);
+    }
+
+    const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
+    const instSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
+    assert.ok(syncSrc.includes("if (!IS_PRODUCTION_API) return false;"), "Aucune session d'une autre app envoyée à un serveur non officiel");
+    assert.ok(syncSrc.includes("if (!syncMeta.consentAt) {"), "Pas de synchronisation sans consentement");
+    assert.ok(mainSrc.includes("localSecrets.writeSealedJsonFile(getClipboardPath()"), "Historique du presse-papiers chiffré");
+    assert.ok(mainSrc.includes("CLIPBOARD_RETENTION_MS"), "Durée de vie de l'historique");
+    assert.ok(mainSrc.includes("await isProcessElevated()"), "Lancements refusés en mode Administrateur");
+    assert.ok(mainSrc.includes("WINDOWS_ELEVATED_RELAUNCH_COMMAND") && !mainSrc.includes("process.execPath.replace(/'/g"), "Relancement Administrateur sans chemin dans la commande");
+    assert.ok(mainSrc.includes("srv.listen(0, host,") && !mainSrc.includes('srv.listen(0, "0.0.0.0"'), "Partage LAN lié à l'adresse LAN seulement");
+    assert.ok(mainSrc.includes("ALLOWED_SQLITE_QUERIES"), "Requêtes SQLite limitées");
+    assert.ok(mainSrc.includes("MACRO_RECORD_MAX_MS"), "Enregistrement de macro limité dans le temps");
+    assert.ok(mainSrc.includes("lastListedPortPids.has(numPid)"), "Arrêt de processus limité aux ports listés");
+    assert.ok(!/Stremio|M-Audio AIR|LG OLED/.test(mainSrc + fs.readFileSync(path.join(root, "src", "core", "actionCatalog.ts"), "utf8")), "Traces personnelles retirées");
+    assert.ok(instSrc.includes("[FuseV1Options.RunAsNode]: false") && instSrc.includes("[FuseV1Options.OnlyLoadAppFromAsar]: true"), "Fuses Electron");
+    logPass("Étape 2 : session et historique chiffrés, consentement Cloud, secrets retenus, icônes data:, mode Administrateur restreint, partage LAN, fuses");
+  }
+
   // 5. Live test of native/wheel-hook.exe
   await testNativeDaemon(path.join(root, "native", "wheel-hook.exe"));
   logPass("Daemon Win32 wheel-hook.exe (WH_MOUSE_LL, WH_KEYBOARD_LL, CoreAudio, WinRT SMTC, Eyedropper) opérationnel");

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { safeIconSrc } from "../core/safeImage";
 import type {
   ArcSliderKind,
   AudioDevicesState,
@@ -299,7 +300,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-[var(--k-panel-2)] border border-[var(--k-line)] flex items-center justify-center shrink-0">
             {slice.customIconUrl ? (
-              <img src={slice.customIconUrl} alt="" className="w-5 h-5 object-contain" />
+              <img src={safeIconSrc(slice.customIconUrl)} alt="" className="w-5 h-5 object-contain" />
             ) : (
               <KaonaIcon name={slice.icon} size={19} className="text-[var(--k-accent)]" />
             )}
@@ -1399,7 +1400,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
                 >
                   {sub.customIconUrl ? (
-                    <img src={sub.customIconUrl} alt="" className="w-3.5 h-3.5 object-contain" />
+                    <img src={safeIconSrc(sub.customIconUrl)} alt="" className="w-3.5 h-3.5 object-contain" />
                   ) : (
                     <KaonaIcon name={sub.icon} size={13} className="text-[var(--k-accent)]" />
                   )}

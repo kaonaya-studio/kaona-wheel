@@ -4059,6 +4059,50 @@ export const StudioDashboard: React.FC = () => {
 
                     {kaonaAccount.signedIn && kaonaAccount.user ? (
                       <div className="space-y-4 pt-1">
+                        {kaonaAccount.needsConsent && (
+                          <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-400/40 space-y-2.5">
+                            <div className="text-xs font-semibold text-[var(--k-fg)]">
+                              {locale === "fr"
+                                ? "Synchroniser Kaona Wheel avec ce compte ?"
+                                : "Sync Kaona Wheel with this account?"}
+                            </div>
+                            <div className="text-[11px] text-[var(--k-muted)] leading-relaxed">
+                              {locale === "fr"
+                                ? "Une session Kaona ID a été trouvée sur cet ordinateur. Rien n’est envoyé tant que vous n’avez pas accepté. Sont synchronisés : profils et tranches (y compris les commandes et chemins des lanceurs), macros (y compris le texte qu’elles tapent), extraits de texte, thème, skin et réglages de la roue. Le bloc-notes, l’historique du presse-papiers et l’historique de la pipette ne sont jamais envoyés. Les éléments qui contiennent une clé d’API, une clé privée ou un jeton restent sur cet appareil."
+                                : "A Kaona ID session was found on this computer. Nothing is sent until you agree. Synced: profiles and slices (including launcher commands and paths), macros (including the text they type), text snippets, theme, skin and wheel settings. The scratchpad, clipboard history and eyedropper history are never sent. Items containing an API key, private key or token stay on this device."}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await wheelBridge.grantKaonaSyncConsent();
+                                  if (res.state) setKaonaAccount(res.state);
+                                  if (res.error) showToast(res.error);
+                                }}
+                                className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                              >
+                                {locale === "fr" ? "Activer la synchronisation" : "Enable sync"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await wheelBridge.signOutKaonaAccount();
+                                  if (res.state) setKaonaAccount(res.state);
+                                }}
+                                className="px-3 py-2 rounded-xl bg-[var(--k-surface)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] cursor-pointer"
+                              >
+                                {locale === "fr" ? "Ne pas synchroniser" : "Don’t sync"}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {!kaonaAccount.needsConsent && (kaonaAccount.withheldCount ?? 0) > 0 && (
+                          <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] text-[11px] text-[var(--k-muted)]">
+                            {locale === "fr"
+                              ? `${kaonaAccount.withheldCount} élément(s) contenant une clé ou un jeton restent sur cet appareil et ne sont pas synchronisés.`
+                              : `${kaonaAccount.withheldCount} item(s) containing a key or token stay on this device and are not synced.`}
+                          </div>
+                        )}
                         <div className="p-4 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line-strong)] flex flex-wrap items-center justify-between gap-3">
                           <div className="space-y-0.5">
                             <div className="text-xs font-semibold text-[var(--k-fg)] flex items-center gap-2">
@@ -5168,8 +5212,8 @@ export const StudioDashboard: React.FC = () => {
                             </div>
                             <div className="text-[10.5px] text-[var(--k-dim)]">
                               {locale === "fr"
-                                ? "Les images restent enregistrées en PNG 1:1 sans perte"
-                                : "Copied images are stored at 1:1 lossless PNG quality"}
+                                ? "Historique chiffré sur le disque ; les éléments non épinglés sont effacés après 24 h"
+                                : "History is encrypted on disk; unpinned items are erased after 24 h"}
                             </div>
                           </div>
                           <input
@@ -5186,6 +5230,53 @@ export const StudioDashboard: React.FC = () => {
                             }
                           />
                         </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            persistNextConfig({
+                              ...config,
+                              settings: {
+                                ...config.settings,
+                                clipboardPausedUntil: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+                              },
+                            });
+                            showToast(
+                              locale === "fr"
+                                ? "Historique du presse-papiers en pause pour 5 minutes"
+                                : "Clipboard history paused for 5 minutes"
+                            );
+                          }}
+                          className="px-3 py-2 rounded-xl bg-[var(--k-surface)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <KaonaIcon name="Pause" size={12.5} />
+                          <span>{locale === "fr" ? "Pause 5 minutes" : "Pause for 5 minutes"}</span>
+                        </button>
+                        <input
+                          type="text"
+                          defaultValue={(config.settings.clipboardExcludedExes || []).join(", ")}
+                          placeholder={
+                            locale === "fr"
+                              ? "Applications exclues de l’historique (ex. keepass.exe, terminal)"
+                              : "Apps excluded from history (e.g. keepass.exe, terminal)"
+                          }
+                          onBlur={(e) =>
+                            persistNextConfig({
+                              ...config,
+                              settings: {
+                                ...config.settings,
+                                clipboardExcludedExes: e.target.value
+                                  .split(",")
+                                  .map((x) => x.trim())
+                                  .filter(Boolean)
+                                  .slice(0, 64),
+                              },
+                            })
+                          }
+                          className="flex-1 min-w-[220px] px-3 py-2 rounded-xl bg-[var(--k-surface)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                        />
                       </div>
                     </div>
 
@@ -5345,8 +5436,8 @@ export const StudioDashboard: React.FC = () => {
                         </div>
                         <p className="text-xs text-[var(--k-dim)] leading-relaxed">
                           {locale === "fr"
-                            ? "Windows bloque par sécurité (UIPI) l’interception souris/clavier au-dessus des fenêtres lancées en Administrateur tant que Kaona Wheel n’est pas lui-même lancé en Administrateur."
-                            : "Windows UIPI blocks keyboard/mouse hooks over Administrator windows unless Kaona Wheel is also running as Administrator."}
+                            ? "Windows bloque par sécurité (UIPI) l’interception souris/clavier au-dessus des fenêtres lancées en Administrateur tant que Kaona Wheel n’est pas lui-même lancé en Administrateur. Expérimental : en mode Administrateur, les tranches qui lancent un programme ou une commande sont désactivées, car tout ce qu’elles lanceraient tournerait aussi en Administrateur."
+                            : "Windows UIPI blocks keyboard/mouse hooks over Administrator windows unless Kaona Wheel is also running as Administrator. Experimental: in Administrator mode, slices that launch a program or a command are disabled, since anything they start would also run as Administrator."}
                         </p>
                       </div>
 
@@ -5364,8 +5455,8 @@ export const StudioDashboard: React.FC = () => {
                           <KaonaIcon name="Shield" size={13} />
                           <span>
                             {locale === "fr"
-                              ? "Relancer en Administrateur"
-                              : "Relaunch as Administrator"}
+                              ? "Relancer en Administrateur (expérimental)"
+                              : "Relaunch as Administrator (experimental)"}
                           </span>
                         </button>
                       )}

@@ -4,7 +4,29 @@ const os = require("node:os");
 const crypto = require("node:crypto");
 const configGuard = require("./config-guard.cjs");
 
-const DEFAULT_API_BASE = (process.env.KAONA_API_URL || "https://kaona-api.lucasmoreau.fr").replace(/\/+$/, "");
+const localSecrets = require("./local-secrets.cjs");
+
+const PRODUCTION_API_BASE = "https://kaona-api.lucasmoreau.fr";
+
+/**
+ * KAONA_API_URL may point the app at another server (development, tests), but
+ * only over HTTPS, or plain HTTP on this machine. Any other value disables
+ * Cloud Sync instead of silently falling back to the production server.
+ */
+function resolveApiBase(envValue) {
+  if (envValue === undefined || envValue === null || envValue === "") return PRODUCTION_API_BASE;
+  try {
+    const u = new URL(String(envValue));
+    const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
+    if (u.protocol === "https:" || (u.protocol === "http:" && loopback)) {
+      return u.toString().replace(/\/+$/, "");
+    }
+  } catch {}
+  return null;
+}
+
+const DEFAULT_API_BASE = resolveApiBase(process.env.KAONA_API_URL);
+const IS_PRODUCTION_API = DEFAULT_API_BASE === PRODUCTION_API_BASE;
 const FORBIDDEN_KEY_RE = /key|token|secret|password|passwd|session|salt|cookie/i;
 const VALID_KEY_RE = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
 const MAX_ENTRY_BYTES = 15200; // Strictly under kaona-api's 16384-byte per-key limit
@@ -212,12 +234,28 @@ function buildCloudEntriesFromConfig(config) {
   return entries;
 }
 
+/**
+ * Keys whose content looks like a secret (API key, private key, JWT). They are
+ * neither uploaded nor downloaded: since snippets and macros are replaced
+ * wholesale on download, pulling a key that was withheld locally would delete
+ * the local item.
+ */
+function findWithheldKeys(entries) {
+  const out = new Set();
+  for (const [k, v] of Object.entries(entries || {})) {
+    if (k === "wheel.p.index") continue;
+    if (configGuard.containsSecretText(v)) out.add(k);
+  }
+  return out;
+}
+
 function createKaonaCloudSync({
   app,
   getConfig,
   applyMergedConfig,
   onStateChanged,
   querySqlite,
+  safeStorage,
 }) {
   const userDataDir = app.getPath("userData");
   const appDataDir = app.getPath("appData");
@@ -225,7 +263,16 @@ function createKaonaCloudSync({
   const metaFile = path.join(userDataDir, "kaona-sync-meta.json");
 
   let session = null; // { token, user, expiresAt, signedInAt }
-  let syncMeta = { timestamps: {}, lastSyncedAt: null, lastError: null, lastConfigHash: "" };
+  // consentAt: when the user agreed, in Kaona Wheel, to sync this device.
+  // Stored locally only; a session adopted from another Kaona app has none.
+  let syncMeta = {
+    timestamps: {},
+    lastSyncedAt: null,
+    lastError: null,
+    lastConfigHash: "",
+    consentAt: null,
+    withheldKeys: [],
+  };
   let syncing = false;
   let pushTimer = null;
   let periodicTimer = null;
@@ -233,12 +280,13 @@ function createKaonaCloudSync({
 
   function loadLocalFiles() {
     try {
-      if (fs.existsSync(sessionFile)) {
-        const parsed = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
-        if (parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
-          if (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now()) {
-            session = parsed;
-          }
+      const read = localSecrets.readSealedJsonFile(sessionFile, safeStorage);
+      const parsed = read && read.value;
+      if (parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
+        if (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now()) {
+          session = parsed;
+          // Legacy clear-text file: rewrite it encrypted.
+          if (!read.sealed && localSecrets.canEncrypt(safeStorage)) saveSessionFile();
         }
       }
     } catch {}
@@ -251,6 +299,8 @@ function createKaonaCloudSync({
             lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : null,
             lastError: null,
             lastConfigHash: typeof parsed.lastConfigHash === "string" ? parsed.lastConfigHash : "",
+            consentAt: typeof parsed.consentAt === "string" ? parsed.consentAt : null,
+            withheldKeys: [],
           };
         }
       }
@@ -263,7 +313,7 @@ function createKaonaCloudSync({
       if (!session) {
         if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
       } else {
-        fs.writeFileSync(sessionFile, JSON.stringify(session, null, 2), "utf8");
+        localSecrets.writeSealedJsonFile(sessionFile, session, safeStorage);
       }
     } catch {}
   }
@@ -278,6 +328,7 @@ function createKaonaCloudSync({
             timestamps: syncMeta.timestamps,
             lastSyncedAt: syncMeta.lastSyncedAt,
             lastConfigHash: syncMeta.lastConfigHash,
+            consentAt: syncMeta.consentAt,
           },
           null,
           2
@@ -301,6 +352,9 @@ function createKaonaCloudSync({
         : null,
       autoSync,
       syncing,
+      needsConsent: Boolean(session && session.token && !syncMeta.consentAt),
+      withheldCount: syncMeta.withheldKeys.length,
+      cloudDisabled: !DEFAULT_API_BASE,
       lastSyncAt: syncMeta.lastSyncedAt ? new Date(syncMeta.lastSyncedAt).toISOString() : null,
       lastError: syncMeta.lastError || null,
       devicePairing: activeDevicePairing
@@ -325,6 +379,9 @@ function createKaonaCloudSync({
     if (tok) headers.Authorization = `Bearer ${tok}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
 
+    if (!DEFAULT_API_BASE) {
+      throw new Error("Kaona Cloud désactivé : KAONA_API_URL invalide (HTTPS requis).");
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 10000);
     try {
@@ -355,6 +412,8 @@ function createKaonaCloudSync({
 
   async function discoverSuiteSessionIfMissing() {
     if (session && session.token) return true;
+    // A real Kaona ID token is only ever sent to the production API.
+    if (!IS_PRODUCTION_API) return false;
 
     const candidates = [];
     const siblingDirs = [
@@ -464,7 +523,9 @@ function createKaonaCloudSync({
       };
       activeDevicePairing = null;
       syncMeta.lastError = null;
+      syncMeta.consentAt = new Date().toISOString();
       saveSessionFile();
+      saveMetaFile();
       emitState();
       await syncNow("signin");
       return { ok: true, state: getState() };
@@ -515,7 +576,9 @@ function createKaonaCloudSync({
         };
         activeDevicePairing = null;
         syncMeta.lastError = null;
+        syncMeta.consentAt = new Date().toISOString();
         saveSessionFile();
+        saveMetaFile();
         emitState();
         await syncNow("device_pair");
         return { ok: true, pending: false, state: getState() };
@@ -535,7 +598,9 @@ function createKaonaCloudSync({
     session = null;
     activeDevicePairing = null;
     syncMeta.lastError = null;
+    syncMeta.consentAt = null;
     saveSessionFile();
+    saveMetaFile();
     emitState();
     if (oldToken) {
       try {
@@ -557,7 +622,7 @@ function createKaonaCloudSync({
     syncMeta.lastConfigHash = hash;
     saveMetaFile();
 
-    if (session && session.token && config?.settings?.kaonaCloudAutoSync !== false) {
+    if (session && session.token && syncMeta.consentAt && config?.settings?.kaonaCloudAutoSync !== false) {
       schedulePush(2000);
     }
   }
@@ -606,6 +671,14 @@ function createKaonaCloudSync({
     // Only syncs the user asked for (button, sign-in, device pairing) run when
     // automatic sync is switched off; "auto", "startup" and "periodic" do not.
     const userInitiated = reason === "manual" || reason === "signin" || reason === "device_pair";
+    if (reason === "manual" && !syncMeta.consentAt) {
+      // Pressing "Sync now" is the user agreeing to sync this device.
+      syncMeta.consentAt = new Date().toISOString();
+      saveMetaFile();
+    }
+    if (!syncMeta.consentAt) {
+      return { ok: true, skipped: true, needsConsent: true, state: getState() };
+    }
     if (!userInitiated && cfg?.settings?.kaonaCloudAutoSync === false) {
       return { ok: true, skipped: true, state: getState() };
     }
@@ -623,6 +696,12 @@ function createKaonaCloudSync({
 
       const currentCfg = JSON.parse(JSON.stringify(getConfig()));
       const localEntries = buildCloudEntriesFromConfig(currentCfg);
+      const withheld = findWithheldKeys(localEntries);
+      syncMeta.withheldKeys = Array.from(withheld);
+      for (const k of withheld) {
+        delete localEntries[k];
+        delete remoteValues[k];
+      }
       let mergedAnyFromRemote = false;
 
       // 1. Check remote wheel.prefs
@@ -760,6 +839,7 @@ function createKaonaCloudSync({
 
       // 4. Push any local entries missing on remote or newer locally
       const finalEntries = mergedAnyFromRemote ? buildCloudEntriesFromConfig(currentCfg) : localEntries;
+      for (const k of withheld) delete finalEntries[k];
       const now = Date.now();
       const toPut = {};
       for (const [k, val] of Object.entries(finalEntries)) {
@@ -807,21 +887,36 @@ function createKaonaCloudSync({
     await discoverSuiteSessionIfMissing();
     emitState();
 
-    if (session && session.token) {
+    if (session && session.token && syncMeta.consentAt) {
       syncNow("startup").catch(() => {});
     }
 
     if (periodicTimer) clearInterval(periodicTimer);
     periodicTimer = setInterval(() => {
-      if (session && session.token && getConfig()?.settings?.kaonaCloudAutoSync !== false) {
+      if (
+        session &&
+        session.token &&
+        syncMeta.consentAt &&
+        getConfig()?.settings?.kaonaCloudAutoSync !== false
+      ) {
         syncNow("periodic").catch(() => {});
       }
     }, 5 * 60 * 1000);
   }
 
+  /** The user agreed, in Kaona Wheel, to sync this device. */
+  async function grantConsent() {
+    if (!session || !session.token) return { ok: false, state: getState() };
+    syncMeta.consentAt = new Date().toISOString();
+    saveMetaFile();
+    emitState();
+    return syncNow("manual");
+  }
+
   return {
     init,
     getState,
+    grantConsent,
     requestMagicLink,
     verifyMagicCode,
     startDevicePairing,
@@ -838,6 +933,8 @@ function createKaonaCloudSync({
 
 module.exports = {
   createKaonaCloudSync,
+  resolveApiBase,
+  findWithheldKeys,
   profileCloudKey,
   isSafeSettingKey,
   buildCloudEntriesFromConfig,

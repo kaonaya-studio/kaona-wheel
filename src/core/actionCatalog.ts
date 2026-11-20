@@ -829,15 +829,15 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     category: "apps",
     label: "Kaona Video",
     subtitle: "Lecteur Cinéma & Streaming",
-    description: "Lance Kaona Video (et déploie Veille LG OLED en éventail)",
+    description: "Lance Kaona Video (et déploie la veille TV en éventail)",
     icon: "Film",
-    keywords: ["kaona video", "lecteur video", "cinema", "stremio", "lg"],
+    keywords: ["kaona video", "lecteur video", "cinema", "tv"],
     action: { type: "kaona_bridge", appId: "kaona-video" },
     presetPushPast: {
       mode: "sub_fan",
       items: [
         { id: "kv-open", label: "Kaona Video", icon: "Film", action: { type: "kaona_bridge", appId: "kaona-video" } },
-        { id: "kv-lg", label: "Veille LG OLED", icon: "Tv", action: { type: "kaona_bridge", appId: "kaona-video-veille-lg" } },
+        { id: "kv-lg", label: "Veille TV", icon: "Tv", action: { type: "kaona_bridge", appId: "kaona-video-veille-lg" } },
         { id: "kv-url", label: "Lire URL copiée", icon: "Play", action: { type: "file_quick_action", operation: "url_open_kaona_video" } },
       ],
     },
@@ -845,11 +845,11 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
   {
     id: "kaona_app_veille_lg",
     category: "apps",
-    label: "Veille TV LG OLED",
-    subtitle: "Kaona Video --veille-lg",
-    description: "Déclenche le mode Veille / Screen-Off sur votre TV LG OLED via Kaona Video",
+    label: "Veille TV",
+    subtitle: "Via Kaona Video",
+    description: "Déclenche le mode Veille / écran éteint de votre TV via Kaona Video",
     icon: "Tv",
-    keywords: ["lg", "oled", "veille lg", "tv", "kaona video", "ecran noir"],
+    keywords: ["oled", "veille tv", "tv", "kaona video", "ecran noir"],
     action: { type: "kaona_bridge", appId: "kaona-video-veille-lg" },
   },
   {
@@ -876,15 +876,15 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     id: "fan_scenes",
     category: "system",
     label: "Scènes & Ambiances",
-    subtitle: "Cinéma LG · Studio · Dual IA",
+    subtitle: "Cinéma · Studio · Dual IA",
     description: "Orchestre en 1 geste l’audio, la luminosité SunsetScreen, l’anti-veille et vos applications",
     icon: "Clapperboard",
-    keywords: ["scene", "ambiance", "cinema lg", "studio audio", "dual agent", "fin de session", "routine"],
+    keywords: ["scene", "ambiance", "cinema", "studio audio", "dual agent", "fin de session", "routine"],
     action: { type: "scene", sceneId: "scene_cinema_lg" },
     presetPushPast: {
       mode: "sub_fan",
       items: [
-        { id: "sc-cin", label: "Cinéma LG", icon: "Tv", action: { type: "scene", sceneId: "scene_cinema_lg" } },
+        { id: "sc-cin", label: "Cinéma", icon: "Tv", action: { type: "scene", sceneId: "scene_cinema_lg" } },
         { id: "sc-stu", label: "Studio Audio", icon: "Headphones", action: { type: "scene", sceneId: "scene_studio_audio" } },
         { id: "sc-dev", label: "Dual-Agent IA", icon: "Columns2", action: { type: "scene", sceneId: "scene_dual_agent" } },
         { id: "sc-end", label: "Fin Session", icon: "Power", action: { type: "scene", sceneId: "scene_end_session" } },
@@ -894,21 +894,21 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
   {
     id: "scene_cinema_lg",
     category: "system",
-    label: "Scène Cinéma LG",
-    subtitle: "Audio TV/Bose + Dimmer + Caféine",
-    description: "Bascule la sortie audio vers TV LG / Bose, tamise le moniteur PC via SunsetScreen, active l’anti-veille et lance Kaona Video",
+    label: "Scène Cinéma",
+    subtitle: "Audio TV + Dimmer + Caféine",
+    description: "Bascule la sortie audio vers la TV ou la barre de son, tamise le moniteur PC via SunsetScreen, active l’anti-veille et lance Kaona Video",
     icon: "Tv",
-    keywords: ["scene cinema", "lg oled", "film", "dimmer", "kaona video", "ambiance"],
+    keywords: ["scene cinema", "tv", "film", "dimmer", "kaona video", "ambiance"],
     action: { type: "scene", sceneId: "scene_cinema_lg" },
   },
   {
     id: "scene_studio_audio",
     category: "system",
     label: "Scène Studio Audio",
-    subtitle: "M-Audio AIR 192|4 + Kaona Music",
-    description: "Bascule la sortie audio sur M-Audio AIR 192|4, coupe les distractions et lance Kaona Music / Sample",
+    subtitle: "Interface audio + Kaona Music",
+    description: "Bascule la sortie audio sur votre interface audio, coupe les distractions et lance Kaona Music / Sample",
     icon: "Headphones",
-    keywords: ["scene studio", "m-audio", "mao", "musique", "sample", "audio"],
+    keywords: ["scene studio", "interface audio", "mao", "musique", "sample", "audio"],
     action: { type: "scene", sceneId: "scene_studio_audio" },
   },
   {
@@ -1340,7 +1340,7 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     subtitle: "Casque ⇄ Enceintes",
     description: "Bascule instantanément entre votre casque Bluetooth, votre interface audio et vos écrans",
     icon: "Headphones",
-    keywords: ["sortie audio", "changer sortie", "casque", "enceintes", "bose", "m-audio", "haut-parleurs"],
+    keywords: ["sortie audio", "changer sortie", "casque", "enceintes", "interface audio", "haut-parleurs"],
     action: { type: "audio_device", operation: "cycle_output", flow: "render" },
     presetPushPast: {
       mode: "dynamic_sub_fan",
@@ -2037,8 +2037,8 @@ export function inferSliceMetadata(action: WheelAction): {
       };
     case "scene": {
       const map: Record<string, { label: string; subtitle: string; icon: string }> = {
-        scene_cinema_lg: { label: "Scène Cinéma LG", subtitle: "Audio TV + Dimmer", icon: "Tv" },
-        scene_studio_audio: { label: "Scène Studio", subtitle: "M-Audio + Music", icon: "Headphones" },
+        scene_cinema_lg: { label: "Scène Cinéma", subtitle: "Audio TV + Dimmer", icon: "Tv" },
+        scene_studio_audio: { label: "Scène Studio", subtitle: "Interface audio + Music", icon: "Headphones" },
         scene_dual_agent: { label: "Scène Dual IA", subtitle: "Split 50/50 + 45m", icon: "Columns2" },
         scene_end_session: { label: "Fin de Session", subtitle: "Pause + Mute + Lock", icon: "Power" },
       };

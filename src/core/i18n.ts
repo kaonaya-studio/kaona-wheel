@@ -834,6 +834,8 @@ const FR_TO_EN_PHRASES: Record<string, string> = {
   "Scènes & Focus": "Scenes & Focus",
   "Cinéma + Caféine + Dimmer": "Cinema + Keep-Awake + Dimmer",
   "Cinéma LG OLED": "LG OLED Cinema",
+  "Cinéma": "Cinema",
+  "Veille TV": "TV Standby",
   "Studio Audio": "Audio Studio",
   "Focus Dual-Agent": "Dual-Agent Focus",
   "Fin de Session": "End of Session",

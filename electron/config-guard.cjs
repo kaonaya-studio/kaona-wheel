@@ -383,6 +383,8 @@ function sanitizeImportedSettings(settings) {
 const LOCAL_ONLY_SETTINGS = [
   "paused",
   "clipboardPaused",
+  "clipboardPausedUntil",
+  "clipboardExcludedExes",
   "clipboardPrivacyGuard",
   "kaonaCloudAutoSync",
   "launchAtStartup",
@@ -440,6 +442,59 @@ function sanitizeImportedConfig(raw, localConfig) {
   return out;
 }
 
+/**
+ * Removes customIconUrl / appIconDataUrl values that are not data:image URLs,
+ * anywhere in a config (rings, sub-fans, sub-wheels, mouse buttons, settings).
+ * An http(s), file: or UNC icon would make the app fetch it on display.
+ * Returns the same object, modified in place.
+ */
+function stripUnsafeIconUrls(config) {
+  const seen = new Set();
+  const walk = (node, depth) => {
+    if (!node || typeof node !== "object" || depth > 16 || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, depth + 1);
+      return;
+    }
+    for (const key of ["customIconUrl", "appIconDataUrl"]) {
+      if (typeof node[key] === "string" && !iconDataUrl(node[key])) delete node[key];
+    }
+    for (const [key, child] of Object.entries(node)) {
+      // Clipboard / eyedropper / scratchpad never hold icons: skip big blobs.
+      if (key === "scratchpad" || key === "eyedropperHistory") continue;
+      if (child && typeof child === "object") walk(child, depth + 1);
+    }
+  };
+  walk(config, 0);
+  return config;
+}
+
+// ─── Secret-looking text (API keys, private keys, JWT) ───────────────────────
+const SECRET_TOKEN_RE =
+  /\b(sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}|rk_live_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{33,})\b/;
+const PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const SINGLE_JWT_RE = /^(Bearer\s+)?eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}$/;
+const EMBEDDED_JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}/;
+
+function isLikelySecretText(rawText) {
+  const s = String(rawText || "").trim();
+  if (!s || s.length < 16) return false;
+  if (PRIVATE_KEY_BLOCK_RE.test(s)) return true;
+  if (SECRET_TOKEN_RE.test(s)) return true;
+  if (!s.includes("\n") && s.length <= 2400 && SINGLE_JWT_RE.test(s)) return true;
+  return false;
+}
+
+/** True when any string inside `value` (deep) looks like a secret, JWTs included. */
+function containsSecretText(value, depth = 0) {
+  if (depth > 12 || value === null || value === undefined) return false;
+  if (typeof value === "string") return isLikelySecretText(value) || EMBEDDED_JWT_RE.test(value);
+  if (Array.isArray(value)) return value.some((v) => containsSecretText(v, depth + 1));
+  if (typeof value === "object") return Object.values(value).some((v) => containsSecretText(v, depth + 1));
+  return false;
+}
+
 // ─── Sensitive actions: fingerprints ─────────────────────────────────────────
 
 function sha(parts) {
@@ -448,7 +503,8 @@ function sha(parts) {
 
 function resolvedUrlTarget(target) {
   const t = String(target || "").trim();
-  return !/^https?:\/\//i.test(t) && !t.includes("://") ? "https://" + t : t;
+  // Same rule as launchTarget in main.cjs: no scheme (or host:port) → https.
+  return /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(t) ? t : "https://" + t;
 }
 
 /**
@@ -463,7 +519,7 @@ function describeSensitiveAction(action) {
     const kind = action.targetKind || "app";
     const target = String(action.target || "").trim();
     if (!target || kind === "special_folder") return null;
-    if (kind === "url" && /^https?:\/\//i.test(resolvedUrlTarget(target))) return null;
+    if (kind === "url" && /^(https?:\/\/|mailto:)/i.test(resolvedUrlTarget(target))) return null;
     const args = action.args ? String(action.args).trim() : "";
     return {
       fp: sha(["open_target", kind, target, args, !!action.showTerminal]),
@@ -557,4 +613,7 @@ module.exports = {
   describeSensitiveAction,
   describeMacro,
   collectSensitive,
+  isLikelySecretText,
+  containsSecretText,
+  stripUnsafeIconUrls,
 };
