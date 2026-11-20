@@ -5,7 +5,7 @@
 // DaVinci Resolve, Adobe Suite, Figma, Browsers, IDEs, and Audio Device Switching.
 
 const DEFAULT_CONFIG = {
-  version: "2.5.6",
+  version: "2.5.7",
   settings: {
     paused: false,
     onboardingCompleted: false,

@@ -407,16 +407,9 @@ SectionEnd
         recursive: true,
         force: true,
       });
-      fs.copyFileSync(outAsarPath, path.join(installedResourcesDir, "app.asar"));
-      if (fs.existsSync(`${outAsarPath}.unpacked`)) {
-        fs.cpSync(
-          `${outAsarPath}.unpacked`,
-          path.join(installedResourcesDir, "app.asar.unpacked"),
-          { recursive: true, force: true }
-        );
-      }
-      fs.copyFileSync(newExe, path.join(installedRootDir, "Kaona Wheel.exe"));
-      console.log("✓ Synchronisé (ASAR) avec l’installation locale :", installedRootDir);
+      // Sync entire Electron runtime (V8 snapshots, DLLs, icudtl, locales) + app.asar
+      fs.cpSync(outDir, installedRootDir, { recursive: true, force: true });
+      console.log("✓ Synchronisé (ASAR + Runtime Electron) avec l’installation locale :", installedRootDir);
     }
   } catch (syncErr) {
     console.warn("Synchronisation locale ignorée :", syncErr?.message || syncErr);

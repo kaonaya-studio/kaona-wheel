@@ -441,6 +441,7 @@ export const StudioDashboard: React.FC = () => {
 
     const unsubs = [
       wheelBridge.onEvent<KaonaWheelConfig>("config:updated", (cfg) => {
+        configRef.current = cfg;
         setConfig(cfg);
         document.documentElement.dataset.theme = cfg.settings.theme || "glass";
       }),
@@ -616,31 +617,68 @@ export const StudioDashboard: React.FC = () => {
 
   // Permanent & Glitch-Free Per-Software Profile Deletion Helper
   const deleteProfileById = (profId: string) => {
-    const target = config.profiles.find((p) => p.id === profId);
+    const cur = configRef.current || config;
+    if (!cur) return;
+    const target = cur.profiles.find((p) => p.id === profId);
     if (!target || target.isDefault || target.id === "global") return;
 
-    const nextProfiles = config.profiles.filter((p) => p.id !== profId);
-    const nextDeletedIds = Array.from(new Set([...(config.deletedProfileIds || []), profId]));
+    const nextProfiles = cur.profiles.filter((p) => p.id !== profId);
+    const nextDeletedIds = Array.from(new Set([...(cur.deletedProfileIds || []), profId]));
     const nextManualOverride =
-      config.settings.manualProfileOverride === profId
+      cur.settings.manualProfileOverride === profId
         ? null
-        : config.settings.manualProfileOverride;
+        : cur.settings.manualProfileOverride;
+    const onlyGlobalLeft = nextProfiles.every((p) => p.isDefault || p.id === "global");
 
-    if (selectedProfileId === profId) {
+    if (selectedProfileId === profId || onlyGlobalLeft) {
       setSelectedProfileId(globalProfile.id);
+      setSubWheelPath([]);
       setSelectedSliceIdx(0);
     }
 
     persistNextConfig({
-      ...config,
+      ...cur,
       profiles: nextProfiles,
       deletedProfileIds: nextDeletedIds,
       settings: {
-        ...config.settings,
+        ...cur.settings,
+        ...(onlyGlobalLeft ? { appProfilesEnabled: false } : {}),
         manualProfileOverride: nextManualOverride,
       },
     });
     showToast(`« ${target.name} » ${locale === "fr" ? "supprimé" : "deleted"}`);
+  };
+
+  const deleteAllNonGlobalProfiles = () => {
+    const cur = configRef.current || config;
+    if (!cur) return;
+    const toRemove = cur.profiles.filter((p) => !p.isDefault && p.id !== "global");
+    if (toRemove.length === 0) return;
+
+    const nextProfiles = cur.profiles.filter((p) => p.isDefault || p.id === "global");
+    const nextDeletedIds = Array.from(
+      new Set([...(cur.deletedProfileIds || []), ...toRemove.map((p) => p.id)])
+    );
+
+    setSelectedProfileId(globalProfile.id);
+    setSubWheelPath([]);
+    setSelectedSliceIdx(0);
+
+    persistNextConfig({
+      ...cur,
+      profiles: nextProfiles,
+      deletedProfileIds: nextDeletedIds,
+      settings: {
+        ...cur.settings,
+        appProfilesEnabled: false,
+        manualProfileOverride: null,
+      },
+    });
+    showToast(
+      locale === "fr"
+        ? `${toRemove.length} profil(s) supprimé(s) — Profil Global uniquement`
+        : `${toRemove.length} profile(s) deleted — Global profile only`
+    );
   };
 
   const handleSubmitBugReport = async (e?: React.FormEvent) => {
@@ -1812,7 +1850,11 @@ export const StudioDashboard: React.FC = () => {
 
       {/* ─── LEFT SIDEBAR (Orb Soft Transparent PNG + Clean Kaona Header) ─── */}
       <aside className="kaona__side">
-        <div className="flex items-center gap-3 px-2.5 pb-5 app-drag-region">
+        <div
+          className={`flex items-center gap-3 px-2.5 pb-5 app-drag-region ${
+            wheelBridge.platform === "darwin" ? "pt-8" : ""
+          }`}
+        >
           <img
             src="./orb-soft.png"
             alt="Kaona Wheel"
@@ -2986,6 +3028,23 @@ export const StudioDashboard: React.FC = () => {
                     <KaonaIcon name="Plus" size={14} />
                     <span>{t(locale, "profiles.newProfile")}</span>
                   </button>
+                  {config.profiles.some((p) => !p.isDefault && p.id !== "global") && (
+                    <button
+                      type="button"
+                      onClick={deleteAllNonGlobalProfiles}
+                      className="px-3 py-2 rounded-xl bg-[var(--k-panel)] hover:bg-rose-500/15 border border-[var(--k-line)] hover:border-rose-400/40 text-xs font-medium text-[var(--k-muted)] hover:text-rose-300 flex items-center gap-1.5 cursor-pointer transition"
+                      title={
+                        locale === "fr"
+                          ? "Supprimer tous les profils par logiciel et ne garder que Global"
+                          : "Delete all per-app profiles and keep only Global"
+                      }
+                    >
+                      <KaonaIcon name="Trash2" size={13.5} />
+                      <span>
+                        {locale === "fr" ? "Garder Global uniquement" : "Keep Global only"}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -5882,52 +5941,54 @@ export const StudioDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Top-Right Frameless Window Controls: Minimize + Maximize/Restore + Close ONLY */}
-      <div className="k-winbar">
-        <div className="k-winbtns">
-          <button
-            type="button"
-            onClick={() => wheelBridge.minimizeWindow()}
-            className="k-winbtn"
-            title={t(locale, "topbar.minimize")}
-            aria-label={t(locale, "topbar.minimize")}
-          >
-            <svg viewBox="0 0 10 10" width="10" height="10">
-              <path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            onClick={() => wheelBridge.toggleMaximizeWindow().then(setIsMaximized)}
-            className="k-winbtn"
-            title={t(locale, "topbar.maximize")}
-            aria-label={t(locale, "topbar.maximize")}
-          >
-            <svg viewBox="0 0 10 10" width="10" height="10">
-              <rect
-                x="1.5"
-                y="1.5"
-                width="7"
-                height="7"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.1"
-              />
-            </svg>
-          </button>
-          <button
-            type="button"
-            onClick={() => wheelBridge.closeWindow()}
-            className="k-winbtn k-winbtn--close"
-            title={t(locale, "topbar.close")}
-            aria-label={t(locale, "topbar.close")}
-          >
-            <svg viewBox="0 0 10 10" width="10" height="10">
-              <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.1" />
-            </svg>
-          </button>
+      {/* Top-Right Frameless Window Controls (Windows & Linux only; macOS uses native Apple traffic lights on the left) */}
+      {wheelBridge.platform !== "darwin" && (
+        <div className="k-winbar">
+          <div className="k-winbtns">
+            <button
+              type="button"
+              onClick={() => wheelBridge.minimizeWindow()}
+              className="k-winbtn"
+              title={t(locale, "topbar.minimize")}
+              aria-label={t(locale, "topbar.minimize")}
+            >
+              <svg viewBox="0 0 10 10" width="10" height="10">
+                <path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => wheelBridge.toggleMaximizeWindow().then(setIsMaximized)}
+              className="k-winbtn"
+              title={t(locale, "topbar.maximize")}
+              aria-label={t(locale, "topbar.maximize")}
+            >
+              <svg viewBox="0 0 10 10" width="10" height="10">
+                <rect
+                  x="1.5"
+                  y="1.5"
+                  width="7"
+                  height="7"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.1"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => wheelBridge.closeWindow()}
+              className="k-winbtn k-winbtn--close"
+              title={t(locale, "topbar.close")}
+              aria-label={t(locale, "topbar.close")}
+            >
+              <svg viewBox="0 0 10 10" width="10" height="10">
+                <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.1" />
+              </svg>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -123,9 +123,9 @@ const APP_STARTED_AT = new Date().toISOString();
 const APP_STARTED_AT_MS = Date.now();
 const APP_BOOT_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version || "2.5.6";
+    return JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version || "2.5.7";
   } catch {
-    return "2.5.6";
+    return "2.5.7";
   }
 })();
 
@@ -437,7 +437,11 @@ function deepMergeConfig(saved, opts = {}) {
 
   if (isRuntimeSave) {
     // When user saves config at runtime (e.g. after deleting a per-software profile!),
-    // NEVER re-inject missing builtin profiles, and record any removed builtin IDs in deletedSet!
+    // ALWAYS strip any profile marked in deletedSet, NEVER re-inject missing builtin profiles,
+    // and record any removed builtin IDs in deletedSet!
+    mergedProfiles = mergedProfiles.filter(
+      (p) => p && (p.isDefault || p.id === "global" || !deletedSet.has(p.id))
+    );
     const currentIds = new Set(mergedProfiles.map((p) => p && p.id));
     for (const bp of base.profiles) {
       if (bp && bp.id !== "global" && !bp.isDefault && !currentIds.has(bp.id)) {
@@ -4574,7 +4578,9 @@ function createStudioWindow(initialTab = "wheel") {
     height: 840,
     minWidth: 1060,
     minHeight: 680,
-    frame: false,
+    ...(process.platform === "darwin"
+      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
+      : { frame: false }),
     minimizable: true,
     maximizable: true,
     backgroundColor: "#0b0c10",

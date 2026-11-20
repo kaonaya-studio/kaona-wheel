@@ -377,9 +377,9 @@ async function main() {
   assert.equal(southRight.arcPercent, 100, "Droite Bas (dx > 0) doit être à 100%");
   logPass("Géométrie radiale (Hold, Flick 8 directions, Anneaux 1/2, Push-Past Sub-Fan & Arc Slider Nord/Sud) validée");
 
-  // 4. Verify Default Config v2.5.6, Unified Kaona Inter UI, Mouse DPI Modes, Global-Everywhere Default Mode, Accessible Demo Trigger (Alt + Space), Dual Trigger, Privacy Guard, 15-Language i18n, Skins & Kaona ID Cloud Sync
+  // 4. Verify Default Config v2.5.7, macOS Polish, Per-OS Dissociated Shortcuts, Unified Kaona Inter UI, Mouse DPI Modes & Global-Everywhere Default Mode
   const { DEFAULT_CONFIG } = require("../electron/default-config.cjs");
-  assert.equal(DEFAULT_CONFIG.version, "2.5.6");
+  assert.equal(DEFAULT_CONFIG.version, "2.5.7");
   assert.ok(Array.isArray(DEFAULT_CONFIG.settings.mouseDpiPresets) && DEFAULT_CONFIG.settings.mouseDpiPresets.length >= 3, "mouseDpiPresets[] requis");
   assert.equal(DEFAULT_CONFIG.settings.appProfilesEnabled, false, "Même roue partout (Profil Global) requis par défaut");
   assert.equal(DEFAULT_CONFIG.settings.onboardingCompleted, false);
@@ -596,16 +596,23 @@ async function main() {
   assert.equal(txtHint?.kind, "text");
   assert.equal(txtHint?.slices?.length, 8, "Anneau magique Texte doit proposer 8 actions");
 
-  // Kaona ID Cloud Sync schema & security checks
+  // Kaona ID Cloud Sync schema, per-OS shortcut dissociation & security checks
   const {
     profileCloudKey,
+    platformInputCloudKey,
     isSafeSettingKey,
     buildCloudEntriesFromConfig,
   } = require("../electron/kaona-sync.cjs");
+  assert.equal(platformInputCloudKey("darwin"), "wheel.input.darwin");
+  assert.equal(platformInputCloudKey("win32"), "wheel.input.win32");
+  assert.equal(platformInputCloudKey("linux"), "wheel.input.linux");
   const forbiddenCloudKeyRe = /key|token|secret|password|passwd|session|salt|cookie/i;
   const validCloudKeyRe = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
   const cloudEntries = buildCloudEntriesFromConfig(DEFAULT_CONFIG);
   assert.ok(cloudEntries["wheel.prefs"], "wheel.prefs requis dans le payload Kaona Cloud");
+  assert.equal(cloudEntries["wheel.prefs"].trigger, undefined, "trigger ne doit pas être partagé entre Mac et Windows dans wheel.prefs");
+  assert.equal(cloudEntries["wheel.prefs"].secondaryTrigger, undefined, "secondaryTrigger ne doit pas être partagé entre Mac et Windows dans wheel.prefs");
+  assert.ok(cloudEntries[platformInputCloudKey()], "wheel.input.<os> requis pour dissocier les raccourcis Mac/Windows");
   assert.ok(cloudEntries["wheel.p.index"], "wheel.p.index requis dans le payload Kaona Cloud");
   assert.ok(cloudEntries[profileCloudKey("global")], "Profil global requis dans le payload Kaona Cloud");
   for (const [ck, cv] of Object.entries(cloudEntries)) {
@@ -618,6 +625,9 @@ async function main() {
   const studioSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
   assert.ok(studioSrc.includes("viewBox={`0 0 ${previewSize} ${previewSize}`}"), "Aperçu roue SVG responsive viewBox requis (anti-crop 4 côtés)");
   assert.ok(!studioSrc.includes("k-winbtn--settings") && !studioSrc.includes("k-winbtn--bug"), "Barre de fenêtre en haut à droite épurée (3 contrôles natifs uniquement)");
+  assert.ok(studioSrc.includes('wheelBridge.platform !== "darwin"'), "Masquage complet des boutons fenêtre Windows sur macOS requis");
+  assert.ok(studioSrc.includes('wheelBridge.platform === "darwin" ? "pt-8"'), "Espace sous les feux tricolores macOS requis");
+  assert.ok(studioSrc.includes("deleteAllNonGlobalProfiles"), "Bouton suppression complète des profils par logiciel requis");
   assert.ok(studioSrc.includes("setBugModalOpen(true)") && studioSrc.includes('topbar.reportBug'), "Bouton Signaler un bug discret en haut à droite de Paramètres requis");
   assert.ok(studioSrc.includes("deletedProfileIds"), "Suppression persistante des profils requise (deletedProfileIds)");
   assert.ok(!studioSrc.includes("Historique des nouveautés installées"), "Le changelog encombrant doit être retiré de Paramètres");

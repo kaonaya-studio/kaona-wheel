@@ -345,7 +345,12 @@ const SETTING_READERS = {
       const dpi = num(raw.dpi);
       if (!id || dpi === undefined) continue;
       const winSpeed = num(raw.winSpeed);
-      out.push({ id, label: str(raw.label, 80) || "", dpi, ...(winSpeed !== undefined ? { winSpeed } : {}) });
+      out.push({
+        id,
+        label: str(raw.label, 80) || "",
+        dpi: Math.max(100, Math.min(16000, Math.round(dpi))),
+        ...(winSpeed !== undefined ? { winSpeed: Math.max(1, Math.min(20, Math.round(winSpeed))) } : {}),
+      });
     }
     return out;
   },
@@ -359,7 +364,7 @@ function sanitizeTrigger(v) {
   if (typeof v.enabled === "boolean") out.enabled = v.enabled;
   out.kind = v.kind === "mouse" ? "mouse" : "key";
   out.mouseButton = ["Mouse4", "Mouse5", "MiddleClick"].includes(v.mouseButton) ? v.mouseButton : "Mouse5";
-  out.key = str(v.key, 40) || "";
+  out.key = str(v.key, 40) || str(v.charName, 40) || "";
   if (num(v.vk) !== undefined) out.vk = v.vk;
   for (const mod of ["ctrl", "alt", "shift", "win"]) out[mod] = !!v[mod];
   out.label = str(v.label, 80) || "";

@@ -37,6 +37,11 @@ function profileCloudKey(profileId) {
   return `wheel.p.${hex}`;
 }
 
+function platformInputCloudKey(plat = process.platform) {
+  const tag = plat === "darwin" ? "darwin" : plat === "linux" ? "linux" : "win32";
+  return `wheel.input.${tag}`;
+}
+
 function isSafeSettingKey(k) {
   return typeof k === "string" && VALID_KEY_RE.test(k) && !FORBIDDEN_KEY_RE.test(k);
 }
@@ -163,11 +168,6 @@ function extractSyncedPrefs(settings, deletedProfileIds) {
     osdEnabled: s.osdEnabled !== false,
     appProfilesEnabled: Boolean(s.appProfilesEnabled),
     keepRing2Global: s.keepRing2Global !== false,
-    tapBehavior: s.tapBehavior || "custom_action",
-    tapAction: s.tapAction ? sanitizeActionForCloud(s.tapAction) : undefined,
-    tapActionLabel: s.tapActionLabel || "",
-    thumbWheelMode: s.thumbWheelMode || "volume",
-    thumbChordsEnabled: Boolean(s.thumbChordsEnabled),
     defaultColorFormat: s.defaultColorFormat || "HEX",
     albumCoverHubBg: s.albumCoverHubBg !== false,
     dropToWheelEnabled: s.dropToWheelEnabled !== false,
@@ -175,13 +175,40 @@ function extractSyncedPrefs(settings, deletedProfileIds) {
     kaonaCloudAutoSync: s.kaonaCloudAutoSync !== false,
     onboardingCompleted: Boolean(s.onboardingCompleted),
     clipboardPrivacyGuard: s.clipboardPrivacyGuard !== false,
+    deletedProfileIds: Array.isArray(deletedProfileIds) ? deletedProfileIds.slice(0, 64) : [],
+  };
+}
+
+function extractSyncedPlatformInput(settings) {
+  const s = settings || {};
+  return {
+    trigger: s.trigger
+      ? {
+          enabled: typeof s.trigger.enabled === "boolean" ? s.trigger.enabled : true,
+          kind: s.trigger.kind === "mouse" ? "mouse" : "key",
+          mouseButton: ["Mouse4", "Mouse5", "MiddleClick"].includes(s.trigger.mouseButton)
+            ? s.trigger.mouseButton
+            : "Mouse5",
+          vk: typeof s.trigger.vk === "number" ? s.trigger.vk : 32,
+          key: String(s.trigger.key || s.trigger.charName || "Space").slice(0, 32),
+          charName: String(s.trigger.key || s.trigger.charName || "Space").slice(0, 32),
+          ctrl: Boolean(s.trigger.ctrl),
+          alt: Boolean(s.trigger.alt),
+          shift: Boolean(s.trigger.shift),
+          win: Boolean(s.trigger.win),
+          label: String(s.trigger.label || "").slice(0, 80),
+        }
+      : undefined,
     secondaryTrigger: s.secondaryTrigger
       ? {
           enabled: Boolean(s.secondaryTrigger.enabled),
           kind: s.secondaryTrigger.kind === "mouse" ? "mouse" : "key",
-          mouseButton: s.secondaryTrigger.mouseButton || "Mouse5",
+          mouseButton: ["Mouse4", "Mouse5", "MiddleClick"].includes(s.secondaryTrigger.mouseButton)
+            ? s.secondaryTrigger.mouseButton
+            : "Mouse5",
           vk: typeof s.secondaryTrigger.vk === "number" ? s.secondaryTrigger.vk : 32,
-          charName: String(s.secondaryTrigger.key || "Space").slice(0, 32),
+          key: String(s.secondaryTrigger.key || s.secondaryTrigger.charName || "Space").slice(0, 32),
+          charName: String(s.secondaryTrigger.key || s.secondaryTrigger.charName || "Space").slice(0, 32),
           ctrl: Boolean(s.secondaryTrigger.ctrl),
           alt: Boolean(s.secondaryTrigger.alt),
           shift: Boolean(s.secondaryTrigger.shift),
@@ -189,15 +216,31 @@ function extractSyncedPrefs(settings, deletedProfileIds) {
           label: String(s.secondaryTrigger.label || "").slice(0, 80),
         }
       : undefined,
-    deletedProfileIds: Array.isArray(deletedProfileIds) ? deletedProfileIds.slice(0, 64) : [],
+    tapBehavior: s.tapBehavior || "custom_action",
+    tapAction: s.tapAction ? sanitizeActionForCloud(s.tapAction) : undefined,
+    tapActionLabel: String(s.tapActionLabel || "").slice(0, 80),
+    thumbWheelMode: s.thumbWheelMode || "volume",
+    thumbChordsEnabled: Boolean(s.thumbChordsEnabled),
+    thumbChordLeftAction: s.thumbChordLeftAction ? sanitizeActionForCloud(s.thumbChordLeftAction) : undefined,
+    thumbChordMiddleAction: s.thumbChordMiddleAction ? sanitizeActionForCloud(s.thumbChordMiddleAction) : undefined,
+    activeMouseDpiPresetId: typeof s.activeMouseDpiPresetId === "string" ? s.activeMouseDpiPresetId.slice(0, 64) : undefined,
+    mouseDpiPresets: Array.isArray(s.mouseDpiPresets)
+      ? s.mouseDpiPresets.slice(0, 12).map((p) => ({
+          id: String(p.id || "").slice(0, 64),
+          label: String(p.label || "DPI").slice(0, 32),
+          dpi: Math.max(200, Math.min(8000, Math.round(Number(p.dpi) || 1200))),
+          winSpeed: Math.max(1, Math.min(20, Math.round(Number(p.winSpeed) || 10))),
+        }))
+      : undefined,
   };
 }
 
-function buildCloudEntriesFromConfig(config) {
+function buildCloudEntriesFromConfig(config, plat = process.platform) {
   const entries = {};
   if (!config || typeof config !== "object") return entries;
 
   entries["wheel.prefs"] = extractSyncedPrefs(config.settings, config.deletedProfileIds);
+  entries[platformInputCloudKey(plat)] = extractSyncedPlatformInput(config.settings);
 
   const profiles = Array.isArray(config.profiles) ? config.profiles : [];
   const profileIds = [];
@@ -704,7 +747,7 @@ function createKaonaCloudSync({
       }
       let mergedAnyFromRemote = false;
 
-      // 1. Check remote wheel.prefs
+      // 1. Check remote wheel.prefs (shared visual & behavior preferences — NEVER overwrites OS-specific shortcuts)
       const remPrefs = remoteValues["wheel.prefs"];
       const locPrefsAt = syncMeta.timestamps["wheel.prefs"] || 0;
       if (remPrefs && typeof remPrefs.at === "number" && remPrefs.at > locPrefsAt && remPrefs.v && typeof remPrefs.v === "object") {
@@ -727,11 +770,6 @@ function createKaonaCloudSync({
           ...(typeof p.osdEnabled === "boolean" ? { osdEnabled: p.osdEnabled } : {}),
           ...(typeof p.appProfilesEnabled === "boolean" ? { appProfilesEnabled: p.appProfilesEnabled } : {}),
           ...(typeof p.keepRing2Global === "boolean" ? { keepRing2Global: p.keepRing2Global } : {}),
-          ...(clean.tapBehavior ? { tapBehavior: clean.tapBehavior } : {}),
-          ...(clean.tapAction ? { tapAction: clean.tapAction } : {}),
-          ...(typeof clean.tapActionLabel === "string" ? { tapActionLabel: clean.tapActionLabel } : {}),
-          ...(clean.thumbWheelMode ? { thumbWheelMode: clean.thumbWheelMode } : {}),
-          ...(typeof p.thumbChordsEnabled === "boolean" ? { thumbChordsEnabled: p.thumbChordsEnabled } : {}),
           ...(clean.defaultColorFormat ? { defaultColorFormat: clean.defaultColorFormat } : {}),
           ...(typeof p.albumCoverHubBg === "boolean" ? { albumCoverHubBg: p.albumCoverHubBg } : {}),
           ...(typeof p.dropToWheelEnabled === "boolean" ? { dropToWheelEnabled: p.dropToWheelEnabled } : {}),
@@ -739,31 +777,46 @@ function createKaonaCloudSync({
           ...(typeof p.onboardingCompleted === "boolean" ? { onboardingCompleted: p.onboardingCompleted } : {}),
           // The cloud may switch the clipboard privacy guard on, never off.
           ...(p.clipboardPrivacyGuard === true ? { clipboardPrivacyGuard: true } : {}),
-          ...(p.secondaryTrigger && typeof p.secondaryTrigger === "object"
-            ? {
-                secondaryTrigger: {
-                  enabled: Boolean(p.secondaryTrigger.enabled),
-                  kind: p.secondaryTrigger.kind === "mouse" ? "mouse" : "key",
-                  mouseButton: ["Mouse4", "Mouse5", "MiddleClick"].includes(p.secondaryTrigger.mouseButton)
-                    ? p.secondaryTrigger.mouseButton
-                    : "Mouse5",
-                  vk: typeof p.secondaryTrigger.vk === "number" ? p.secondaryTrigger.vk : 32,
-                  key: String(p.secondaryTrigger.charName || p.secondaryTrigger.key || "Space").slice(0, 32),
-                  ctrl: Boolean(p.secondaryTrigger.ctrl),
-                  alt: Boolean(p.secondaryTrigger.alt),
-                  shift: Boolean(p.secondaryTrigger.shift),
-                  win: Boolean(p.secondaryTrigger.win),
-                  label: String(p.secondaryTrigger.label || "Alt + Space").slice(0, 80),
-                },
-              }
-            : {}),
         };
         if (Array.isArray(p.deletedProfileIds)) {
-          const remoteDeleted = p.deletedProfileIds.filter((id) => typeof id === "string").slice(0, 128);
+          const remoteDeleted = p.deletedProfileIds.filter((id) => typeof id === "string" && id !== "global").slice(0, 128);
           const unionDel = Array.from(new Set([...(currentCfg.deletedProfileIds || []), ...remoteDeleted]));
           currentCfg.deletedProfileIds = unionDel;
+          currentCfg.profiles = (currentCfg.profiles || []).filter(
+            (pr) => pr && (pr.isDefault || pr.id === "global" || !unionDel.includes(pr.id))
+          );
         }
         syncMeta.timestamps["wheel.prefs"] = remPrefs.at;
+        mergedAnyFromRemote = true;
+      }
+
+      // 1b. Check per-OS hardware/shortcut bindings (wheel.input.darwin / wheel.input.win32 / wheel.input.linux)
+      // Mac and Windows stay completely independent even when signed in with the same Kaona ID!
+      const inputKey = platformInputCloudKey();
+      const remInput = remoteValues[inputKey];
+      const locInputAt = syncMeta.timestamps[inputKey] || 0;
+      if (remInput && typeof remInput.at === "number" && remInput.at > locInputAt && remInput.v && typeof remInput.v === "object") {
+        const inp = remInput.v;
+        const cleanInp = configGuard.sanitizeImportedSettings(inp);
+        currentCfg.settings = {
+          ...currentCfg.settings,
+          ...(cleanInp.trigger ? { trigger: cleanInp.trigger } : {}),
+          ...(cleanInp.secondaryTrigger ? { secondaryTrigger: cleanInp.secondaryTrigger } : {}),
+          ...(cleanInp.tapBehavior ? { tapBehavior: cleanInp.tapBehavior } : {}),
+          ...(cleanInp.tapAction ? { tapAction: cleanInp.tapAction } : {}),
+          ...(typeof cleanInp.tapActionLabel === "string" ? { tapActionLabel: cleanInp.tapActionLabel } : {}),
+          ...(cleanInp.thumbWheelMode ? { thumbWheelMode: cleanInp.thumbWheelMode } : {}),
+          ...(typeof cleanInp.thumbChordsEnabled === "boolean" ? { thumbChordsEnabled: cleanInp.thumbChordsEnabled } : {}),
+          ...(cleanInp.thumbChordLeftAction ? { thumbChordLeftAction: cleanInp.thumbChordLeftAction } : {}),
+          ...(cleanInp.thumbChordMiddleAction ? { thumbChordMiddleAction: cleanInp.thumbChordMiddleAction } : {}),
+          ...(typeof cleanInp.activeMouseDpiPresetId === "string" && cleanInp.activeMouseDpiPresetId
+            ? { activeMouseDpiPresetId: cleanInp.activeMouseDpiPresetId }
+            : {}),
+          ...(Array.isArray(cleanInp.mouseDpiPresets) && cleanInp.mouseDpiPresets.length > 0
+            ? { mouseDpiPresets: cleanInp.mouseDpiPresets }
+            : {}),
+        };
+        syncMeta.timestamps[inputKey] = remInput.at;
         mergedAnyFromRemote = true;
       }
 
@@ -936,6 +989,7 @@ module.exports = {
   resolveApiBase,
   findWithheldKeys,
   profileCloudKey,
+  platformInputCloudKey,
   isSafeSettingKey,
   buildCloudEntriesFromConfig,
 };

@@ -26,8 +26,8 @@ using Windows.Media.Control;
 [assembly: AssemblyDescription("Kaona Wheel")]
 [assembly: AssemblyProduct("Kaona Wheel")]
 [assembly: AssemblyCompany("Kaona")]
-[assembly: AssemblyVersion("2.5.6.0")]
-[assembly: AssemblyFileVersion("2.5.6.0")]
+[assembly: AssemblyVersion("2.5.7.0")]
+[assembly: AssemblyFileVersion("2.5.7.0")]
 
 namespace KaonaWheelNative
 {
