@@ -4,7 +4,10 @@ import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { packAsar } from "./pack-asar.mjs";
+import crypto from "node:crypto";
 import { flipFuses, FuseVersion, FuseV1Options } from "@electron/fuses";
+import { getRawHeader } from "@electron/asar";
+import * as ResEdit from "resedit";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -35,6 +38,40 @@ function stopRunningInstances() {
       // Process not running
     }
   }
+}
+
+/**
+ * Embeds the expected hash of resources/app.asar in the executable, as Electron
+ * reads it on Windows when the EnableEmbeddedAsarIntegrityValidation fuse is on:
+ * resource type "INTEGRITY", name "ELECTRONASAR", content
+ * [{ file, alg, value }] where value is the SHA-256 (hex) of the ASAR header
+ * string. Same layout as @electron/packager (src/resedit.ts).
+ */
+function embedAsarIntegrity(exePath, asarPath) {
+  const headerHash = crypto
+    .createHash("sha256")
+    .update(getRawHeader(asarPath).headerString)
+    .digest("hex");
+  const integrityList = [{ file: "resources\\app.asar", alg: "SHA256", value: headerHash }];
+
+  const exe = ResEdit.NtExecutable.from(fs.readFileSync(exePath));
+  const res = ResEdit.NtExecutableResource.from(exe);
+  const versionInfo = ResEdit.Resource.VersionInfo.fromEntries(res.entries);
+  const languages = versionInfo.length > 0 ? versionInfo[0].getAllLanguagesForStringValues() : [];
+  if (languages.length !== 1) {
+    throw new Error(`embedAsarIntegrity: expected exactly one VersionInfo language, found ${languages.length}`);
+  }
+  res.entries = res.entries.filter((e) => !(e.type === "INTEGRITY" && e.id === "ELECTRONASAR"));
+  res.entries.push({
+    type: "INTEGRITY",
+    id: "ELECTRONASAR",
+    bin: Buffer.from(JSON.stringify(integrityList), "utf-8"),
+    lang: languages[0].lang,
+    codepage: languages[0].codepage,
+  });
+  res.outputResource(exe);
+  fs.writeFileSync(exePath, Buffer.from(exe.generate()));
+  return headerHash;
 }
 
 function stampExeWithIcon(exePath, version, origFilename = "Kaona Wheel.exe") {
@@ -144,21 +181,6 @@ async function main() {
     "2. Application de l’icône officielle Kaona Wheel (Aura Turquoise Boréale) & empaquetage ASAR..."
   );
   stampExeWithIcon(newExe, pkg.version);
-
-  // Electron fuses, on the shipped copy only (never on node_modules/electron,
-  // which `npm start` and `npm run dev` use):
-  //  - no ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect: the signed app
-  //    cannot be turned into a generic Node.js runner;
-  //  - the app is only ever loaded from resources/app.asar.
-  // Asar integrity validation is not enabled: it needs the header hash
-  // embedded as an exe resource, which this build does not produce yet.
-  await flipFuses(newExe, {
-    version: FuseVersion.V1,
-    [FuseV1Options.RunAsNode]: false,
-    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
-    [FuseV1Options.EnableNodeCliInspectArguments]: false,
-    [FuseV1Options.OnlyLoadAppFromAsar]: true,
-  });
   try {
     stampExeWithIcon(stageHookExe, pkg.version, "wheel-hook.exe");
     stampExeWithIcon(path.join(root, "native", "wheel-hook.exe"), pkg.version, "wheel-hook.exe");
@@ -171,6 +193,26 @@ async function main() {
     unpackPrefixes: ["native/", "build/"],
   });
   fs.rmSync(asarStageDir, { recursive: true, force: true });
+
+  // Expected hash of app.asar, embedded in the exe (after rcedit, before fuses).
+  const asarHeaderHash = embedAsarIntegrity(newExe, outAsarPath);
+  console.log("   Intégrité app.asar (SHA-256 de l’en-tête) :", asarHeaderHash);
+
+  // Electron fuses, on the shipped copy only (never on node_modules/electron,
+  // which `npm start` and `npm run dev` use):
+  //  - no ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect: the app cannot be
+  //    turned into a generic Node.js runner;
+  //  - the app is only ever loaded from resources/app.asar, and Electron
+  //    refuses to start if that archive's header no longer matches the hash
+  //    embedded above (file contents are checked block by block on read).
+  await flipFuses(newExe, {
+    version: FuseVersion.V1,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  });
 
   // Stamp dev executable in node_modules/electron/dist as well
   try {

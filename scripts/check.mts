@@ -1321,6 +1321,71 @@ async function main() {
     logPass("Étape 2 : session et historique chiffrés, consentement Cloud, secrets retenus, icônes data:, mode Administrateur restreint, partage LAN, fuses");
   }
 
+  // 4d. Clipboard adapter (electron/clipboard-async.cjs) against a fake Electron 44+ clipboard
+  {
+    const { createClipboardApi } = require("../electron/clipboard-async.cjs");
+    class FakeItem {
+      entries: Record<string, Blob>;
+      constructor(entries: Record<string, Blob>) {
+        this.entries = entries;
+      }
+      get types() {
+        return Object.keys(this.entries);
+      }
+      async getType(t: string) {
+        if (!(t in this.entries)) throw new Error("missing type");
+        return this.entries[t];
+      }
+    }
+    let store: FakeItem[] = [];
+    const fakeClipboard = {
+      read: async () => store,
+      write: async (items: FakeItem[]) => {
+        store = items;
+      },
+      readText: async () => (store[0] && store[0].entries["text/plain"] ? await store[0].entries["text/plain"].text() : ""),
+      writeText: async (t: string) => {
+        store = [new FakeItem({ "text/plain": new Blob([t], { type: "text/plain" }) })];
+      },
+      has: async (t: string) => store.some((i) => i.types.includes(t)),
+      clear: () => {
+        store = [];
+      },
+    };
+    const fakeImage = (buf: Buffer) => ({ isEmpty: () => buf.length === 0, toPNG: () => buf, buf });
+    const fakeNativeImage = { createFromBuffer: (buf: Buffer) => fakeImage(buf) };
+    const api = createClipboardApi({ clipboard: fakeClipboard, nativeImage: fakeNativeImage, ClipboardItem: FakeItem });
+    assert.equal(api.modern, true, "API asynchrone détectée");
+    await api.writeText("Bonjour Kaona");
+    assert.equal(await api.readText(), "Bonjour Kaona");
+    assert.deepEqual(await api.formats(), ["text/plain"]);
+    assert.equal(await api.readImage(), null, "Pas d'image : null");
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9]);
+    await api.writeImage(fakeImage(png));
+    assert.deepEqual(await api.formats(), ["image/png"]);
+    assert.ok((await api.readImage()).buf.equals(png), "Image relue à l'identique");
+    assert.ok((await api.readBuffer("image/png")).equals(png));
+    assert.equal((await api.readBuffer("text/uri-list")).length, 0);
+    store = [new FakeItem({ 'electron application/osclipboard;format="ExcludeClipboardContentFromMonitorProcessing"': new Blob([""]) })];
+    assert.ok((await api.formats()).some((f: string) => /excludeclipboardcontent/i.test(f)), "Marqueur des gestionnaires de mots de passe visible");
+    api.clear();
+    assert.deepEqual(await api.formats(), []);
+    const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const ieSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
+    assert.ok(!/\bclipboard\.(readText|writeText|readImage|writeImage|availableFormats|readBuffer)\(/.test(mainSrc + ieSrc), "Plus aucun appel à l'ancienne API synchrone");
+    logPass("Presse-papiers : adaptateur API asynchrone Electron 44+ (texte, image, formats, marqueurs confidentiels)");
+
+    const instSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
+    assert.ok(
+      instSrc.includes("[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true") &&
+        instSrc.includes('type: "INTEGRITY"') &&
+        instSrc.includes('id: "ELECTRONASAR"') &&
+        instSrc.indexOf("embedAsarIntegrity(newExe, outAsarPath)") < instSrc.indexOf("await flipFuses(newExe"),
+      "Intégrité app.asar : empreinte embarquée avant l'activation du fuse"
+    );
+    logPass("Intégrité app.asar : empreinte de l'en-tête embarquée dans l'exécutable, fuse activé");
+  }
+
   // 5. Live test of native/wheel-hook.exe
   await testNativeDaemon(path.join(root, "native", "wheel-hook.exe"));
   logPass("Daemon Win32 wheel-hook.exe (WH_MOUSE_LL, WH_KEYBOARD_LL, CoreAudio, WinRT SMTC, Eyedropper) opérationnel");

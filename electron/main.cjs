@@ -12,6 +12,7 @@ const {
   globalShortcut,
   powerMonitor,
   safeStorage,
+  ClipboardItem,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -25,6 +26,9 @@ const execFileAsync = promisify(execFile);
 const { DEFAULT_CONFIG } = require("./default-config.cjs");
 const configGuard = require("./config-guard.cjs");
 const localSecrets = require("./local-secrets.cjs");
+const { createClipboardApi } = require("./clipboard-async.cjs");
+// Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
+const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
 const KAONA_OS_ORIGIN = "https://os.lucasmoreau.fr";
 const KAONA_BUG_REPORT_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/bug-report";
@@ -1474,7 +1478,10 @@ function handleDaemonEvent(msg) {
 
     case "clipboard_changed": {
       liveState.lastClipboardConfidential = !!msg.confidential;
-      captureClipboardSnapshotOnce(!!msg.confidential, typeof msg.ownerExe === "string" ? msg.ownerExe : "");
+      refreshClipboardTextCache(!!msg.confidential).catch(() => {});
+      captureClipboardSnapshotOnce(!!msg.confidential, typeof msg.ownerExe === "string" ? msg.ownerExe : "").catch(
+        () => {}
+      );
       break;
     }
 
@@ -1929,7 +1936,8 @@ function openOverlayAtDipPoint(dipX, dipY, ts, startLocked, extra = {}) {
     liveState.audioSessions
   );
   const runtimeOpts = buildIntegrationsRuntimeOpts();
-  const selectionHint = detectSelectionContextHint(clipboard.readText(), runtimeOpts);
+  // Cached copy (see refreshClipboardTextCache): opening the wheel never waits on the clipboard.
+  const selectionHint = detectSelectionContextHint(liveState.lastClipboardText || "", runtimeOpts);
 
   liveState.overlayOpen = true;
   liveState.overlayLocked = !!startLocked;
@@ -2121,7 +2129,7 @@ async function executeWheelAction(action, context = {}) {
       if (!(await ensureSensitiveApproved(configGuard.describeSensitiveAction(action)))) {
         return { ok: false, blocked: true };
       }
-      const clipText = clipboard.readText() || "";
+      const clipText = (await clip.readText()) || "";
       const rawText = String(action.text || "").replace(/\{clipboard\}/gi, clipText);
       maybeWarnUipiBlockedInput();
       sendToDaemon({ cmd: "type_text", text: rawText, delayBeforeMs: 35 });
@@ -2141,7 +2149,7 @@ async function executeWheelAction(action, context = {}) {
           return { ok: false, blocked: true };
         }
         maybeWarnUipiBlockedInput();
-        runMacroNative(macro);
+        await runMacroNative(macro);
       }
       return { ok: !!macro };
     }
@@ -3035,7 +3043,7 @@ async function runSmartActionSequence(macro) {
         } else if (step.type === "chord" && Array.isArray(step.keys)) {
           sendToDaemon({ cmd: "send_chord", keys: step.keys, delayBeforeMs: 10 });
         } else if (step.type === "text") {
-          const clipText = clipboard.readText() || "";
+          const clipText = (await clip.readText()) || "";
           const expanded = String(step.text || "").replace(/\{clipboard\}/gi, clipText);
           sendToDaemon({ cmd: "type_text", text: expanded, delayBeforeMs: 10 });
         } else {
@@ -3068,7 +3076,7 @@ async function runSmartActionSequence(macro) {
   }
 }
 
-function runMacroNative(macro) {
+async function runMacroNative(macro) {
   if (!macro || !Array.isArray(macro.steps)) return;
 
   const hasHighLevelStep = macro.steps.some((s) =>
@@ -3079,7 +3087,7 @@ function runMacroNative(macro) {
     return;
   }
 
-  const clipText = clipboard.readText() || "";
+  const clipText = (await clip.readText()) || "";
   const expandedSteps = macro.steps.map((s) => {
     let next = s;
     if (s.type === "text" && typeof s.text === "string") {
@@ -3116,7 +3124,7 @@ async function performColorPick(format = "HEX", coords = null) {
   const oklch = rgbToOklch(picked.r, picked.g, picked.b);
 
   const copiedValue = format === "RGB" ? rgb : format === "OKLCH" ? oklch : hex;
-  clipboard.writeText(copiedValue);
+  await clip.writeText(copiedValue);
 
   const entry = {
     id: `col_${Date.now()}`,
@@ -3508,50 +3516,50 @@ async function launchKaonaEcosystemApp(appId) {
  * manager marked confidential is cleared instead of being written back in
  * clear text without its marker (the OS history would then record it).
  */
-function snapshotClipboardForRestore() {
+async function snapshotClipboardForRestore() {
   const snap = { text: "", image: null, confidential: false };
   try {
-    const formats = clipboard.availableFormats();
+    const formats = (await clip.formats());
     snap.confidential =
       hasConfidentialElectronFormats(formats) || isConfidentialForegroundApp() || !!liveState.lastClipboardConfidential;
     if (formats.some((f) => f.startsWith("image/"))) {
-      const img = clipboard.readImage();
-      if (img && !img.isEmpty()) snap.image = img;
+      const img = await clip.readImage();
+      if (img) snap.image = img;
     }
-    snap.text = clipboard.readText() || "";
+    snap.text = (await clip.readText()) || "";
   } catch {}
   return snap;
 }
 
-function restoreClipboardSnapshot(snap) {
+async function restoreClipboardSnapshot(snap) {
   try {
-    if (!snap || snap.confidential) clipboard.clear();
-    else if (snap.image) clipboard.writeImage(snap.image);
-    else clipboard.writeText(snap.text);
+    if (!snap || snap.confidential) clip.clear();
+    else if (snap.image) await clip.writeImage(snap.image);
+    else await clip.writeText(snap.text);
   } catch {}
 }
 
 async function withPreservedClipboard(fn) {
   suppressClipboardWatchUntil = Date.now() + 1400;
-  const snap = snapshotClipboardForRestore();
+  const snap = await snapshotClipboardForRestore();
   try {
     return await fn(snap.confidential ? "" : snap.text);
   } finally {
-    restoreClipboardSnapshot(snap);
+    await restoreClipboardSnapshot(snap);
   }
 }
 
 async function probeSelectedTextPreservingClipboard() {
   return withPreservedClipboard(async (fallbackText) => {
     try {
-      clipboard.writeText("");
+      await clip.writeText("");
     } catch {}
     sendToDaemon({
       cmd: "copy_from_target",
       hwnd: (liveState.lastForeground && liveState.lastForeground.hwnd) || 0,
     });
     await sleepMs(155);
-    const copied = (clipboard.readText() || "").trim();
+    const copied = ((await clip.readText()) || "").trim();
     return copied || (fallbackText || "").trim();
   });
 }
@@ -3687,7 +3695,7 @@ async function executeFileQuickAction(operation) {
         timeout: 3500,
       });
       const summary = `# Repo: ${path.basename(cwd)}\n${stOut.trim()}\n${diffOut.trim()}`.trim();
-      clipboard.writeText(summary);
+      await clip.writeText(summary);
       broadcast("toast:notify", { label: `Git Status copié (${path.basename(cwd)})`, icon: "GitBranch" });
       return { ok: true };
     } catch (err) {
@@ -3988,7 +3996,7 @@ async function executeDropFileAction(action) {
       return await startEphemeralLanFileShare(firstFile);
 
     case "copy_path":
-      clipboard.writeText(files.join("\n"));
+      await clip.writeText(files.join("\n"));
       broadcast("toast:notify", {
         label: msgLocale(`Chemin copié : ${baseName}`, `Path copied: ${baseName}`),
         icon: "CheckCircle2",
@@ -3998,14 +4006,14 @@ async function executeDropFileAction(action) {
     case "copy_image": {
       const img = nativeImage.createFromPath(firstFile);
       if (img && !img.isEmpty()) {
-        clipboard.writeImage(img);
+        await clip.writeImage(img);
         broadcast("toast:notify", {
           label: msgLocale(`Image copiée : ${baseName}`, `Image copied: ${baseName}`),
           icon: "Copy",
         });
         return { ok: true };
       }
-      clipboard.writeText(firstFile);
+      await clip.writeText(firstFile);
       return { ok: true };
     }
 
@@ -4032,13 +4040,13 @@ async function executeDropFileAction(action) {
       try {
         const st = fs.statSync(firstFile);
         if (st.isDirectory()) {
-          clipboard.writeText(`${baseName} (Dossier) — ${firstFile}`);
+          await clip.writeText(`${baseName} (Dossier) — ${firstFile}`);
           broadcast("toast:notify", { label: `Infos dossier copiées : ${baseName}`, icon: "Shield" });
           return { ok: true };
         }
         const sha = await computeFileSha256(firstFile);
         const human = formatBytesHuman(st.size);
-        clipboard.writeText(`${sha}  ${baseName} (${human})`);
+        await clip.writeText(`${sha}  ${baseName} (${human})`);
         broadcast("toast:notify", { label: `SHA-256 copié (${human}) · ${sha.slice(0, 12)}…`, icon: "Shield" });
         return { ok: true, sha256: sha };
       } catch (err) {
@@ -4331,7 +4339,26 @@ function pruneOrphanClipboardImages() {
   } catch {}
 }
 
+/** Plain text of the clipboard for the selection hint, never when confidential. */
+async function refreshClipboardTextCache(confidential = false) {
+  if (confidential || (await clip.formats().then(hasConfidentialElectronFormats))) {
+    liveState.lastClipboardText = "";
+    return;
+  }
+  liveState.lastClipboardText = (await clip.readText()).slice(0, 12000);
+}
+
+// Captures run one after the other: with an async clipboard, two change events
+// close together would otherwise both pass the de-duplication check.
+let clipboardCaptureChain = Promise.resolve();
 function captureClipboardSnapshotOnce(daemonConfidential = false, ownerExe = "") {
+  clipboardCaptureChain = clipboardCaptureChain
+    .then(() => captureClipboardSnapshotNow(daemonConfidential, ownerExe))
+    .catch(() => {});
+  return clipboardCaptureChain;
+}
+
+async function captureClipboardSnapshotNow(daemonConfidential = false, ownerExe = "") {
   if (Date.now() < suppressClipboardWatchUntil) return;
   const s = (currentConfig && currentConfig.settings) || {};
   if (s.clipboardPaused) return;
@@ -4340,7 +4367,7 @@ function captureClipboardSnapshotOnce(daemonConfidential = false, ownerExe = "")
   const privacyGuard = s.clipboardPrivacyGuard !== false;
 
   try {
-    const formats = clipboard.availableFormats();
+    const formats = (await clip.formats());
     if (privacyGuard) {
       if (daemonConfidential || hasConfidentialElectronFormats(formats) || isConfidentialForegroundApp(ownerExe)) {
         return;
@@ -4349,8 +4376,8 @@ function captureClipboardSnapshotOnce(daemonConfidential = false, ownerExe = "")
 
     const hasImage = formats.some((f) => f.startsWith("image/"));
     if (hasImage) {
-      const img = clipboard.readImage();
-      if (img && !img.isEmpty()) {
+      const img = await clip.readImage();
+      if (img) {
         const size = img.getSize();
         const thumb = size.width > 420 ? img.resize({ width: 420, quality: "good" }) : img;
         const dataUrl = thumb.toDataURL();
@@ -4381,7 +4408,7 @@ function captureClipboardSnapshotOnce(daemonConfidential = false, ownerExe = "")
       }
     }
 
-    const txt = clipboard.readText();
+    const txt = (await clip.readText());
     if (txt && txt.trim().length > 0) {
       const trimmed = txt.slice(0, 12000);
       const fp = `txt:${trimmed.length}:${trimmed.slice(0, 80)}:${trimmed.slice(-40)}`;
@@ -4410,6 +4437,7 @@ function startClipboardWatcher() {
   clipboardItems = loadClipboardHistory();
   pruneOrphanClipboardImages();
   sealLegacyClipboardImages();
+  refreshClipboardTextCache(false).catch(() => {});
   // Retention sweep for long-running sessions.
   setInterval(() => {
     const kept = dropExpiredClipboardItems(clipboardItems);
@@ -4426,6 +4454,7 @@ function startClipboardWatcher() {
   if (process.platform !== "win32") {
     clipboardTimer = setInterval(() => {
       if (!daemonReady) {
+        refreshClipboardTextCache(false).catch(() => {});
         captureClipboardSnapshotOnce();
       }
     }, 2000);
@@ -5672,7 +5701,7 @@ function registerIpcHandlers() {
     if (!(await ensureSensitiveApproved(configGuard.describeMacro(macro)))) {
       return { ok: false, blocked: true };
     }
-    runMacroNative(macro);
+    await runMacroNative(macro);
     return { ok: true };
   });
   ipcMain.handle("macro:stop", () => {
@@ -5800,11 +5829,11 @@ function registerIpcHandlers() {
   // On-Demand Active Selection Capture (Magic Selection Ring via Tab or Sparkles pill)
   ipcMain.handle("selection:captureActive", async () => {
     suppressClipboardWatchUntil = Date.now() + 1400;
-    const snap = snapshotClipboardForRestore();
+    const snap = await snapshotClipboardForRestore();
     const prevText = snap.confidential ? "" : snap.text;
 
     try {
-      clipboard.writeText("");
+      await clip.writeText("");
       await requestFromDaemon(
         {
           cmd: "copy_from_target",
@@ -5815,14 +5844,14 @@ function registerIpcHandlers() {
       let captured = "";
       for (let i = 0; i < 8; i++) {
         await new Promise((r) => setTimeout(r, 22));
-        const cur = (clipboard.readText() || "").trim();
+        const cur = ((await clip.readText()) || "").trim();
         if (cur) {
           captured = cur;
           break;
         }
       }
       // Restore user's previous clipboard (cleared if it was confidential)
-      restoreClipboardSnapshot(snap);
+      await restoreClipboardSnapshot(snap);
 
       const effective = captured || prevText.trim();
       if (!effective) return null;
@@ -5835,7 +5864,7 @@ function registerIpcHandlers() {
       }
       return hint;
     } catch {
-      restoreClipboardSnapshot(snap);
+      await restoreClipboardSnapshot(snap);
       return null;
     } finally {
       suppressClipboardWatchUntil = Date.now() + 350;
@@ -5846,7 +5875,7 @@ function registerIpcHandlers() {
   ipcMain.handle("kaona:launchApp", (_e, appId) => launchKaonaEcosystemApp(appId));
 
   ipcMain.handle("clipboard:list", () => clipboardItems);
-  ipcMain.handle("clipboard:paste", (_e, id) => {
+  ipcMain.handle("clipboard:paste", async (_e, id) => {
     const item = clipboardItems.find((i) => i.id === id);
     if (!item) return { ok: false };
     suppressClipboardWatchUntil = Date.now() + 900;
@@ -5860,10 +5889,10 @@ function registerIpcHandlers() {
         fullImg = nativeImage.createFromDataURL(item.imageDataUrl);
       }
       if (fullImg && !fullImg.isEmpty()) {
-        clipboard.writeImage(fullImg);
+        await clip.writeImage(fullImg);
       }
     } else if (item.text) {
-      clipboard.writeText(item.text);
+      await clip.writeText(item.text);
     }
     setOverlayClosedState();
     maybeWarnUipiBlockedInput();
@@ -7381,7 +7410,7 @@ async function captureSelectedExplorerFilePath() {
     } else if (process.platform === "linux") {
       for (const mime of ["text/uri-list", "x-special/gnome-copied-files"]) {
         try {
-          const buf = clipboard.readBuffer(mime);
+          const buf = (await clip.readBuffer(mime));
           if (buf && buf.length > 0) {
             const rawUris = buf.toString("utf8");
             for (const line of rawUris.split(/\r?\n/)) {
@@ -7399,7 +7428,7 @@ async function captureSelectedExplorerFilePath() {
       }
     }
 
-    const rawClip = (clipboard.readText() || fallbackText || "").trim();
+    const rawClip = ((await clip.readText()) || fallbackText || "").trim();
     for (const line of rawClip.split(/\r?\n/)) {
       let candidate = line.trim().replace(/^"|"$/g, "");
       if (candidate.startsWith("file://")) {
@@ -7534,7 +7563,7 @@ async function handleShelfAction({ op, filePath }) {
     });
   } else if (op === "copy_path" && filePath) {
     suppressClipboardWatchUntil = Date.now() + 300;
-    clipboard.writeText(filePath);
+    await clip.writeText(filePath);
   }
   liveState.shelfFiles = liveState.shelfFiles.slice(0, 16);
   return getLocalSendState();

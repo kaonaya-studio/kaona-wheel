@@ -4,8 +4,18 @@ const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
 const electronMod = require("electron");
+const { createClipboardApi } = require("./clipboard-async.cjs");
 const { clipboard, nativeImage, shell } =
   typeof electronMod === "object" && electronMod ? electronMod : {};
+
+// Created on first use: this module is also loaded outside Electron by the tests.
+let cachedClipboardApi = null;
+function clipboardApi() {
+  if (!cachedClipboardApi) {
+    cachedClipboardApi = createClipboardApi({ clipboard, nativeImage, ClipboardItem: electronMod.ClipboardItem });
+  }
+  return cachedClipboardApi;
+}
 
 const KAONA_CAPTURE_PORT = Number(process.env.KAONA_CAPTURE_PORT) || 18769;
 
@@ -154,22 +164,25 @@ async function triggerKaonaCapture(mode, helpers) {
 
   if (mode === "capture_to_agent") {
     const targetHwnd = (lastForeground && lastForeground.hwnd) || 0;
-    const beforeImg = clipboard.readImage();
-    const beforeSize = beforeImg && !beforeImg.isEmpty() ? beforeImg.toDataURL().slice(-64) : "";
+    const beforeImg = await clipboardApi().readImage();
+    const beforeSize = beforeImg ? beforeImg.toDataURL().slice(-64) : "";
 
     await triggerKaonaCapture("photo", helpers);
 
     // Watch clipboard for up to 18s; as soon as user finishes region capture, auto-paste into target AI chat!
     let checks = 0;
-    const timer = setInterval(() => {
+    let busy = false;
+    const timer = setInterval(async () => {
+      if (busy) return;
       checks++;
       if (checks > 60) {
         clearInterval(timer);
         return;
       }
+      busy = true;
       try {
-        const curImg = clipboard.readImage();
-        if (curImg && !curImg.isEmpty()) {
+        const curImg = await clipboardApi().readImage();
+        if (curImg) {
           const sig = curImg.toDataURL().slice(-64);
           if (sig && sig !== beforeSize) {
             clearInterval(timer);
@@ -177,6 +190,7 @@ async function triggerKaonaCapture(mode, helpers) {
           }
         }
       } catch {}
+      busy = false;
     }, 300);
     return { ok: true, mode: "capture_to_agent" };
   }
@@ -1387,7 +1401,7 @@ async function executeSelectionAction(action, helpers) {
     if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
       const img = nativeImage.createFromPath(action.filePath);
       if (img && !img.isEmpty()) {
-        clipboard.writeImage(img);
+        await clipboardApi().writeImage(img);
         sendToDaemon({ cmd: "paste_to_target", hwnd: (lastForeground && lastForeground.hwnd) || 0 });
         return { ok: true };
       }
@@ -1419,7 +1433,7 @@ async function executeSelectionAction(action, helpers) {
       sendToDaemon({ cmd: "send_chord", keys: ["Primary", "C"], delayBeforeMs: 20 });
       await sleep(110);
     }
-    txt = String(clipboard.readText() || "").trim();
+    txt = String((await clipboardApi().readText()) || "").trim();
   }
 
   if (!txt) return { ok: false };
@@ -1433,7 +1447,7 @@ async function executeSelectionAction(action, helpers) {
   if (["case_cycle", "clean_text", "encode_decode", "slugify"].includes(op)) {
     const res = transformSelectionText(txt, op);
     if (res.changed && res.text) {
-      clipboard.writeText(res.text);
+      await clipboardApi().writeText(res.text);
       sendToDaemon({ cmd: "paste_to_target", hwnd: (lastForeground && lastForeground.hwnd) || 0 });
       notify(`${isFr ? "Copié" : "Copied"}: ${res.text.slice(0, 42)}`);
       return { ok: true, transformed: res.text };
@@ -1459,7 +1473,7 @@ async function executeSelectionAction(action, helpers) {
         : op === "copy_color_rgb"
         ? `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`
         : rgbToOklch(rgb.r, rgb.g, rgb.b);
-    clipboard.writeText(out);
+    await clipboardApi().writeText(out);
     notify(`${isFr ? "Couleur copiée" : "Color copied"}: ${out}`);
     return { ok: true, converted: out };
   }
@@ -1468,7 +1482,7 @@ async function executeSelectionAction(action, helpers) {
     const rgb = parseColorToRgb(txt);
     if (rgb) {
       const converted = /^oklch\(/i.test(txt) ? rgbToHex(rgb) : rgbToOklch(rgb.r, rgb.g, rgb.b);
-      clipboard.writeText(converted);
+      await clipboardApi().writeText(converted);
       notify(`${isFr ? "Converti" : "Converted"}: ${converted}`);
       return { ok: true, converted };
     }
@@ -1477,7 +1491,7 @@ async function executeSelectionAction(action, helpers) {
   if (op === "minify_json") {
     try {
       const mini = JSON.stringify(JSON.parse(txt));
-      clipboard.writeText(mini);
+      await clipboardApi().writeText(mini);
       notify(
         isFr
           ? `JSON minifié (${mini.length} car.) copié`
@@ -1492,7 +1506,7 @@ async function executeSelectionAction(action, helpers) {
   if (op === "format_json" || (op === "smart_auto" && (txt.startsWith("{") || txt.startsWith("[")))) {
     try {
       const pretty = JSON.stringify(JSON.parse(txt), null, 2);
-      clipboard.writeText(pretty);
+      await clipboardApi().writeText(pretty);
       if (op === "smart_auto") {
         sendToDaemon({ cmd: "paste_to_target", hwnd: (lastForeground && lastForeground.hwnd) || 0 });
       }
@@ -1503,7 +1517,7 @@ async function executeSelectionAction(action, helpers) {
 
   if (op === "strip_url_trackers") {
     const cleanUrl = stripTrackingParamsFromUrl(txt);
-    clipboard.writeText(cleanUrl);
+    await clipboardApi().writeText(cleanUrl);
     notify(isFr ? "URL nettoyée copiée" : "Clean URL copied");
     return { ok: true, transformed: cleanUrl };
   }
@@ -1555,7 +1569,7 @@ async function executeSelectionAction(action, helpers) {
   }
 
   if (op === "open_kaona_video") {
-    clipboard.writeText(txt);
+    await clipboardApi().writeText(txt);
     if (typeof launchKaonaEcosystemApp === "function") {
       await launchKaonaEcosystemApp("video");
       return { ok: true };
@@ -1564,7 +1578,7 @@ async function executeSelectionAction(action, helpers) {
   }
 
   if (op === "send_to_antigravity") {
-    clipboard.writeText(txt);
+    await clipboardApi().writeText(txt);
     const agyBin = findAntigravityBinary(lastForeground);
     if (agyBin) {
       spawnPlatformBinary(agyBin, [], false);
@@ -1576,7 +1590,7 @@ async function executeSelectionAction(action, helpers) {
   }
 
   if (op === "send_to_claude") {
-    clipboard.writeText(txt);
+    await clipboardApi().writeText(txt);
     notify(isFr ? "Copié pour Claude" : "Copied for Claude");
     return { ok: true };
   }
