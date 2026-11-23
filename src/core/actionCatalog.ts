@@ -444,23 +444,13 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     action: { type: "system_action", actionId: "settings_bluetooth" },
   },
   {
-    id: "bluetooth_connect_bose",
-    category: "system",
-    label: "Connecter Casque Bose",
-    subtitle: "Bluetooth · Connexion directe",
-    description: "Connecte immédiatement votre casque Bluetooth Bose et active la sortie audio en 1 geste sans passer par Windows",
-    icon: "Headphones",
-    keywords: ["bluetooth", "bose", "casque", "audio", "connect", "sans fil", "ecouteurs", "qc", "quietcomfort"],
-    action: { type: "bluetooth_device", operation: "connect", deviceName: "Bose" },
-  },
-  {
     id: "bluetooth_connect_device",
     category: "system",
     label: "Connecter Appareil Bluetooth",
     subtitle: "Casque ou enceinte sans fil",
-    description: "Connecte un appareil Bluetooth appairé au PC et active le flux audio",
-    icon: "Bluetooth",
-    keywords: ["bluetooth", "connect", "sans fil", "appareil", "airpods", "enceinte", "casque"],
+    description: "Connecte immédiatement un appareil Bluetooth appairé au PC et active la sortie audio en 1 geste",
+    icon: "Headphones",
+    keywords: ["bluetooth", "connect", "sans fil", "appareil", "enceinte", "casque", "ecouteurs", "audio"],
     action: { type: "bluetooth_device", operation: "connect", deviceName: "" },
   },
   {
@@ -2132,9 +2122,9 @@ export function inferSliceMetadata(action: WheelAction): {
       };
     case "bluetooth_device":
       return {
-        label: action.deviceName ? `Casque ${action.deviceName}` : "Appareil Bluetooth",
+        label: action.deviceName || "Appareil Bluetooth",
         subtitle: "Connexion Bluetooth directe",
-        icon: /bose|casque|headphone|airpods/i.test(action.deviceName || "") ? "Headphones" : "Bluetooth",
+        icon: /casque|headphone|headset|airpods|buds/i.test(action.deviceName || "") ? "Headphones" : "Bluetooth",
       };
     case "system_passthrough":
       return {

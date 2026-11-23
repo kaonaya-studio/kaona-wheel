@@ -2778,14 +2778,14 @@ async function executeWheelAction(action, context = {}) {
 
     case "bluetooth_device": {
       setOverlayClosedState({ immediateHide: true });
-      const devName = action.deviceName || "Bose";
+      const devName = action.deviceName || "";
       const devId = action.deviceId || "";
       const resp = await requestFromDaemon(
         { cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName },
         4000
       );
       const isOk = resp && resp.ok !== false;
-      const connectedName = (resp && resp.deviceName) || devName;
+      const connectedName = (resp && resp.deviceName) || devName || "Appareil Bluetooth";
       broadcast("toast:notify", {
         label: isOk
           ? `${connectedName} · Connecté`
@@ -3629,9 +3629,9 @@ async function executeDesktopScene(sceneId) {
   const outputs = (liveState.audioDevices && liveState.audioDevices.outputs) || [];
 
   if (sceneId === "scene_cinema_lg") {
-    const tvOrBose = outputs.find((d) => /\btv\b|hdmi|oled|soundbar|barre de son|television|téléviseur/i.test(d.name));
-    if (tvOrBose) {
-      sendToDaemon({ cmd: "set_audio_device", deviceId: tvOrBose.id, flow: "render" });
+    const tvOrSoundbar = outputs.find((d) => /\btv\b|hdmi|oled|soundbar|barre de son|television|téléviseur/i.test(d.name));
+    if (tvOrSoundbar) {
+      sendToDaemon({ cmd: "set_audio_device", deviceId: tvOrSoundbar.id, flow: "render" });
     }
     toggleKeepAwakeState(true);
     sendToDaemon({ cmd: "sunset_action", action: "cinema_dimmer" });
@@ -5702,7 +5702,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle("bluetooth:connectDevice", async (_e, payload) => {
     const devId = (payload && payload.deviceId) || "";
-    const devName = (payload && payload.deviceName) || "Bose";
+    const devName = (payload && payload.deviceName) || "";
     const resp = await requestFromDaemon({ cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName }, 4000);
     return { ok: !!(resp && resp.ok !== false), deviceName: (resp && resp.deviceName) || devName };
   });

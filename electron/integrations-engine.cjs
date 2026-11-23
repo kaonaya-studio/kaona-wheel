@@ -466,33 +466,10 @@ function hydrateDynamicSlices(slices, audioDevices, openWindows = [], audioSessi
     if (kind === "audio_outputs") {
       const outputs = [...((audioDevices && audioDevices.outputs) || [])];
       outputs.sort((a, b) => {
-        const aBose = /bose/i.test(a.name) ? 1 : 0;
-        const bBose = /bose/i.test(b.name) ? 1 : 0;
-        if (aBose !== bBose) return bBose - aBose;
-        const aHp = /headphone|casque|airpods|shokz/i.test(a.name) ? 1 : 0;
-        const bHp = /headphone|casque|airpods|shokz/i.test(b.name) ? 1 : 0;
-        if (aHp !== bHp) return bHp - aHp;
-        const aVirt = /vb-audio|virtual|cable/i.test(a.name) ? 1 : 0;
-        const bVirt = /vb-audio|virtual|cable/i.test(b.name) ? 1 : 0;
-        if (aVirt !== bVirt) return aVirt - bVirt;
-        return (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0);
+        const defDiff = (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0);
+        if (defDiff !== 0) return defDiff;
+        return String(a.name || "").localeCompare(String(b.name || ""));
       });
-
-      const hasBose = outputs.some((d) => /bose/i.test(d.name));
-      const boseItem = hasBose
-        ? []
-        : [
-            {
-              id: "dyn_bose_direct",
-              label: "Casque Bose",
-              icon: "Headphones",
-              action: {
-                type: "bluetooth_device",
-                operation: "connect",
-                deviceName: "Bose",
-              },
-            },
-          ];
 
       const items = [
         {
@@ -501,33 +478,22 @@ function hydrateDynamicSlices(slices, audioDevices, openWindows = [], audioSessi
           icon: "Bluetooth",
           action: { type: "system_action", actionId: "cast_connect" },
         },
-        ...boseItem,
-        ...outputs.slice(0, 5).map((dev, i) => {
-          const isBose = /bose/i.test(dev.name);
-          return {
-            id: `dyn_out_${i}`,
-            label: isBose ? "Casque Bose" : cleanAudioDeviceLabel(dev.name, dev.isDefault),
-            icon: dev.isDefault
-              ? "Check"
-              : /headphone|casque|bose|airpods/i.test(dev.name)
-                ? "Headphones"
-                : "Volume2",
-            action: isBose
-              ? {
-                  type: "bluetooth_device",
-                  operation: "connect",
-                  deviceId: dev.id,
-                  deviceName: "Bose",
-                }
-              : {
-                  type: "audio_device",
-                  operation: "set_device",
-                  flow: "render",
-                  deviceId: dev.id,
-                  deviceName: dev.name,
-                },
-          };
-        }),
+        ...outputs.slice(0, 5).map((dev, i) => ({
+          id: `dyn_out_${i}`,
+          label: cleanAudioDeviceLabel(dev.name, dev.isDefault),
+          icon: dev.isDefault
+            ? "Check"
+            : /headphone|casque|airpods|buds|headset/i.test(dev.name)
+              ? "Headphones"
+              : "Volume2",
+          action: {
+            type: "audio_device",
+            operation: "set_device",
+            flow: "render",
+            deviceId: dev.id,
+            deviceName: dev.name,
+          },
+        })),
         {
           id: "dyn_bt_set",
           label: "Réglages BT",

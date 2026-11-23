@@ -241,7 +241,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
     );
 
     const bluetoothHits = bluetoothDevices.filter((d) =>
-      matchesTokens(`${d.name} bluetooth sans fil casque ecouteurs bose`)
+      matchesTokens(`${d.name} bluetooth sans fil casque ecouteurs`)
     );
 
     const appHits = installedApps
@@ -305,8 +305,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
       return true;
     }
     if (slice.action.type === "bluetooth_device" && candidate.type === "bluetooth_device") {
-      if (candidate.deviceName === "Bose") return /bose/i.test(slice.action.deviceName || "");
-      return slice.action.deviceName === candidate.deviceName;
+      return (slice.action.deviceName || "") === (candidate.deviceName || "");
     }
     return JSON.stringify(slice.action) === JSON.stringify(candidate);
   };
@@ -614,7 +613,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                         {
                           label: dev.name.slice(0, 18),
                           subtitle: "Bluetooth Direct",
-                          icon: /bose|headphone|casque|airpod/i.test(dev.name)
+                          icon: /headphone|casque|headset|airpod|buds/i.test(dev.name)
                             ? "Headphones"
                             : "Bluetooth",
                         }
@@ -624,7 +623,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                     className="flex items-center gap-2.5 p-2 rounded-xl bg-[var(--k-bg)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-left cursor-pointer"
                   >
                     <KaonaIcon
-                      name={/bose|headphone|casque|airpod/i.test(dev.name) ? "Headphones" : "Bluetooth"}
+                      name={/headphone|casque|headset|airpod|buds/i.test(dev.name) ? "Headphones" : "Bluetooth"}
                       size={14}
                       className="text-sky-400 shrink-0"
                     />
@@ -1032,24 +1031,11 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    {/* Quick Bose Preset button */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        applyDirectAction(
-                          { type: "bluetooth_device", operation: "connect", deviceName: "Bose" },
-                          { label: "Casque Bose", subtitle: "Bluetooth Direct", icon: "Headphones" }
-                        )
-                      }
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
-                        slice.action.type === "bluetooth_device" && /bose/i.test(slice.action.deviceName || "")
-                          ? "k-btn-accent"
-                          : "bg-[var(--k-bg)] border-[var(--k-line)] text-[var(--k-fg)] hover:bg-[var(--k-panel-2)]"
-                      }`}
-                    >
-                      <KaonaIcon name="Headphones" size={13} className="text-sky-400" />
-                      <span className="font-semibold">Casque Bose (Prioritaire)</span>
-                    </button>
+                    {bluetoothDevices.length === 0 && (
+                      <span className="text-[11px] text-[var(--k-dim)] italic">
+                        Aucun appareil Bluetooth appairé détecté.
+                      </span>
+                    )}
 
                     {bluetoothDevices.map((dev) => (
                       <button
@@ -1066,7 +1052,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                             {
                               label: dev.name.slice(0, 18),
                               subtitle: "Bluetooth Direct",
-                              icon: /bose|headphone|casque|airpods|buds|wh-|qc/i.test(dev.name)
+                              icon: /headphone|casque|headset|airpods|buds|wh-|qc/i.test(dev.name)
                                 ? "Headphones"
                                 : "Bluetooth",
                             }
@@ -1081,7 +1067,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                       >
                         <KaonaIcon
                           name={
-                            /bose|headphone|casque|airpods|buds|wh-|qc/i.test(dev.name)
+                            /headphone|casque|headset|airpods|buds|wh-|qc/i.test(dev.name)
                               ? "Headphones"
                               : "Bluetooth"
                           }
@@ -1107,7 +1093,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                         type="button"
                         onClick={() =>
                           wheelBridge.connectBluetoothDevice({
-                            deviceName: slice.action.type === "bluetooth_device" ? slice.action.deviceName : "Bose",
+                            deviceName: slice.action.type === "bluetooth_device" ? slice.action.deviceName : "",
                             deviceId: slice.action.type === "bluetooth_device" ? slice.action.deviceId : undefined,
                           })
                         }
@@ -1131,7 +1117,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                           },
                         });
                       }}
-                      placeholder="Ex: Bose, WH-1000XM4, AirPods Pro..."
+                      placeholder="Ex: Casque Bluetooth, Enceinte..."
                       className="w-full h-8 px-3 rounded-lg bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] focus:outline-none"
                     />
                   </div>
