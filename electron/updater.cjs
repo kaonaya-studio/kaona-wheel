@@ -1,0 +1,437 @@
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const https = require("node:https");
+const crypto = require("node:crypto");
+
+const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
+const KAONA_UPDATER_CHECK_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/updates/check";
+
+function createUpdaterService({
+  app,
+  shell,
+  ROOT_DIR,
+  APP_BOOT_VERSION,
+  APP_STARTED_AT,
+  getDataDir,
+  getLiveState,
+  getProcessElevatedSnapshot,
+  getHookProc,
+  getDaemonReady,
+  getIsQuitting,
+  isTrustedUpdateApiHost,
+  isTrustedUpdateHost,
+  resolveUpdateAssetUrl,
+  formatReleaseChangelog,
+  readLatestAvailableVersion,
+  compareSemver,
+  broadcast,
+  msgLocale,
+  httpsModule = https,
+}) {
+  let cachedRemoteRelease = {
+    latestVersion: "",
+    downloadUrl: "",
+    releaseNotes: "",
+    sha256: "",
+    size: 0,
+  };
+
+  function httpsJsonGet(urlStr, timeoutMs = 2800, hopsLeft = 2) {
+    return new Promise((resolve) => {
+      try {
+        const parsedTarget = new URL(urlStr);
+        if (!isTrustedUpdateApiHost(parsedTarget)) {
+          resolve(null);
+          return;
+        }
+        const req = httpsModule.get(
+          parsedTarget.toString(),
+          {
+            timeout: timeoutMs,
+            headers: {
+              "User-Agent": `KaonaWheel/${APP_BOOT_VERSION} (${process.platform}; ${process.arch})`,
+              Accept: "application/json",
+            },
+          },
+          (res) => {
+            if (
+              res.statusCode &&
+              res.statusCode >= 300 &&
+              res.statusCode < 400 &&
+              res.headers.location &&
+              hopsLeft > 0
+            ) {
+              res.resume();
+              try {
+                const nextUrl = new URL(res.headers.location, parsedTarget.toString()).toString();
+                httpsJsonGet(nextUrl, timeoutMs, hopsLeft - 1).then(resolve);
+              } catch {
+                resolve(null);
+              }
+              return;
+            }
+            if (res.statusCode !== 200) {
+              res.resume();
+              resolve(null);
+              return;
+            }
+            let raw = "";
+            res.setEncoding("utf8");
+            res.on("data", (c) => {
+              if (raw.length < 262144) raw += c;
+            });
+            res.on("end", () => {
+              try {
+                resolve(JSON.parse(raw));
+              } catch {
+                resolve(null);
+              }
+            });
+          }
+        );
+        req.on("timeout", () => {
+          req.destroy();
+          resolve(null);
+        });
+        req.on("error", () => resolve(null));
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function fetchRemoteReleaseInfo() {
+    const platKey =
+      process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
+    const data =
+      (await httpsJsonGet(
+        `${KAONA_UPDATER_CHECK_ENDPOINT}?current=${encodeURIComponent(APP_BOOT_VERSION)}&os=${platKey}&arch=${process.arch}`,
+        1600
+      )) ||
+      (await httpsJsonGet(
+        `${KAONA_RELEASES_ENDPOINT}?app=kaona-wheel&platform=${platKey}&arch=${process.arch}`,
+        2800
+      )) ||
+      (await httpsJsonGet("https://os.lucasmoreau.fr/api/kaona-os/apps", 2400));
+
+    if (!data || typeof data !== "object") return cachedRemoteRelease;
+
+    let entry = data;
+    if (Array.isArray(data.apps)) {
+      entry =
+        data.apps.find((a) => a && (a.id === "kaona-wheel" || a.slug === "kaona-wheel" || a.id === "wheel")) ||
+        {};
+    } else if (data["kaona-wheel"]) {
+      entry = data["kaona-wheel"];
+    }
+
+    const matchPlatItem = (list) => {
+      if (!Array.isArray(list)) return null;
+      return (
+        list.find((it) => {
+          if (!it || typeof it !== "object") return false;
+          const p = String(it.id || it.platform || it.os || "").toLowerCase();
+          return p === platKey || p === process.platform;
+        }) || null
+      );
+    };
+
+    const platFromList = matchPlatItem(entry.platformsList);
+    const platFromFiles = matchPlatItem(entry.files);
+    const platEntry = platFromList || platFromFiles || null;
+
+    const ver = String(
+      (platEntry && platEntry.version) || entry.latestVersion || entry.version || ""
+    ).trim();
+    const downloads = entry.downloads || entry.assets || {};
+    const rawDlUrl = String(
+      (platEntry && (platEntry.url || platEntry.downloadUrl)) ||
+        entry.downloadUrl ||
+        downloads[process.platform] ||
+        downloads[platKey] ||
+        (process.platform === "win32"
+          ? entry.windowsUrl
+          : process.platform === "darwin"
+            ? entry.macosUrl
+            : entry.linuxUrl) ||
+        ""
+    ).trim();
+    const dlUrl = resolveUpdateAssetUrl(rawDlUrl);
+    const sha256 = String((platEntry && platEntry.sha256) || entry.sha256 || "")
+      .trim()
+      .toLowerCase();
+    const size = Number((platEntry && platEntry.size) || entry.size || 0) || 0;
+    const notes = formatReleaseChangelog(entry);
+
+    if (ver) {
+      cachedRemoteRelease = {
+        latestVersion: ver,
+        downloadUrl: dlUrl,
+        releaseNotes: notes,
+        sha256,
+        size,
+      };
+    }
+    return cachedRemoteRelease;
+  }
+
+  function buildAppInfoPayload(checkedNow = false) {
+    let latestVersion = readLatestAvailableVersion();
+    if (
+      cachedRemoteRelease.latestVersion &&
+      compareSemver(cachedRemoteRelease.latestVersion, latestVersion) > 0
+    ) {
+      latestVersion = cachedRemoteRelease.latestVersion;
+    }
+    let diskVersion = APP_BOOT_VERSION;
+    try {
+      diskVersion =
+        JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version ||
+        APP_BOOT_VERSION;
+    } catch {}
+    const upToDate = compareSemver(diskVersion, latestVersion) >= 0;
+    const liveState = getLiveState();
+    const hookProc = getHookProc();
+    return {
+      version: diskVersion,
+      latestVersion,
+      upToDate,
+      buildDate: "2026-11-13",
+      platform: process.platform,
+      arch: process.arch,
+      exePath: process.execPath,
+      appPath: app.isPackaged ? path.dirname(process.execPath) : ROOT_DIR,
+      userDataPath: getDataDir(),
+      startedAt: APP_STARTED_AT,
+      daemonPid: hookProc && hookProc.pid ? hookProc.pid : null,
+      daemonReady: !!getDaemonReady(),
+      isAdmin: !!(liveState && liveState.isAdmin) || !!getProcessElevatedSnapshot(),
+      ...(cachedRemoteRelease.downloadUrl ? { downloadUrl: cachedRemoteRelease.downloadUrl } : {}),
+      ...(cachedRemoteRelease.releaseNotes ? { releaseNotes: cachedRemoteRelease.releaseNotes } : {}),
+      ...(cachedRemoteRelease.sha256 ? { sha256: cachedRemoteRelease.sha256 } : {}),
+      ...(checkedNow ? { checkedAt: new Date().toISOString() } : {}),
+    };
+  }
+
+  async function downloadAndInstallUpdate() {
+    // The URL and the expected SHA-256 both come from the manifest this process
+    // fetched itself; the window cannot supply either.
+    const resolvedUrl = resolveUpdateAssetUrl(cachedRemoteRelease.downloadUrl || "");
+    const expectedSha256 = String(cachedRemoteRelease.sha256 || "");
+    if (!resolvedUrl) {
+      return {
+        ok: false,
+        error: msgLocale(
+          "Aucune URL d’installeur disponible pour cette plateforme.",
+          "No installer download URL available for this platform."
+        ),
+      };
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(resolvedUrl);
+    } catch {
+      return {
+        ok: false,
+        error: msgLocale("URL de mise à jour invalide.", "Invalid update URL."),
+      };
+    }
+    if (!isTrustedUpdateHost(parsedUrl)) {
+      return {
+        ok: false,
+        error: msgLocale("Hôte de téléchargement non autorisé.", "Untrusted update download host."),
+      };
+    }
+
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
+      return {
+        ok: false,
+        error: msgLocale(
+          "Mise à jour refusée : le serveur n’a pas fourni d’empreinte SHA-256 valide pour cet installeur.",
+          "Update refused: the server did not provide a valid SHA-256 for this installer."
+        ),
+      };
+    }
+
+    const defaultExt =
+      process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : ".deb";
+    const baseName = path.basename(parsedUrl.pathname) || `Kaona-Wheel-Update${defaultExt}`;
+    const safeName = baseName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    // Fresh, unpredictable folder so nothing can be planted at the path we launch.
+    let destPath;
+    try {
+      destPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "kaona-wheel-update-")), safeName);
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+
+    const downloadFileWithRedirects = (targetUrl, hopsLeft = 3) =>
+      new Promise((resolve, reject) => {
+        let targetParsed;
+        try {
+          targetParsed = new URL(targetUrl);
+        } catch {
+          reject(new Error("Invalid redirect URL"));
+          return;
+        }
+        if (!isTrustedUpdateHost(targetParsed)) {
+          reject(new Error("Untrusted redirect host"));
+          return;
+        }
+        httpsModule
+          .get(
+            targetParsed.toString(),
+            {
+              timeout: 90000,
+              headers: { "User-Agent": `KaonaWheel/${APP_BOOT_VERSION}` },
+            },
+            (res) => {
+              if (
+                res.statusCode &&
+                res.statusCode >= 300 &&
+                res.statusCode < 400 &&
+                res.headers.location &&
+                hopsLeft > 0
+              ) {
+                const nextUrl = new URL(res.headers.location, targetUrl).toString();
+                res.resume();
+                downloadFileWithRedirects(nextUrl, hopsLeft - 1).then(resolve, reject);
+                return;
+              }
+              if (res.statusCode !== 200) {
+                res.resume();
+                reject(new Error(`HTTP ${res.statusCode}`));
+                return;
+              }
+              const totalBytes =
+                Number(res.headers["content-length"] || 0) || cachedRemoteRelease.size || 0;
+              let transferredBytes = 0;
+              let lastProgressSentAt = 0;
+              const hash = crypto.createHash("sha256");
+              const fileStream = fs.createWriteStream(destPath);
+
+              broadcast("update:progress", {
+                phase: "downloading",
+                percent: 0,
+                transferredBytes: 0,
+                totalBytes,
+              });
+
+              res.on("data", (chunk) => {
+                transferredBytes += chunk.length;
+                hash.update(chunk);
+                const now = Date.now();
+                if (now - lastProgressSentAt >= 80) {
+                  lastProgressSentAt = now;
+                  const percent =
+                    totalBytes > 0
+                      ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100))
+                      : 0;
+                  broadcast("update:progress", {
+                    phase: "downloading",
+                    percent,
+                    transferredBytes,
+                    totalBytes,
+                  });
+                }
+              });
+
+              res.pipe(fileStream);
+              fileStream.on("finish", () =>
+                fileStream.close(() =>
+                  resolve({
+                    destPath,
+                    sha256: hash.digest("hex").toLowerCase(),
+                    size: transferredBytes,
+                  })
+                )
+              );
+              fileStream.on("error", (err) => {
+                try {
+                  fs.unlinkSync(destPath);
+                } catch {}
+                reject(err);
+              });
+            }
+          )
+          .on("error", reject);
+      });
+
+    try {
+      const dlResult = await downloadFileWithRedirects(parsedUrl.toString(), 3);
+      const st = fs.statSync(destPath);
+      if (!st.size || st.size < 1024) {
+        return {
+          ok: false,
+          error: msgLocale("Fichier téléchargé incomplet.", "Downloaded installer file is incomplete."),
+        };
+      }
+      broadcast("update:progress", {
+        phase: "verifying",
+        percent: 100,
+        transferredBytes: st.size,
+        totalBytes: st.size,
+      });
+      if (dlResult.sha256 !== expectedSha256) {
+        try {
+          fs.unlinkSync(destPath);
+        } catch {}
+        return {
+          ok: false,
+          error: msgLocale(
+            "Échec de vérification d’intégrité SHA-256 de la mise à jour.",
+            "Update SHA-256 integrity verification failed."
+          ),
+        };
+      }
+      broadcast("update:progress", {
+        phase: "launching",
+        percent: 100,
+        transferredBytes: st.size,
+        totalBytes: st.size,
+      });
+      await shell.openPath(destPath);
+      return { ok: true, filePath: destPath, sha256: dlResult.sha256 };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  }
+
+  function registerUpdaterIpc(ipcMain) {
+    ipcMain.handle("system:getAppInfo", () => buildAppInfoPayload(false));
+
+    ipcMain.handle("system:checkUpdates", async () => {
+      await fetchRemoteReleaseInfo();
+      return buildAppInfoPayload(true);
+    });
+
+    setTimeout(async () => {
+      if (getIsQuitting()) return;
+      try {
+        const rel = await fetchRemoteReleaseInfo();
+        if (rel && rel.latestVersion && compareSemver(rel.latestVersion, APP_BOOT_VERSION) > 0) {
+          broadcast("update:available", buildAppInfoPayload(true));
+        }
+      } catch {}
+    }, 12000);
+
+    ipcMain.handle("system:downloadAndInstallUpdate", () => downloadAndInstallUpdate());
+  }
+
+  return {
+    fetchRemoteReleaseInfo,
+    buildAppInfoPayload,
+    downloadAndInstallUpdate,
+    registerUpdaterIpc,
+    setCachedRemoteReleaseForTest: (rel) => {
+      cachedRemoteRelease = { ...cachedRemoteRelease, ...rel };
+    },
+  };
+}
+
+module.exports = {
+  KAONA_RELEASES_ENDPOINT,
+  KAONA_UPDATER_CHECK_ENDPOINT,
+  createUpdaterService,
+};

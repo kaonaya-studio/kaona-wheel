@@ -27,6 +27,8 @@ const { DEFAULT_CONFIG } = require("./default-config.cjs");
 const configGuard = require("./config-guard.cjs");
 const localSecrets = require("./local-secrets.cjs");
 const { createClipboardApi } = require("./clipboard-async.cjs");
+const { createLanShareService } = require("./lan-share.cjs");
+const { createUpdaterService } = require("./updater.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -151,12 +153,7 @@ function performCleanRelaunch() {
     if (clipboardTimer) clearInterval(clipboardTimer);
     if (mediaPollTimer) clearInterval(mediaPollTimer);
     if (daemonWatchdogTimer) clearInterval(daemonWatchdogTimer);
-  if (lanShareServer) {
-    try {
-      lanShareServer.close();
-    } catch {}
-    lanShareServer = null;
-  }
+    lanShareService.close();
     if (hookProc && !hookProc.killed) {
       try {
         hookProc.kill();
@@ -196,9 +193,12 @@ let cachedInstalledApps = null;
 let suppressClipboardWatchUntil = 0;
 let kaonaCloudSync = null;
 let suppressCloudMark = false;
-let lanShareServer = null;
-let lanSharePort = 0;
-const lanSharedFiles = new Map();
+const lanShareService = createLanShareService({
+  getLocalLanIp: () => getLocalLanIp(),
+  openOverlayTool: (opts) => openOverlayTool(opts),
+  broadcast: (ch, payload) => broadcast(ch, payload),
+  msgLocale: (fr, en) => msgLocale(fr, en),
+});
 let lastUipiToastAt = 0;
 const MACRO_RECORD_MAX_MS = 60 * 1000;
 let macroRecordTimer = null;
@@ -3861,137 +3861,6 @@ function computeFileSha256(filePath) {
   });
 }
 
-// LAN share: one HTTP server bound to the LAN address only (not 0.0.0.0, so
-// not on a VPN or other interfaces), links valid 25 minutes and for a few
-// completed downloads, server closed as soon as no link is left.
-const LAN_SHARE_TTL_MS = 25 * 60 * 1000;
-const LAN_SHARE_MAX_DOWNLOADS = 3;
-let lanShareHost = "";
-let lanShareSweepTimer = null;
-
-function closeLanShareServerIfIdle() {
-  const now = Date.now();
-  for (const [token, entry] of lanSharedFiles) {
-    if (entry.expiresAt < now || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS) lanSharedFiles.delete(token);
-  }
-  if (lanSharedFiles.size > 0 || !lanShareServer) return;
-  try {
-    lanShareServer.close();
-  } catch {}
-  lanShareServer = null;
-  lanSharePort = 0;
-  lanShareHost = "";
-  if (lanShareSweepTimer) {
-    clearInterval(lanShareSweepTimer);
-    lanShareSweepTimer = null;
-  }
-}
-
-function handleLanShareRequest(req, res) {
-  const fail = (code, text) => {
-    if (!res.headersSent) res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end(text);
-  };
-  try {
-    if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "Method Not Allowed");
-    const u = new URL(req.url || "/", "http://127.0.0.1");
-    const parts = u.pathname.split("/").filter(Boolean);
-    if (parts[0] !== "dl" || !parts[1]) return fail(404, "Not Found");
-    const entry = lanSharedFiles.get(parts[1]);
-    let stat = null;
-    try {
-      stat = entry ? fs.statSync(entry.filePath) : null;
-    } catch {}
-    if (!entry || entry.expiresAt < Date.now() || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS || !stat || !stat.isFile()) {
-      lanSharedFiles.delete(parts[1]);
-      setImmediate(closeLanShareServerIfIdle);
-      return fail(410, "Link expired");
-    }
-    res.writeHead(200, {
-      "Content-Type": "application/octet-stream",
-      "Content-Length": stat.size,
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(entry.filePath))}`,
-      "Cache-Control": "no-store",
-    });
-    if (req.method === "HEAD") return res.end();
-    const stream = fs.createReadStream(entry.filePath);
-    stream.on("error", () => res.destroy());
-    res.on("finish", () => {
-      // Only a download sent in full counts (phones often probe or resume first).
-      entry.downloads += 1;
-      setImmediate(closeLanShareServerIfIdle);
-    });
-    stream.pipe(res);
-  } catch {
-    fail(500, "Error");
-  }
-}
-
-async function ensureLanShareServer(host) {
-  if (lanShareServer && lanSharePort > 0 && lanShareHost === host) return lanSharePort;
-  if (lanShareServer) {
-    try {
-      lanShareServer.close();
-    } catch {}
-    lanShareServer = null;
-  }
-  return new Promise((resolve, reject) => {
-    const srv = http.createServer(handleLanShareRequest);
-    srv.on("error", reject);
-    srv.on("clientError", (_err, socket) => socket.destroy());
-    srv.listen(0, host, () => {
-      const addr = srv.address();
-      lanSharePort = addr && typeof addr === "object" ? addr.port : 0;
-      lanShareServer = srv;
-      lanShareHost = host;
-      if (!lanShareSweepTimer) {
-        lanShareSweepTimer = setInterval(closeLanShareServerIfIdle, 60 * 1000);
-        lanShareSweepTimer.unref();
-      }
-      resolve(lanSharePort);
-    });
-  });
-}
-
-async function startEphemeralLanFileShare(filePath) {
-  let stat = null;
-  try {
-    stat = fs.statSync(filePath);
-  } catch {}
-  if (!stat || !stat.isFile()) {
-    broadcast("toast:notify", {
-      label: msgLocale(
-        "Partage LAN : seuls les fichiers peuvent être partagés (compressez un dossier en ZIP d'abord).",
-        "LAN share: only files can be shared (zip a folder first)."
-      ),
-      icon: "AlertTriangle",
-    });
-    return { ok: false, error: "NOT_A_FILE" };
-  }
-  const lanIp = getLocalLanIp();
-  if (lanIp === "127.0.0.1") {
-    broadcast("toast:notify", {
-      label: msgLocale("Partage LAN : aucun réseau local détecté.", "LAN share: no local network found."),
-      icon: "AlertTriangle",
-    });
-    return { ok: false, error: "NO_LAN" };
-  }
-  const port = await ensureLanShareServer(lanIp);
-  const token = crypto.randomBytes(16).toString("hex");
-  lanSharedFiles.set(token, {
-    filePath,
-    expiresAt: Date.now() + LAN_SHARE_TTL_MS,
-    downloads: 0,
-  });
-  const url = `http://${lanIp}:${port}/dl/${token}/${encodeURIComponent(path.basename(filePath))}`;
-  openOverlayTool({
-    tool: "qrcode",
-    qrText: url,
-    qrSubtitle: `${path.basename(filePath)} · Wi-Fi LAN (25 min)`,
-  });
-  return { ok: true, url };
-}
-
 const WINDOWS_ELEVATED_RELAUNCH_COMMAND =
   "$a = ConvertFrom-Json -InputObject $env:KW_RELAUNCH_ARGS; " +
   "if ($a.args.Count -gt 0) { Start-Process -FilePath $a.exe -ArgumentList $a.args -Verb RunAs } " +
@@ -4055,7 +3924,7 @@ async function executeDropFileAction(action) {
     }
 
     case "lan_qr_share":
-      return await startEphemeralLanFileShare(firstFile);
+      return await lanShareService.startEphemeralLanFileShare(firstFile);
 
     case "copy_path":
       await clip.writeText(files.join("\n"));
@@ -6156,389 +6025,28 @@ function registerIpcHandlers() {
     return best;
   }
 
-  let cachedRemoteRelease = {
-    latestVersion: "",
-    downloadUrl: "",
-    releaseNotes: "",
-    sha256: "",
-    size: 0,
-  };
-
-  function httpsJsonGet(urlStr, timeoutMs = 2800, hopsLeft = 2) {
-    return new Promise((resolve) => {
-      try {
-        const parsedTarget = new URL(urlStr);
-        if (!isTrustedUpdateApiHost(parsedTarget)) {
-          resolve(null);
-          return;
-        }
-        const req = https.get(
-          parsedTarget.toString(),
-          {
-            timeout: timeoutMs,
-            headers: {
-              "User-Agent": `KaonaWheel/${APP_BOOT_VERSION} (${process.platform}; ${process.arch})`,
-              Accept: "application/json",
-            },
-          },
-          (res) => {
-            if (
-              res.statusCode &&
-              res.statusCode >= 300 &&
-              res.statusCode < 400 &&
-              res.headers.location &&
-              hopsLeft > 0
-            ) {
-              res.resume();
-              try {
-                const nextUrl = new URL(res.headers.location, parsedTarget.toString()).toString();
-                httpsJsonGet(nextUrl, timeoutMs, hopsLeft - 1).then(resolve);
-              } catch {
-                resolve(null);
-              }
-              return;
-            }
-            if (res.statusCode !== 200) {
-              res.resume();
-              resolve(null);
-              return;
-            }
-            let raw = "";
-            res.setEncoding("utf8");
-            res.on("data", (c) => {
-              if (raw.length < 262144) raw += c;
-            });
-            res.on("end", () => {
-              try {
-                resolve(JSON.parse(raw));
-              } catch {
-                resolve(null);
-              }
-            });
-          }
-        );
-        req.on("timeout", () => {
-          req.destroy();
-          resolve(null);
-        });
-        req.on("error", () => resolve(null));
-      } catch {
-        resolve(null);
-      }
-    });
-  }
-
-  async function fetchRemoteReleaseInfo() {
-    const platKey =
-      process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
-    const data =
-      (await httpsJsonGet(
-        `${KAONA_UPDATER_CHECK_ENDPOINT}?current=${encodeURIComponent(APP_BOOT_VERSION)}&os=${platKey}&arch=${process.arch}`,
-        1600
-      )) ||
-      (await httpsJsonGet(
-        `${KAONA_RELEASES_ENDPOINT}?app=kaona-wheel&platform=${platKey}&arch=${process.arch}`,
-        2800
-      )) ||
-      (await httpsJsonGet("https://os.lucasmoreau.fr/api/kaona-os/apps", 2400));
-
-    if (!data || typeof data !== "object") return cachedRemoteRelease;
-
-    let entry = data;
-    if (Array.isArray(data.apps)) {
-      entry =
-        data.apps.find((a) => a && (a.id === "kaona-wheel" || a.slug === "kaona-wheel" || a.id === "wheel")) ||
-        {};
-    } else if (data["kaona-wheel"]) {
-      entry = data["kaona-wheel"];
-    }
-
-    const matchPlatItem = (list) => {
-      if (!Array.isArray(list)) return null;
-      return (
-        list.find((it) => {
-          if (!it || typeof it !== "object") return false;
-          const p = String(it.id || it.platform || it.os || "").toLowerCase();
-          return p === platKey || p === process.platform;
-        }) || null
-      );
-    };
-
-    const platFromList = matchPlatItem(entry.platformsList);
-    const platFromFiles = matchPlatItem(entry.files);
-    const platEntry = platFromList || platFromFiles || null;
-
-    const ver = String(
-      (platEntry && platEntry.version) || entry.latestVersion || entry.version || ""
-    ).trim();
-    const downloads = entry.downloads || entry.assets || {};
-    const rawDlUrl = String(
-      (platEntry && (platEntry.url || platEntry.downloadUrl)) ||
-        entry.downloadUrl ||
-        downloads[process.platform] ||
-        downloads[platKey] ||
-        (process.platform === "win32"
-          ? entry.windowsUrl
-          : process.platform === "darwin"
-            ? entry.macosUrl
-            : entry.linuxUrl) ||
-        ""
-    ).trim();
-    const dlUrl = resolveUpdateAssetUrl(rawDlUrl);
-    const sha256 = String((platEntry && platEntry.sha256) || entry.sha256 || "")
-      .trim()
-      .toLowerCase();
-    const size = Number((platEntry && platEntry.size) || entry.size || 0) || 0;
-    const notes = formatReleaseChangelog(entry);
-
-    if (ver) {
-      cachedRemoteRelease = {
-        latestVersion: ver,
-        downloadUrl: dlUrl,
-        releaseNotes: notes,
-        sha256,
-        size,
-      };
-    }
-    return cachedRemoteRelease;
-  }
-
-  function buildAppInfoPayload(checkedNow = false) {
-    let latestVersion = readLatestAvailableVersion();
-    if (
-      cachedRemoteRelease.latestVersion &&
-      compareSemver(cachedRemoteRelease.latestVersion, latestVersion) > 0
-    ) {
-      latestVersion = cachedRemoteRelease.latestVersion;
-    }
-    let diskVersion = APP_BOOT_VERSION;
-    try {
-      diskVersion =
-        JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version ||
-        APP_BOOT_VERSION;
-    } catch {}
-    const upToDate = compareSemver(diskVersion, latestVersion) >= 0;
-    return {
-      version: diskVersion,
-      latestVersion,
-      upToDate,
-      buildDate: "2026-11-13",
-      platform: process.platform,
-      arch: process.arch,
-      exePath: process.execPath,
-      appPath: app.isPackaged ? path.dirname(process.execPath) : ROOT_DIR,
-      userDataPath: getDataDir(),
-      startedAt: APP_STARTED_AT,
-      daemonPid: hookProc && hookProc.pid ? hookProc.pid : null,
-      daemonReady: !!daemonReady,
-      isAdmin: !!liveState.isAdmin || processElevatedSnapshot,
-      ...(cachedRemoteRelease.downloadUrl ? { downloadUrl: cachedRemoteRelease.downloadUrl } : {}),
-      ...(cachedRemoteRelease.releaseNotes ? { releaseNotes: cachedRemoteRelease.releaseNotes } : {}),
-      ...(cachedRemoteRelease.sha256 ? { sha256: cachedRemoteRelease.sha256 } : {}),
-      ...(checkedNow ? { checkedAt: new Date().toISOString() } : {}),
-    };
-  }
-
-  ipcMain.handle("system:getAppInfo", () => buildAppInfoPayload(false));
-
-  ipcMain.handle("system:checkUpdates", async () => {
-    await fetchRemoteReleaseInfo();
-    return buildAppInfoPayload(true);
+  const updaterService = createUpdaterService({
+    app,
+    shell,
+    ROOT_DIR,
+    APP_BOOT_VERSION,
+    APP_STARTED_AT,
+    getDataDir,
+    getLiveState: () => liveState,
+    getProcessElevatedSnapshot: () => processElevatedSnapshot,
+    getHookProc: () => hookProc,
+    getDaemonReady: () => daemonReady,
+    getIsQuitting: () => isQuitting,
+    isTrustedUpdateApiHost,
+    isTrustedUpdateHost,
+    resolveUpdateAssetUrl,
+    formatReleaseChangelog,
+    readLatestAvailableVersion,
+    compareSemver,
+    broadcast,
+    msgLocale,
   });
-
-  setTimeout(async () => {
-    if (isQuitting) return;
-    try {
-      const rel = await fetchRemoteReleaseInfo();
-      if (rel && rel.latestVersion && compareSemver(rel.latestVersion, APP_BOOT_VERSION) > 0) {
-        broadcast("update:available", buildAppInfoPayload(true));
-      }
-    } catch {}
-  }, 12000);
-
-  ipcMain.handle("system:downloadAndInstallUpdate", async () => {
-    // The URL and the expected SHA-256 both come from the manifest this process
-    // fetched itself; the window cannot supply either.
-    const resolvedUrl = resolveUpdateAssetUrl(cachedRemoteRelease.downloadUrl || "");
-    const expectedSha256 = String(cachedRemoteRelease.sha256 || "");
-    if (!resolvedUrl) {
-      return {
-        ok: false,
-        error: msgLocale(
-          "Aucune URL d’installeur disponible pour cette plateforme.",
-          "No installer download URL available for this platform."
-        ),
-      };
-    }
-    let parsedUrl;
-    try {
-      parsedUrl = new URL(resolvedUrl);
-    } catch {
-      return {
-        ok: false,
-        error: msgLocale("URL de mise à jour invalide.", "Invalid update URL."),
-      };
-    }
-    if (!isTrustedUpdateHost(parsedUrl)) {
-      return {
-        ok: false,
-        error: msgLocale("Hôte de téléchargement non autorisé.", "Untrusted update download host."),
-      };
-    }
-
-    if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
-      return {
-        ok: false,
-        error: msgLocale(
-          "Mise à jour refusée : le serveur n’a pas fourni d’empreinte SHA-256 valide pour cet installeur.",
-          "Update refused: the server did not provide a valid SHA-256 for this installer."
-        ),
-      };
-    }
-
-    const defaultExt =
-      process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : ".deb";
-    const baseName = path.basename(parsedUrl.pathname) || `Kaona-Wheel-Update${defaultExt}`;
-    const safeName = baseName.replace(/[^a-zA-Z0-9._-]/g, "_");
-    // Fresh, unpredictable folder so nothing can be planted at the path we launch.
-    let destPath;
-    try {
-      destPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "kaona-wheel-update-")), safeName);
-    } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
-    }
-
-    const downloadFileWithRedirects = (targetUrl, hopsLeft = 3) =>
-      new Promise((resolve, reject) => {
-        let targetParsed;
-        try {
-          targetParsed = new URL(targetUrl);
-        } catch {
-          reject(new Error("Invalid redirect URL"));
-          return;
-        }
-        if (!isTrustedUpdateHost(targetParsed)) {
-          reject(new Error("Untrusted redirect host"));
-          return;
-        }
-        https
-          .get(
-            targetParsed.toString(),
-            {
-              timeout: 90000,
-              headers: { "User-Agent": `KaonaWheel/${APP_BOOT_VERSION}` },
-            },
-            (res) => {
-              if (
-                res.statusCode &&
-                res.statusCode >= 300 &&
-                res.statusCode < 400 &&
-                res.headers.location &&
-                hopsLeft > 0
-              ) {
-                const nextUrl = new URL(res.headers.location, targetUrl).toString();
-                res.resume();
-                downloadFileWithRedirects(nextUrl, hopsLeft - 1).then(resolve, reject);
-                return;
-              }
-              if (res.statusCode !== 200) {
-                res.resume();
-                reject(new Error(`HTTP ${res.statusCode}`));
-                return;
-              }
-              const totalBytes =
-                Number(res.headers["content-length"] || 0) || cachedRemoteRelease.size || 0;
-              let transferredBytes = 0;
-              let lastProgressSentAt = 0;
-              const hash = crypto.createHash("sha256");
-              const fileStream = fs.createWriteStream(destPath);
-
-              broadcast("update:progress", {
-                phase: "downloading",
-                percent: 0,
-                transferredBytes: 0,
-                totalBytes,
-              });
-
-              res.on("data", (chunk) => {
-                transferredBytes += chunk.length;
-                hash.update(chunk);
-                const now = Date.now();
-                if (now - lastProgressSentAt >= 80) {
-                  lastProgressSentAt = now;
-                  const percent =
-                    totalBytes > 0
-                      ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100))
-                      : 0;
-                  broadcast("update:progress", {
-                    phase: "downloading",
-                    percent,
-                    transferredBytes,
-                    totalBytes,
-                  });
-                }
-              });
-
-              res.pipe(fileStream);
-              fileStream.on("finish", () =>
-                fileStream.close(() =>
-                  resolve({
-                    destPath,
-                    sha256: hash.digest("hex").toLowerCase(),
-                    size: transferredBytes,
-                  })
-                )
-              );
-              fileStream.on("error", (err) => {
-                try {
-                  fs.unlinkSync(destPath);
-                } catch {}
-                reject(err);
-              });
-            }
-          )
-          .on("error", reject);
-      });
-
-    try {
-      const dlResult = await downloadFileWithRedirects(parsedUrl.toString(), 3);
-      const st = fs.statSync(destPath);
-      if (!st.size || st.size < 1024) {
-        return {
-          ok: false,
-          error: msgLocale("Fichier téléchargé incomplet.", "Downloaded installer file is incomplete."),
-        };
-      }
-      broadcast("update:progress", {
-        phase: "verifying",
-        percent: 100,
-        transferredBytes: st.size,
-        totalBytes: st.size,
-      });
-      if (dlResult.sha256 !== expectedSha256) {
-        try {
-          fs.unlinkSync(destPath);
-        } catch {}
-        return {
-          ok: false,
-          error: msgLocale(
-            "Échec de vérification d’intégrité SHA-256 de la mise à jour.",
-            "Update SHA-256 integrity verification failed."
-          ),
-        };
-      }
-      broadcast("update:progress", {
-        phase: "launching",
-        percent: 100,
-        transferredBytes: st.size,
-        totalBytes: st.size,
-      });
-      await shell.openPath(destPath);
-      return { ok: true, filePath: destPath, sha256: dlResult.sha256 };
-    } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
-    }
-  });
+  updaterService.registerUpdaterIpc(ipcMain);
 
   ipcMain.handle("system:restartApp", () => {
     performCleanRelaunch();
@@ -7858,12 +7366,7 @@ app.on("before-quit", (event) => {
   if (mediaPollTimer) clearInterval(mediaPollTimer);
   if (pomodoroTimer) clearInterval(pomodoroTimer);
   if (daemonWatchdogTimer) clearInterval(daemonWatchdogTimer);
-  if (lanShareServer) {
-    try {
-      lanShareServer.close();
-    } catch {}
-    lanShareServer = null;
-  }
+  lanShareService.close();
   try {
     globalShortcut.unregisterAll();
   } catch {}

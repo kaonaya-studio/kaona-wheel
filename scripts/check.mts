@@ -748,6 +748,7 @@ async function main() {
 
   // Security & process consolidation checks in electron/main.cjs
   const mainCjsSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+  const updaterCjsSrc = fs.readFileSync(path.join(root, "electron", "updater.cjs"), "utf8");
   assert.ok(
     mainCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/bug-report"),
     "Le relais centralisé https://os.lucasmoreau.fr/api/kaona-os/bug-report est obligatoire"
@@ -764,7 +765,7 @@ async function main() {
       mainCjsSrc.includes("CROSS_PLATFORM_EXE_GROUPS") &&
       mainCjsSrc.includes("terminalChildCache") &&
       mainCjsSrc.includes("selection:captureActive") &&
-      mainCjsSrc.includes("system:downloadAndInstallUpdate"),
+      updaterCjsSrc.includes("system:downloadAndInstallUpdate"),
     "Consolidation processus Win32, parité multi-OS (CROSS_PLATFORM_EXE_GROUPS), cache terminal, capture sélection et OTA requis dans electron/main.cjs"
   );
     assert.ok(
@@ -1132,9 +1133,9 @@ async function main() {
     "Empaquetage ASAR sans code source .cs et désinstallation propre requis sur Windows, macOS et Ubuntu"
   );
   assert.ok(
-    mainCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/releases") &&
-      mainCjsSrc.includes("update:progress") &&
-      mainCjsSrc.includes("update:available") &&
+    updaterCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/releases") &&
+      updaterCjsSrc.includes("update:progress") &&
+      updaterCjsSrc.includes("update:available") &&
       mainCjsSrc.includes("powerMonitor") &&
       mainCjsSrc.includes("system:relaunchAdmin") &&
       mainCjsSrc.includes("resolveDeepLTargetLang") &&
@@ -1252,8 +1253,9 @@ async function main() {
     assert.ok(mainSrc.split("ensureSensitiveApproved(").length - 1 >= 6, "Garde d'approbation sur tous les points d'exécution");
     assert.ok(syncSrc.includes("configGuard.sanitizeProfile(rEntry.v)") && syncSrc.includes("configGuard.sanitizeMacros(remMacros.v)"));
     assert.ok(!syncSrc.includes("clipboardPrivacyGuard: p.clipboardPrivacyGuard"), "Le cloud ne peut pas désactiver le garde-fou");
-    assert.ok(!mainSrc.includes("customUrl"), "L'URL de mise à jour ne vient jamais de la fenêtre");
-    assert.ok(mainSrc.includes("dlResult.sha256 !== expectedSha256"), "Empreinte SHA-256 obligatoire");
+    const updaterSrc = fs.readFileSync(path.join(root, "electron", "updater.cjs"), "utf8");
+    assert.ok(!mainSrc.includes("customUrl") && !updaterSrc.includes("customUrl"), "L'URL de mise à jour ne vient jamais de la fenêtre");
+    assert.ok(updaterSrc.includes("dlResult.sha256 !== expectedSha256"), "Empreinte SHA-256 obligatoire");
     assert.ok(!mainSrc.includes('appendSwitch("in-process-gpu")') && !mainSrc.includes('"NetworkServiceInProcess2")'));
     assert.ok(mainSrc.includes('contents.on("will-navigate"') && mainSrc.includes("setWindowOpenHandler"));
     logPass("Import & Cloud Sync validés (liste fermée, actions sensibles en attente d'approbation), OTA SHA-256 obligatoire, navigation verrouillée");
@@ -1360,6 +1362,7 @@ async function main() {
     }
 
     const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const lanShareSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8");
     const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
     const instSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
     assert.ok(syncSrc.includes("if (!IS_PRODUCTION_API) return false;"), "Aucune session d'une autre app envoyée à un serveur non officiel");
@@ -1368,7 +1371,7 @@ async function main() {
     assert.ok(mainSrc.includes("CLIPBOARD_RETENTION_MS"), "Durée de vie de l'historique");
     assert.ok(mainSrc.includes("await isProcessElevated()"), "Lancements refusés en mode Administrateur");
     assert.ok(mainSrc.includes("WINDOWS_ELEVATED_RELAUNCH_COMMAND") && !mainSrc.includes("process.execPath.replace(/'/g"), "Relancement Administrateur sans chemin dans la commande");
-    assert.ok(mainSrc.includes("srv.listen(0, host,") && !mainSrc.includes('srv.listen(0, "0.0.0.0"'), "Partage LAN lié à l'adresse LAN seulement");
+    assert.ok(lanShareSrc.includes("srv.listen(0, host,") && !lanShareSrc.includes('srv.listen(0, "0.0.0.0"'), "Partage LAN lié à l'adresse LAN seulement");
     assert.ok(mainSrc.includes("ALLOWED_SQLITE_QUERIES"), "Requêtes SQLite limitées");
     assert.ok(mainSrc.includes("MACRO_RECORD_MAX_MS"), "Enregistrement de macro limité dans le temps");
     assert.ok(mainSrc.includes("lastListedPortPids.has(numPid)"), "Arrêt de processus limité aux ports listés");
@@ -1440,6 +1443,114 @@ async function main() {
       "Intégrité app.asar : empreinte embarquée avant l'activation du fuse"
     );
     logPass("Intégrité app.asar : empreinte de l'en-tête embarquée dans l'exécutable, fuse activé");
+  }
+
+  // 4e. LAN share service (electron/lan-share.cjs)
+  {
+    const { createLanShareService, LAN_SHARE_MAX_DOWNLOADS } = require("../electron/lan-share.cjs");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-lan-test-"));
+    const sampleFile = path.join(tmpDir, "notes test.txt");
+    fs.writeFileSync(sampleFile, "Kaona Wheel LAN test payload", "utf8");
+    const toasts: unknown[] = [];
+    const overlays: unknown[] = [];
+
+    const noLanSvc = createLanShareService({
+      getLocalLanIp: () => "127.0.0.1",
+      openOverlayTool: (o: unknown) => overlays.push(o),
+      broadcast: (_ch: string, p: unknown) => toasts.push(p),
+      msgLocale: (fr: string) => fr,
+    });
+    assert.deepEqual(await noLanSvc.startEphemeralLanFileShare(tmpDir), { ok: false, error: "NOT_A_FILE" });
+    assert.deepEqual(await noLanSvc.startEphemeralLanFileShare(sampleFile), { ok: false, error: "NO_LAN" });
+    noLanSvc.close();
+
+    // Use a non-127.0.0.1 loopback address (127.0.0.2) to exercise real HTTP serving locally.
+    const svc = createLanShareService({
+      getLocalLanIp: () => "127.0.0.2",
+      openOverlayTool: (o: unknown) => overlays.push(o),
+      broadcast: (_ch: string, p: unknown) => toasts.push(p),
+      msgLocale: (fr: string) => fr,
+    });
+    try {
+      const started = await svc.startEphemeralLanFileShare(sampleFile);
+      assert.equal(started.ok, true);
+      assert.ok(started.url.startsWith("http://127.0.0.2:"), "Serveur lié à l'IP renvoyée");
+      assert.equal(overlays.length, 1);
+
+      const badMethod = await fetch(started.url, { method: "POST" });
+      assert.equal(badMethod.status, 405);
+      const u = new URL(started.url);
+      const badRoute = await fetch(`${u.origin}/other/x`);
+      assert.equal(badRoute.status, 404);
+
+      for (let i = 0; i < LAN_SHARE_MAX_DOWNLOADS; i += 1) {
+        const res = await fetch(started.url);
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get("cache-control"), "no-store");
+        assert.ok((res.headers.get("content-disposition") || "").includes("notes%20test.txt"));
+        assert.equal(await res.text(), "Kaona Wheel LAN test payload");
+      }
+
+      // Let setImmediate(closeLanShareServerIfIdle) run after the last finish event.
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(svc.getState().active, false, "Serveur fermé automatiquement après épuisement des téléchargements");
+    } finally {
+      svc.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    logPass("Partage LAN (electron/lan-share.cjs) : validation fichier, HTTP GET/404/405 et auto-fermeture validés");
+  }
+
+  // 4f. Updater service (electron/updater.cjs)
+  {
+    const { createUpdaterService } = require("../electron/updater.cjs");
+    const updater = createUpdaterService({
+      app: { isPackaged: false },
+      shell: { openPath: async () => "" },
+      ROOT_DIR: root,
+      APP_BOOT_VERSION: "2.5.7",
+      APP_STARTED_AT: "2026-11-24T00:00:00.000Z",
+      getDataDir: () => root,
+      getLiveState: () => ({ isAdmin: false }),
+      getProcessElevatedSnapshot: () => false,
+      getHookProc: () => null,
+      getDaemonReady: () => true,
+      getIsQuitting: () => false,
+      isTrustedUpdateApiHost: (u: URL) => u.hostname === "os.lucasmoreau.fr",
+      isTrustedUpdateHost: (u: URL) => u.hostname === "os.lucasmoreau.fr",
+      resolveUpdateAssetUrl: (u: string) => u,
+      formatReleaseChangelog: () => "",
+      readLatestAvailableVersion: () => "2.5.7",
+      compareSemver: (a: string, b: string) => a.localeCompare(b),
+      broadcast: () => {},
+      msgLocale: (fr: string) => fr,
+    });
+
+    const info = updater.buildAppInfoPayload(false);
+    assert.equal(info.version, "2.5.7");
+    assert.equal(info.daemonReady, true);
+
+    // Refuses missing URL
+    const noUrlRes = await updater.downloadAndInstallUpdate();
+    assert.equal(noUrlRes.ok, false);
+
+    // Refuses untrusted host
+    updater.setCachedRemoteReleaseForTest({
+      downloadUrl: "https://evil.example.com/setup.exe",
+      sha256: "a".repeat(64),
+    });
+    const badHostRes = await updater.downloadAndInstallUpdate();
+    assert.equal(badHostRes.ok, false);
+
+    // Refuses missing/invalid SHA-256 even on trusted host
+    updater.setCachedRemoteReleaseForTest({
+      downloadUrl: "https://os.lucasmoreau.fr/downloads/setup.exe",
+      sha256: "invalid-sha",
+    });
+    const badShaRes = await updater.downloadAndInstallUpdate();
+    assert.equal(badShaRes.ok, false);
+
+    logPass("Mises à jour OTA (electron/updater.cjs) : payload appInfo, blocage hôte non autorisé et SHA-256 obligatoire validés");
   }
 
   // 5. Live test of native/wheel-hook.exe
