@@ -2116,6 +2116,49 @@ function cycleMouseDpiPreset(dir = 1) {
 }
 
 // ─── Action Executor (Shortcuts, Apps, CLI, Macros, Snapper, Tools, Bridge) ──
+/**
+ * One gesture: connect a paired Bluetooth audio device, then (unless
+ * setAsOutput is false) make its stereo output the default one. The Windows
+ * daemon asks the Bluetooth audio driver to reconnect and waits up to 12 s for
+ * the output to come up, hence the long timeout.
+ */
+async function connectBluetoothAudio(payload) {
+  const devName = String((payload && payload.deviceName) || "").slice(0, 200);
+  const devId = String((payload && payload.deviceId) || "").slice(0, 400);
+  const setAsOutput = !(payload && payload.setAsOutput === false);
+  const shownName = devName || "Appareil Bluetooth";
+  if (!devName && !devId) {
+    broadcast("toast:notify", { label: "Aucun appareil Bluetooth choisi pour cette action", icon: "Bluetooth" });
+    return { ok: false, status: "not_found" };
+  }
+  broadcast("toast:notify", { label: `Connexion à ${shownName}…`, icon: "Bluetooth" });
+  const resp = await requestFromDaemon(
+    { cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName, setAsOutput },
+    20000
+  );
+  const ok = Boolean(resp && resp.ok);
+  const status = (resp && resp.status) || (resp ? "error" : "timeout");
+  const name = (resp && resp.deviceName) || shownName;
+  const outputName = (resp && resp.outputName) || "";
+  let label;
+  if (ok) {
+    label = setAsOutput
+      ? `${name} · Connecté, sortie audio : ${outputName || name}`
+      : `${name} · Connecté`;
+  } else if (status === "no_audio_output") {
+    label = `${name} : aucune sortie audio connue. Connectez-le une première fois depuis Windows.`;
+  } else if (status === "not_found") {
+    label = `${shownName} : appareil Bluetooth appairé introuvable`;
+  } else if (status === "timeout") {
+    label = `${name} : pas de réponse. Le casque est-il allumé et à portée ?`;
+  } else {
+    label = `Connexion à ${name} impossible`;
+  }
+  // The daemon also emits the refreshed audio device list after connecting.
+  broadcast("toast:notify", { label, icon: ok ? "Headphones" : "Bluetooth" });
+  return { ok, deviceName: name, outputName, status };
+}
+
 async function executeWheelAction(action, context = {}) {
   if (!action || typeof action !== "object") return { ok: false };
 
@@ -2778,21 +2821,8 @@ async function executeWheelAction(action, context = {}) {
 
     case "bluetooth_device": {
       setOverlayClosedState({ immediateHide: true });
-      const devName = action.deviceName || "";
-      const devId = action.deviceId || "";
-      const resp = await requestFromDaemon(
-        { cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName },
-        4000
-      );
-      const isOk = resp && resp.ok !== false;
-      const connectedName = (resp && resp.deviceName) || devName || "Appareil Bluetooth";
-      broadcast("toast:notify", {
-        label: isOk
-          ? `${connectedName} · Connecté`
-          : `Connexion à ${connectedName}...`,
-        icon: "Headphones",
-      });
-      return { ok: isOk };
+      const result = await connectBluetoothAudio(action);
+      return { ok: result.ok };
     }
 
     default:
@@ -5700,12 +5730,7 @@ function registerIpcHandlers() {
     return resp && Array.isArray(resp.devices) ? resp.devices : [];
   });
 
-  ipcMain.handle("bluetooth:connectDevice", async (_e, payload) => {
-    const devId = (payload && payload.deviceId) || "";
-    const devName = (payload && payload.deviceName) || "";
-    const resp = await requestFromDaemon({ cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName }, 4000);
-    return { ok: !!(resp && resp.ok !== false), deviceName: (resp && resp.deviceName) || devName };
-  });
+  ipcMain.handle("bluetooth:connectDevice", (_e, payload) => connectBluetoothAudio(payload || {}));
 
   ipcMain.on("display:setBrightness", (_e, brightness) => {
     const b = Math.max(5, Math.min(100, Math.round(brightness)));

@@ -446,9 +446,10 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
   {
     id: "bluetooth_connect_device",
     category: "system",
-    label: "Connecter Appareil Bluetooth",
-    subtitle: "Casque ou enceinte sans fil",
-    description: "Connecte immédiatement un appareil Bluetooth appairé au PC et active la sortie audio en 1 geste",
+    label: "Connecter un casque Bluetooth",
+    subtitle: "Connexion + sortie audio en 1 geste",
+    description:
+      "Connecte un casque ou une enceinte Bluetooth déjà appairé, puis bascule le son dessus (sortie stéréo). Choisissez l'appareil dans l'éditeur de la tranche.",
     icon: "Headphones",
     keywords: ["bluetooth", "connect", "sans fil", "appareil", "enceinte", "casque", "ecouteurs", "audio"],
     action: { type: "bluetooth_device", operation: "connect", deviceName: "" },
@@ -2123,7 +2124,7 @@ export function inferSliceMetadata(action: WheelAction): {
     case "bluetooth_device":
       return {
         label: action.deviceName || "Appareil Bluetooth",
-        subtitle: "Connexion Bluetooth directe",
+        subtitle: action.setAsOutput === false ? "Connexion Bluetooth directe" : "Connexion + sortie audio",
         icon: /casque|headphone|headset|airpods|buds/i.test(action.deviceName || "") ? "Headphones" : "Bluetooth",
       };
     case "system_passthrough":

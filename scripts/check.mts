@@ -1318,6 +1318,17 @@ async function main() {
       fs.rmSync(tmpSecrets, { recursive: true, force: true });
     }
 
+    // Bluetooth "connect + audio output" action: the option survives import, junk does not.
+    assert.deepEqual(
+      guard.sanitizeAction({ type: "bluetooth_device", operation: "connect", deviceName: "Casque", setAsOutput: false }),
+      { type: "bluetooth_device", operation: "connect", deviceName: "Casque", setAsOutput: false }
+    );
+    assert.equal(guard.sanitizeAction({ type: "bluetooth_device", deviceName: "Casque", setAsOutput: "oui" }).setAsOutput, undefined);
+    const mainBtSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    assert.ok(mainBtSrc.includes('cmd: "connect_bluetooth_device", deviceId: devId, deviceName: devName, setAsOutput'), "Option de sortie audio transmise au daemon");
+    const csSrc = fs.readFileSync(path.join(root, "native", "wheel-hook.cs"), "utf8");
+    assert.ok(csSrc.includes("KSPROPERTY_ONESHOT_RECONNECT") && csSrc.includes("OutputScore"), "Reconnexion Bluetooth audio et choix de la sortie stéréo");
+
     // KAONA_API_URL: HTTPS, or HTTP on this machine only; anything else disables sync.
     assert.equal(sync.resolveApiBase(undefined), "https://kaona-api.lucasmoreau.fr");
     assert.equal(sync.resolveApiBase("https://staging.example.com/"), "https://staging.example.com");

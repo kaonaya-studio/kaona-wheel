@@ -100,6 +100,7 @@ const ACTION_FIELDS = {
     operation: ident,
     deviceId: S(400),
     deviceName: S(200),
+    setAsOutput: bool,
   },
   sub_wheel: {},
   system_passthrough: {},

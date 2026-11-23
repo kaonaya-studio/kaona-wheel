@@ -1761,22 +1761,46 @@ namespace KaonaWheelNative
                     }
                     break;
 
+                case "describe_bluetooth_outputs":
+                    {
+                        // Read-only diagnostics: matching outputs, their state, and whether
+                        // the reconnect request could reach their driver. Changes nothing.
+                        string reqId = GetStr(cmd, "reqId");
+                        string key = GetStr(cmd, "deviceName");
+                        ThreadPool.QueueUserWorkItem(_ =>
+                        {
+                            Emit(new Dictionary<string, object>
+                            {
+                                { "ev", "bluetooth_outputs" },
+                                { "reqId", reqId },
+                                { "outputs", CoreAudioHelper.DescribeBluetoothOutputs(key) }
+                            });
+                        });
+                    }
+                    break;
+
                 case "connect_bluetooth_device":
                     {
                         string reqId = GetStr(cmd, "reqId");
                         string devId = GetStr(cmd, "deviceId");
                         string devName = GetStr(cmd, "deviceName");
+                        bool setAsOutput = GetBool(cmd, "setAsOutput", true);
                         ThreadPool.QueueUserWorkItem(_ =>
                         {
                             string connectedName;
-                            bool ok = BluetoothHelper.ConnectDevice(devId, devName, out connectedName);
+                            string outputName;
+                            string status;
+                            bool ok = BluetoothHelper.ConnectDevice(devId, devName, setAsOutput, out connectedName, out outputName, out status);
                             Emit(new Dictionary<string, object>
                             {
                                 { "ev", "bluetooth_device_connected" },
                                 { "reqId", reqId },
                                 { "ok", ok },
+                                { "status", status },
                                 { "deviceId", devId },
-                                { "deviceName", connectedName ?? devName }
+                                { "deviceName", connectedName ?? devName },
+                                { "outputName", outputName ?? "" },
+                                { "outputSet", ok && setAsOutput }
                             });
                             Emit(new Dictionary<string, object>
                             {
@@ -3694,72 +3718,95 @@ namespace KaonaWheelNative
             return list;
         }
 
-        public static bool ConnectDevice(string targetId, string targetName, out string connectedName)
+        /// <summary>
+        /// Connects a paired Bluetooth audio device and, when asked, makes its
+        /// stereo output the default one, in a single gesture:
+        ///  1. find the paired device (by id, else by name) to learn its exact name;
+        ///  2. if no matching audio output is active yet, ask the Bluetooth audio
+        ///     driver to reconnect it (KSPROPERTY_ONESHOT_RECONNECT);
+        ///  3. wait up to 12 s for the output to become active;
+        ///  4. set it as default output (console, multimedia, communications).
+        /// status: "connected", "already_connected", "not_found", "no_audio_output", "timeout".
+        /// </summary>
+        public static bool ConnectDevice(string targetId, string targetName, bool setAsOutput,
+            out string connectedName, out string outputName, out string status)
         {
             connectedName = targetName;
-#if ENABLE_BLUETOOTH
+            outputName = null;
+            status = "not_found";
             try
             {
-                string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
-                var devices = Program.WaitWinRtOperation(DeviceInformation.FindAllAsync(selector), 2500);
-                DeviceInformation targetDev = null;
-                if (devices != null)
+                string pairedName = null;
+#if ENABLE_BLUETOOTH
+                try
                 {
-                    foreach (var dev in devices)
+                    string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
+                    var devices = Program.WaitWinRtOperation(DeviceInformation.FindAllAsync(selector), 2500);
+                    if (devices != null)
                     {
-                        if (dev == null) continue;
-                        if (!string.IsNullOrEmpty(targetId) && dev.Id == targetId)
+                        foreach (var dev in devices)
                         {
-                            targetDev = dev;
-                            break;
-                        }
-                        if (!string.IsNullOrEmpty(targetName) && dev.Name.IndexOf(targetName, StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            targetDev = dev;
-                            break;
+                            if (dev == null || string.IsNullOrEmpty(dev.Name)) continue;
+                            if (!string.IsNullOrEmpty(targetId) && dev.Id == targetId) { pairedName = dev.Name; break; }
+                            if (pairedName == null && !string.IsNullOrEmpty(targetName) &&
+                                dev.Name.IndexOf(targetName, StringComparison.OrdinalIgnoreCase) >= 0)
+                                pairedName = dev.Name;
                         }
                     }
+                }
+                catch { }
+#endif
+                if (!string.IsNullOrEmpty(pairedName)) connectedName = pairedName;
+
+                // Audio endpoint names embed the device name, e.g. "Headphones (Bose QC35 II Stereo)".
+                var keys = new List<string>();
+                if (!string.IsNullOrEmpty(pairedName)) keys.Add(pairedName);
+                if (!string.IsNullOrEmpty(targetName) && !keys.Contains(targetName)) keys.Add(targetName);
+                if (keys.Count == 0) return false;
+
+                Dictionary<string, object> output = null;
+                foreach (var k in keys) { output = CoreAudioHelper.FindActiveOutput(k); if (output != null) break; }
+
+                if (output != null)
+                {
+                    status = "already_connected";
+                }
+                else
+                {
+                    string usedKey = null;
+                    foreach (var k in keys)
+                    {
+                        if (CoreAudioHelper.RequestBluetoothReconnect(k) > 0) { usedKey = k; break; }
+                    }
+                    if (usedKey == null)
+                    {
+                        // Device unknown to the audio stack (never connected as audio, or name mismatch).
+                        status = string.IsNullOrEmpty(pairedName) ? "not_found" : "no_audio_output";
+                        return false;
+                    }
+                    var deadline = DateTime.UtcNow.AddSeconds(12);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        Thread.Sleep(400);
+                        output = CoreAudioHelper.FindActiveOutput(usedKey);
+                        if (output != null) break;
+                    }
+                    if (output == null) { status = "timeout"; return false; }
+                    status = "connected";
+                    // The stereo endpoint can appear a moment after the hands-free one.
+                    Thread.Sleep(600);
+                    output = CoreAudioHelper.FindActiveOutput(usedKey) ?? output;
                 }
 
-                if (targetDev != null)
-                {
-                    connectedName = targetDev.Name;
-                    try
-                    {
-                        var bt = Program.WaitWinRtOperation(BluetoothDevice.FromIdAsync(targetDev.Id), 3000);
-                        if (bt != null)
-                        {
-                            Program.WaitWinRtOperation(bt.GetRfcommServicesAsync(BluetoothCacheMode.Uncached), 4000);
-                        }
-                    }
-                    catch { }
-                }
-
-                // Switch default audio output to the headset
-                string searchKey = !string.IsNullOrEmpty(connectedName) ? connectedName : targetName;
-                if (!string.IsNullOrEmpty(searchKey))
-                {
-                    var allOuts = CoreAudioHelper.ListEndpoints(0, 0xF);
-                    foreach (var outDev in allOuts)
-                    {
-                        string n = (outDev["name"] as string) ?? "";
-                        string id = (outDev["id"] as string) ?? "";
-                        if (n.IndexOf(searchKey, StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            CoreAudioHelper.SetDefaultDevice(id);
-                            return true;
-                        }
-                    }
-                }
-                return targetDev != null;
+                outputName = output["name"] as string;
+                if (setAsOutput) CoreAudioHelper.SetDefaultDevice(output["id"] as string);
+                return true;
             }
             catch
             {
+                status = "error";
                 return false;
             }
-#else
-            return false;
-#endif
         }
     }
 
@@ -4510,6 +4557,188 @@ namespace KaonaWheelNative
             }
             catch { }
             return false;
+        }
+
+        // ─── Bluetooth audio reconnect (KSPROPSETID_BtAudio one-shot) ─────────
+        // A paired but disconnected Bluetooth headset keeps its audio endpoints
+        // (state "unplugged"). Asking the Bluetooth audio driver behind such an
+        // endpoint for KSPROPERTY_ONESHOT_RECONNECT makes Windows connect the
+        // headset, exactly like clicking "Connect" in the Bluetooth panel.
+
+        [Guid("2A07407E-6497-4A18-9787-32F79BD0D98F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IDeviceTopology
+        {
+            [PreserveSig] int GetConnectorCount(out uint pCount);
+            [PreserveSig] int GetConnector(uint nIndex, out IConnector ppConnector);
+        }
+
+        [Guid("9C2C4058-23F5-41DE-877A-DF3AF236A09E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IConnector
+        {
+            [PreserveSig] int GetConnectorType(out int pType);
+            [PreserveSig] int GetDataFlow(out int pFlow);
+            [PreserveSig] int ConnectTo(IntPtr pConnectTo);
+            [PreserveSig] int Disconnect();
+            [PreserveSig] int IsConnected(out int pbConnected);
+            [PreserveSig] int GetConnectedTo(out IntPtr ppConTo);
+            [PreserveSig] int GetConnectorIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string ppwstrConnectorId);
+            [PreserveSig] int GetDeviceIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string ppwstrDeviceId);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KSPROPERTY
+        {
+            public Guid Set;
+            public uint Id;
+            public uint Flags;
+        }
+
+        [Guid("28F54685-06FD-11D2-B27A-00A0C9223196"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IKsControl
+        {
+            [PreserveSig] int KsProperty(ref KSPROPERTY Property, uint PropertyLength, IntPtr PropertyData, uint DataLength, out uint BytesReturned);
+        }
+
+        private static readonly Guid KSPROPSETID_BtAudio = new Guid("7FA06C40-B8F6-4C7E-8556-E8C33A12E54D");
+        private const uint KSPROPERTY_ONESHOT_RECONNECT = 0;
+        private const uint KSPROPERTY_TYPE_GET = 1;
+        private const int DEVICE_STATE_ACTIVE = 1;
+        private const int DEVICE_STATEMASK_ALL = 0xF;
+
+        /// <summary>Render endpoints (any state) whose name contains nameKey, best stereo match first.</summary>
+        private static List<KeyValuePair<IMMDevice, string>> FindRenderEndpoints(IMMDeviceEnumerator enumerator, string nameKey, int stateMask)
+        {
+            var found = new List<KeyValuePair<IMMDevice, string>>();
+            if (string.IsNullOrEmpty(nameKey)) return found;
+            IMMDeviceCollection coll;
+            if (enumerator.EnumAudioEndpoints(0 /* eRender */, stateMask, out coll) != 0 || coll == null) return found;
+            uint count;
+            if (coll.GetCount(out count) != 0) return found;
+            for (uint i = 0; i < count; i++)
+            {
+                IMMDevice item;
+                if (coll.Item(i, out item) != 0 || item == null) continue;
+                string name = GetFriendlyName(item);
+                if (NormalizeName(name).IndexOf(NormalizeName(nameKey), StringComparison.OrdinalIgnoreCase) >= 0)
+                    found.Add(new KeyValuePair<IMMDevice, string>(item, name));
+            }
+            found.Sort((a, b) => OutputScore(b.Value).CompareTo(OutputScore(a.Value)));
+            return found;
+        }
+
+        /// <summary>Bluetooth and audio names may use different apostrophes ("Lucas's" / "Lucas’s").</summary>
+        private static string NormalizeName(string s)
+        {
+            return (s ?? "").Replace('’', '\'').Replace('‘', '\'').Replace(' ', ' ').Trim();
+        }
+
+        /// <summary>Prefers the stereo (A2DP) endpoint over the hands-free (HFP) one.</summary>
+        private static int OutputScore(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            int score = 0;
+            if (n.Contains("stereo") || n.Contains("stéréo")) score += 2;
+            if (n.Contains("hands-free") || n.Contains("hands free") || n.Contains("handsfree") ||
+                n.Contains("mains libres") || n.Contains("mains-libres") || n.Contains("ag audio")) score -= 3;
+            return score;
+        }
+
+        /// <summary>Asks the Bluetooth audio driver of every matching endpoint to reconnect. Returns how many accepted.</summary>
+        public static int RequestBluetoothReconnect(string nameKey)
+        {
+            int accepted = 0;
+            try
+            {
+                var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                Guid iidTopology = typeof(IDeviceTopology).GUID;
+                Guid iidKs = typeof(IKsControl).GUID;
+                var seenFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var ep in FindRenderEndpoints(enumerator, nameKey, DEVICE_STATEMASK_ALL))
+                {
+                    try
+                    {
+                        object topoObj;
+                        if (ep.Key.Activate(ref iidTopology, 0x17 /* CLSCTX_ALL */, IntPtr.Zero, out topoObj) != 0 || topoObj == null) continue;
+                        var topology = (IDeviceTopology)topoObj;
+                        IConnector connector;
+                        if (topology.GetConnector(0, out connector) != 0 || connector == null) continue;
+                        string filterId;
+                        if (connector.GetDeviceIdConnectedTo(out filterId) != 0 || string.IsNullOrEmpty(filterId)) continue;
+                        if (!seenFilters.Add(filterId)) continue;
+                        IMMDevice filterDev;
+                        if (enumerator.GetDevice(filterId, out filterDev) != 0 || filterDev == null) continue;
+                        object ksObj;
+                        if (filterDev.Activate(ref iidKs, 0x17, IntPtr.Zero, out ksObj) != 0 || ksObj == null) continue;
+                        var ks = (IKsControl)ksObj;
+                        var prop = new KSPROPERTY { Set = KSPROPSETID_BtAudio, Id = KSPROPERTY_ONESHOT_RECONNECT, Flags = KSPROPERTY_TYPE_GET };
+                        uint returned;
+                        int hr = ks.KsProperty(ref prop, (uint)Marshal.SizeOf(typeof(KSPROPERTY)), IntPtr.Zero, 0, out returned);
+                        if (hr >= 0) accepted++;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return accepted;
+        }
+
+        /// <summary>Active render endpoint matching nameKey (stereo first), or null.</summary>
+        public static Dictionary<string, object> FindActiveOutput(string nameKey)
+        {
+            try
+            {
+                var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                foreach (var ep in FindRenderEndpoints(enumerator, nameKey, DEVICE_STATE_ACTIVE))
+                {
+                    string id;
+                    if (ep.Key.GetId(out id) == 0 && !string.IsNullOrEmpty(id))
+                        return new Dictionary<string, object> { { "id", id }, { "name", ep.Value } };
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Lists matching render endpoints in every state, without changing anything (diagnostics).</summary>
+        public static List<Dictionary<string, object>> DescribeBluetoothOutputs(string nameKey)
+        {
+            var list = new List<Dictionary<string, object>>();
+            try
+            {
+                var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                Guid iidTopology = typeof(IDeviceTopology).GUID;
+                Guid iidKs = typeof(IKsControl).GUID;
+                foreach (var ep in FindRenderEndpoints(enumerator, nameKey, DEVICE_STATEMASK_ALL))
+                {
+                    int state;
+                    ep.Key.GetState(out state);
+                    bool ksReachable = false;
+                    try
+                    {
+                        object topoObj;
+                        IConnector connector;
+                        string filterId;
+                        IMMDevice filterDev;
+                        object ksObj;
+                        ksReachable =
+                            ep.Key.Activate(ref iidTopology, 0x17, IntPtr.Zero, out topoObj) == 0 && topoObj != null &&
+                            ((IDeviceTopology)topoObj).GetConnector(0, out connector) == 0 && connector != null &&
+                            connector.GetDeviceIdConnectedTo(out filterId) == 0 && !string.IsNullOrEmpty(filterId) &&
+                            enumerator.GetDevice(filterId, out filterDev) == 0 && filterDev != null &&
+                            filterDev.Activate(ref iidKs, 0x17, IntPtr.Zero, out ksObj) == 0 && ksObj is IKsControl;
+                    }
+                    catch { }
+                    list.Add(new Dictionary<string, object>
+                    {
+                        { "name", ep.Value },
+                        { "state", state },
+                        { "score", OutputScore(ep.Value) },
+                        { "ksReachable", ksReachable }
+                    });
+                }
+            }
+            catch { }
+            return list;
         }
 
         public static Dictionary<string, object> CycleDefaultDevice(int dataFlow)

@@ -351,6 +351,8 @@ export type WheelAction =
       operation?: "connect" | "disconnect" | "toggle";
       deviceId?: string;
       deviceName?: string;
+      /** After connecting, make the device's stereo output the default one (default: true). */
+      setAsOutput?: boolean;
     }
   | { type: "sub_wheel"; slices: WheelSlice[] }
   | { type: "system_passthrough" };

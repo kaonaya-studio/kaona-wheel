@@ -612,7 +612,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                         },
                         {
                           label: dev.name.slice(0, 18),
-                          subtitle: "Bluetooth Direct",
+                          subtitle: "Connexion + sortie audio",
                           icon: /headphone|casque|headset|airpod|buds/i.test(dev.name)
                             ? "Headphones"
                             : "Bluetooth",
@@ -1051,7 +1051,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                             },
                             {
                               label: dev.name.slice(0, 18),
-                              subtitle: "Bluetooth Direct",
+                              subtitle: "Connexion + sortie audio",
                               icon: /headphone|casque|headset|airpods|buds|wh-|qc/i.test(dev.name)
                                 ? "Headphones"
                                 : "Bluetooth",
@@ -1095,6 +1095,8 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                           wheelBridge.connectBluetoothDevice({
                             deviceName: slice.action.type === "bluetooth_device" ? slice.action.deviceName : "",
                             deviceId: slice.action.type === "bluetooth_device" ? slice.action.deviceId : undefined,
+                            setAsOutput:
+                              slice.action.type === "bluetooth_device" ? slice.action.setAsOutput !== false : true,
                           })
                         }
                         className="px-2 py-0.5 rounded text-[10.5px] bg-[var(--k-panel-2)] hover:bg-[var(--k-accent)] hover:text-black text-[var(--k-fg)] transition cursor-pointer"
@@ -1114,12 +1116,35 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                             operation: "connect",
                             deviceName: val,
                             deviceId: slice.action.type === "bluetooth_device" ? slice.action.deviceId : undefined,
+                            setAsOutput:
+                              slice.action.type === "bluetooth_device" ? slice.action.setAsOutput : undefined,
                           },
                         });
                       }}
                       placeholder="Ex: Casque Bluetooth, Enceinte..."
                       className="w-full h-8 px-3 rounded-lg bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] focus:outline-none"
                     />
+                    <label className="flex items-start gap-2 text-[11px] text-[var(--k-fg)] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 cursor-pointer"
+                        checked={slice.action.setAsOutput !== false}
+                        onChange={(e) => {
+                          if (slice.action.type !== "bluetooth_device") return;
+                          onChange({
+                            ...slice,
+                            action: { ...slice.action, setAsOutput: e.target.checked },
+                          });
+                        }}
+                      />
+                      <span>
+                        Utiliser comme sortie audio une fois connecté
+                        <span className="block text-[10.5px] text-[var(--k-dim)]">
+                          Un seul geste : connexion du casque, puis bascule du son dessus (sortie stéréo, pas
+                          « mains libres »).
+                        </span>
+                      </span>
+                    </label>
                   </div>
                 )}
 

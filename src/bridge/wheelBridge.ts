@@ -203,7 +203,12 @@ interface KaonaWheelAPI {
   syncKaonaCloudNow: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   grantKaonaSyncConsent: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   listBluetoothDevices: () => Promise<BluetoothDeviceInfo[]>;
-  connectBluetoothDevice: (payload: { deviceId?: string; deviceName?: string }) => Promise<{ ok: boolean; deviceName?: string }>;
+  connectBluetoothDevice: (payload: { deviceId?: string; deviceName?: string; setAsOutput?: boolean }) => Promise<{
+    ok: boolean;
+    deviceName?: string;
+    outputName?: string;
+    status?: string;
+  }>;
   onEvent: <T = unknown>(channel: string, listener: (payload: T) => void) => () => void;
 }
 
