@@ -1362,13 +1362,14 @@ async function main() {
     }
 
     const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const clipboardMgrSrc = fs.readFileSync(path.join(root, "electron", "clipboard-manager.cjs"), "utf8");
     const lanShareSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8");
     const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
     const instSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
     assert.ok(syncSrc.includes("if (!IS_PRODUCTION_API) return false;"), "Aucune session d'une autre app envoyée à un serveur non officiel");
     assert.ok(syncSrc.includes("if (!syncMeta.consentAt) {"), "Pas de synchronisation sans consentement");
-    assert.ok(mainSrc.includes("localSecrets.writeSealedJsonFile(getClipboardPath()"), "Historique du presse-papiers chiffré");
-    assert.ok(mainSrc.includes("CLIPBOARD_RETENTION_MS"), "Durée de vie de l'historique");
+    assert.ok(clipboardMgrSrc.includes("localSecrets.writeSealedJsonFile(getClipboardPath()"), "Historique du presse-papiers chiffré");
+    assert.ok(clipboardMgrSrc.includes("CLIPBOARD_RETENTION_MS"), "Durée de vie de l'historique");
     assert.ok(mainSrc.includes("await isProcessElevated()"), "Lancements refusés en mode Administrateur");
     assert.ok(mainSrc.includes("WINDOWS_ELEVATED_RELAUNCH_COMMAND") && !mainSrc.includes("process.execPath.replace(/'/g"), "Relancement Administrateur sans chemin dans la commande");
     assert.ok(lanShareSrc.includes("srv.listen(0, host,") && !lanShareSrc.includes('srv.listen(0, "0.0.0.0"'), "Partage LAN lié à l'adresse LAN seulement");
@@ -1551,6 +1552,43 @@ async function main() {
     assert.equal(badShaRes.ok, false);
 
     logPass("Mises à jour OTA (electron/updater.cjs) : payload appInfo, blocage hôte non autorisé et SHA-256 obligatoire validés");
+  }
+
+  // 4g. Clipboard manager (electron/clipboard-manager.cjs)
+  {
+    const { dropExpiredClipboardItems, createClipboardStore, CLIPBOARD_RETENTION_MS } = require("../electron/clipboard-manager.cjs");
+    const now = Date.now();
+    const kept = dropExpiredClipboardItems(
+      [
+        { id: "1", text: "recent", copiedAt: new Date(now - 60_000).toISOString(), pinned: false },
+        { id: "2", text: "expired", copiedAt: new Date(now - CLIPBOARD_RETENTION_MS - 60_000).toISOString(), pinned: false },
+        { id: "3", text: "pinned-old", copiedAt: new Date(now - CLIPBOARD_RETENTION_MS * 3).toISOString(), pinned: true },
+      ],
+      now
+    );
+    assert.deepEqual(
+      kept.map((x: { id: string }) => x.id),
+      ["1", "3"],
+      "Rétention 24h : seuls les récents et les épinglés sont conservés"
+    );
+
+    let writes = 0;
+    const store = createClipboardStore({
+      getClipboardPath: () => path.join(root, "tmp-unused.json"),
+      localSecrets: {
+        writeSealedJsonFile: () => {
+          writes += 1;
+        },
+      },
+      safeStorage: null,
+      nativeImage: null,
+    });
+    store.persistClipboardHistory([{ id: "1" }], false);
+    assert.equal(writes, 0, "Aucune écriture avant clipboardHistoryLoaded");
+    store.persistClipboardHistory([{ id: "1" }], true);
+    assert.equal(writes, 1, "Écriture autorisée après chargement");
+
+    logPass("Gestionnaire presse-papiers (electron/clipboard-manager.cjs) : rétention 24h et garde-fou pré-chargement validés");
   }
 
   // 5. Live test of native/wheel-hook.exe

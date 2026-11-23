@@ -27,6 +27,7 @@ const { DEFAULT_CONFIG } = require("./default-config.cjs");
 const configGuard = require("./config-guard.cjs");
 const localSecrets = require("./local-secrets.cjs");
 const { createClipboardApi } = require("./clipboard-async.cjs");
+const { createClipboardStore, dropExpiredClipboardItems } = require("./clipboard-manager.cjs");
 const { createLanShareService } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
@@ -819,63 +820,32 @@ async function confirmImportOfSensitive(items, summaryLine) {
   return res.response === 2 ? "trust" : res.response === 1 ? "ask" : "cancel";
 }
 
-// Unpinned clipboard entries are forgotten after this long; pinned ones stay.
-const CLIPBOARD_RETENTION_MS = 24 * 60 * 60 * 1000;
-
-function dropExpiredClipboardItems(items) {
-  const cutoff = Date.now() - CLIPBOARD_RETENTION_MS;
-  return items.filter((it) => {
-    if (!it || typeof it !== "object") return false;
-    if (it.pinned) return true;
-    const at = Date.parse(it.copiedAt || "");
-    return Number.isFinite(at) && at >= cutoff;
-  });
-}
-
 // The history is decrypted asynchronously at startup. Until it is loaded,
 // nothing may be written to its file, or the saved history would be replaced
 // by an empty or partial list.
 let clipboardHistoryLoaded = false;
 
-async function loadClipboardHistory() {
-  // Encrypted with safeStorage when available (see local-secrets.cjs); a
-  // legacy clear-text file is read once and rewritten encrypted.
-  const read = await localSecrets.readSealedJsonFile(getClipboardPath(), safeStorage);
-  if (!read || !Array.isArray(read.value)) return { items: [], rewrite: false };
-  const items = dropExpiredClipboardItems(read.value.slice(0, 60));
-  return { items, rewrite: read.needsRewrite || items.length !== read.value.length };
+const clipboardStore = createClipboardStore({
+  getClipboardPath,
+  localSecrets,
+  safeStorage,
+  nativeImage,
+});
+
+function loadClipboardHistory() {
+  return clipboardStore.loadClipboardHistory();
 }
 
 function persistClipboardHistory() {
-  if (!clipboardHistoryLoaded) return;
-  try {
-    localSecrets.writeSealedJsonFile(getClipboardPath(), clipboardItems.slice(0, 60), safeStorage);
-  } catch {}
+  return clipboardStore.persistClipboardHistory(clipboardItems, clipboardHistoryLoaded);
 }
 
-/** Full-resolution clipboard images are stored encrypted too (sealed bytes, .png name kept). */
-async function readClipboardImageFile(imagePath) {
-  try {
-    const bytes = await localSecrets.openBytes(fs.readFileSync(imagePath), safeStorage);
-    if (!bytes) return null;
-    const img = nativeImage.createFromBuffer(bytes);
-    return img && !img.isEmpty() ? img : null;
-  } catch {
-    return null;
-  }
+function readClipboardImageFile(imagePath) {
+  return clipboardStore.readClipboardImageFile(imagePath);
 }
 
-async function sealLegacyClipboardImages() {
-  if (!(await localSecrets.canEncrypt(safeStorage))) return;
-  for (const it of clipboardItems) {
-    if (!it || !it.imagePath) continue;
-    try {
-      const raw = fs.readFileSync(it.imagePath);
-      if (!localSecrets.isSealedBytes(raw)) {
-        fs.writeFileSync(it.imagePath, await localSecrets.sealBytes(raw, safeStorage), { mode: 0o600 });
-      }
-    } catch {}
-  }
+function sealLegacyClipboardImages() {
+  return clipboardStore.sealLegacyClipboardImages(clipboardItems);
 }
 
 // ─── Perceptual sRGB -> Oklab -> OKLCH Color Math ────────────────────────────
