@@ -832,29 +832,31 @@ function dropExpiredClipboardItems(items) {
   });
 }
 
-function loadClipboardHistory() {
+// The history is decrypted asynchronously at startup. Until it is loaded,
+// nothing may be written to its file, or the saved history would be replaced
+// by an empty or partial list.
+let clipboardHistoryLoaded = false;
+
+async function loadClipboardHistory() {
   // Encrypted with safeStorage when available (see local-secrets.cjs); a
   // legacy clear-text file is read once and rewritten encrypted.
-  const read = localSecrets.readSealedJsonFile(getClipboardPath(), safeStorage);
-  if (!read || !Array.isArray(read.value)) return [];
+  const read = await localSecrets.readSealedJsonFile(getClipboardPath(), safeStorage);
+  if (!read || !Array.isArray(read.value)) return { items: [], rewrite: false };
   const items = dropExpiredClipboardItems(read.value.slice(0, 60));
-  if (!read.sealed || items.length !== read.value.length) {
-    clipboardItems = items;
-    persistClipboardHistory();
-  }
-  return items;
+  return { items, rewrite: read.needsRewrite || items.length !== read.value.length };
 }
 
 function persistClipboardHistory() {
+  if (!clipboardHistoryLoaded) return;
   try {
     localSecrets.writeSealedJsonFile(getClipboardPath(), clipboardItems.slice(0, 60), safeStorage);
   } catch {}
 }
 
 /** Full-resolution clipboard images are stored encrypted too (sealed bytes, .png name kept). */
-function readClipboardImageFile(imagePath) {
+async function readClipboardImageFile(imagePath) {
   try {
-    const bytes = localSecrets.openBytes(fs.readFileSync(imagePath), safeStorage);
+    const bytes = await localSecrets.openBytes(fs.readFileSync(imagePath), safeStorage);
     if (!bytes) return null;
     const img = nativeImage.createFromBuffer(bytes);
     return img && !img.isEmpty() ? img : null;
@@ -863,14 +865,14 @@ function readClipboardImageFile(imagePath) {
   }
 }
 
-function sealLegacyClipboardImages() {
-  if (!localSecrets.canEncrypt(safeStorage)) return;
+async function sealLegacyClipboardImages() {
+  if (!(await localSecrets.canEncrypt(safeStorage))) return;
   for (const it of clipboardItems) {
     if (!it || !it.imagePath) continue;
     try {
       const raw = fs.readFileSync(it.imagePath);
-      if (localSecrets.openBytes(raw, safeStorage) === raw) {
-        fs.writeFileSync(it.imagePath, localSecrets.sealBytes(raw, safeStorage), { mode: 0o600 });
+      if (!localSecrets.isSealedBytes(raw)) {
+        fs.writeFileSync(it.imagePath, await localSecrets.sealBytes(raw, safeStorage), { mode: 0o600 });
       }
     } catch {}
   }
@@ -4349,6 +4351,8 @@ function hasConfidentialElectronFormats(formats) {
 const isLikelySecretText = configGuard.isLikelySecretText;
 
 function pruneOrphanClipboardImages() {
+  // Before the history is loaded every image would look orphaned.
+  if (!clipboardHistoryLoaded) return;
   try {
     const dir = getClipboardImagesDir();
     if (!fs.existsSync(dir)) return;
@@ -4418,7 +4422,7 @@ async function captureClipboardSnapshotNow(daemonConfidential = false, ownerExe 
           let fullImgPath = "";
           try {
             fullImgPath = path.join(getClipboardImagesDir(), `${clipId}.png`);
-            fs.writeFileSync(fullImgPath, localSecrets.sealBytes(img.toPNG(), safeStorage), { mode: 0o600 });
+            fs.writeFileSync(fullImgPath, await localSecrets.sealBytes(img.toPNG(), safeStorage), { mode: 0o600 });
           } catch {
             fullImgPath = "";
           }
@@ -4464,9 +4468,20 @@ async function captureClipboardSnapshotNow(daemonConfidential = false, ownerExe 
 }
 
 function startClipboardWatcher() {
-  clipboardItems = loadClipboardHistory();
-  pruneOrphanClipboardImages();
-  sealLegacyClipboardImages();
+  // Every clipboard capture is chained after this load, so a copy made during
+  // startup is added to the saved history instead of replacing it. Orphan
+  // images are pruned only once the history is known.
+  clipboardCaptureChain = clipboardCaptureChain
+    .then(async () => {
+      const { items, rewrite } = await loadClipboardHistory();
+      clipboardItems = items;
+      clipboardHistoryLoaded = true;
+      if (rewrite) persistClipboardHistory();
+      pruneOrphanClipboardImages();
+      broadcast("clipboard:updated", clipboardItems);
+      await sealLegacyClipboardImages();
+    })
+    .catch(() => {});
   refreshClipboardTextCache(false).catch(() => {});
   // Retention sweep for long-running sessions.
   setInterval(() => {
@@ -5934,7 +5949,7 @@ function registerIpcHandlers() {
     if (item.kind === "image") {
       let fullImg = null;
       if (item.imagePath && fs.existsSync(item.imagePath)) {
-        const diskImg = readClipboardImageFile(item.imagePath);
+        const diskImg = await readClipboardImageFile(item.imagePath);
         if (diskImg) fullImg = diskImg;
       }
       if (!fullImg && item.imageDataUrl) {
@@ -7799,7 +7814,19 @@ app.whenReady().then(() => {
   }
 });
 
-app.on("before-quit", () => {
+// Encrypted writes are asynchronous: quitting waits (at most 3 s) for the
+// session and clipboard history still being written.
+let pendingWritesFlushed = false;
+
+app.on("before-quit", (event) => {
+  if (!pendingWritesFlushed && localSecrets.hasPendingWrites()) {
+    event.preventDefault();
+    pendingWritesFlushed = true;
+    isQuitting = true;
+    Promise.race([localSecrets.flushPendingWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => app.quit());
+    return;
+  }
+  pendingWritesFlushed = true;
   isQuitting = true;
   closeShelfWindow();
   if (clipboardTimer) clearInterval(clipboardTimer);

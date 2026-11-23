@@ -1274,14 +1274,49 @@ async function main() {
       decryptString: (b: Buffer) => Buffer.from(b.toString("utf8").split("").reverse().join(""), "base64").toString("utf8"),
     };
     const session = { token: "tok_1234567890abcdef", user: { id: "u" } };
-    const sealed = secrets.sealJson(session, fakeSafe);
+    const sealed = await secrets.sealJson(session, fakeSafe);
     assert.ok(!sealed.includes("tok_1234567890abcdef"), "Le jeton n'apparaît jamais en clair une fois chiffré");
-    assert.deepEqual(secrets.openJson(sealed, fakeSafe), { value: session, sealed: true });
-    assert.deepEqual(secrets.openJson(JSON.stringify(session), fakeSafe), { value: session, sealed: false }, "Ancien fichier en clair relu (migration)");
-    assert.equal(secrets.openJson(sealed, { isEncryptionAvailable: () => false }), null, "Fichier chiffré illisible sans la clé");
+    assert.deepEqual(await secrets.openJson(sealed, fakeSafe), { value: session, sealed: true, needsRewrite: false });
+    assert.deepEqual(await secrets.openJson(JSON.stringify(session), fakeSafe), { value: session, sealed: false, needsRewrite: true }, "Ancien fichier en clair relu (migration)");
+    assert.equal(await secrets.openJson(sealed, { isEncryptionAvailable: () => false }), null, "Fichier chiffré illisible sans la clé");
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
-    assert.ok(secrets.openBytes(secrets.sealBytes(png, fakeSafe), fakeSafe).equals(png));
-    assert.equal(secrets.openBytes(png, fakeSafe), png, "Ancienne image PNG en clair relue");
+    assert.ok((await secrets.openBytes(await secrets.sealBytes(png, fakeSafe), fakeSafe)).equals(png));
+    assert.equal(await secrets.openBytes(png, fakeSafe), png, "Ancienne image PNG en clair relue");
+
+    // Async API (Electron 45): preferred over the deprecated sync calls, reads
+    // data written by them, and reports a key rotation.
+    const syncCalls: string[] = [];
+    const asyncSafe = {
+      isEncryptionAvailable: () => (syncCalls.push("isEncryptionAvailable"), true),
+      encryptString: (s: string) => (syncCalls.push("encryptString"), fakeSafe.encryptString(s)),
+      decryptString: (b: Buffer) => (syncCalls.push("decryptString"), fakeSafe.decryptString(b)),
+      isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (s: string) => fakeSafe.encryptString(s),
+      decryptStringAsync: async (b: Buffer) => ({ result: fakeSafe.decryptString(b), shouldReEncrypt: true }),
+    };
+    const sealedAsync = await secrets.sealJson(session, asyncSafe);
+    assert.equal(sealedAsync, sealed, "Même format sur disque qu'avant la migration");
+    assert.deepEqual(await secrets.openJson(sealed, asyncSafe), { value: session, sealed: true, needsRewrite: true }, "Rotation de clé : réécriture demandée");
+    assert.ok((await secrets.openBytes(await secrets.sealBytes(png, asyncSafe), asyncSafe)).equals(png));
+    assert.deepEqual(syncCalls, [], "Aucun appel safeStorage synchrone (déprécié)");
+
+    // Queued writes: the last value wins, and a deletion is not undone by a late write.
+    const tmpSecrets = fs.mkdtempSync(path.join(os.tmpdir(), "kw-secrets-"));
+    try {
+      const f = path.join(tmpSecrets, "s.json");
+      secrets.writeSealedJsonFile(f, { n: 1 }, asyncSafe);
+      secrets.writeSealedJsonFile(f, { n: 2 }, asyncSafe);
+      assert.ok(secrets.hasPendingWrites());
+      await secrets.flushPendingWrites();
+      assert.deepEqual((await secrets.readSealedJsonFile(f, asyncSafe)).value, { n: 2 }, "Dernière valeur écrite");
+      secrets.writeSealedJsonFile(f, { n: 3 }, asyncSafe);
+      secrets.deleteSealedJsonFile(f);
+      await secrets.flushPendingWrites();
+      assert.equal(fs.existsSync(f), false, "Déconnexion : fichier de session supprimé malgré l'écriture en cours");
+      assert.equal(secrets.hasPendingWrites(), false);
+    } finally {
+      fs.rmSync(tmpSecrets, { recursive: true, force: true });
+    }
 
     // KAONA_API_URL: HTTPS, or HTTP on this machine only; anything else disables sync.
     assert.equal(sync.resolveApiBase(undefined), "https://kaona-api.lucasmoreau.fr");

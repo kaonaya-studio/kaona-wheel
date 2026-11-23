@@ -321,15 +321,16 @@ function createKaonaCloudSync({
   let periodicTimer = null;
   let activeDevicePairing = null; // { pollToken, code, expiresAt, interval }
 
-  function loadLocalFiles() {
+  async function loadLocalFiles() {
     try {
-      const read = localSecrets.readSealedJsonFile(sessionFile, safeStorage);
+      const read = await localSecrets.readSealedJsonFile(sessionFile, safeStorage);
       const parsed = read && read.value;
-      if (parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
+      // A sign-in completed while the file was being decrypted wins.
+      if (!session && parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
         if (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now()) {
           session = parsed;
-          // Legacy clear-text file: rewrite it encrypted.
-          if (!read.sealed && localSecrets.canEncrypt(safeStorage)) saveSessionFile();
+          // Legacy clear-text file, or key rotated: rewrite it encrypted.
+          if (read.needsRewrite && (await localSecrets.canEncrypt(safeStorage))) saveSessionFile();
         }
       }
     } catch {}
@@ -353,8 +354,9 @@ function createKaonaCloudSync({
   function saveSessionFile() {
     try {
       fs.mkdirSync(userDataDir, { recursive: true });
+      // Queued: a sign-out is never undone by an earlier write finishing late.
       if (!session) {
-        if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
+        localSecrets.deleteSealedJsonFile(sessionFile);
       } else {
         localSecrets.writeSealedJsonFile(sessionFile, session, safeStorage);
       }
@@ -936,7 +938,7 @@ function createKaonaCloudSync({
   }
 
   async function init() {
-    loadLocalFiles();
+    await loadLocalFiles();
     await discoverSuiteSessionIfMissing();
     emitState();
 
