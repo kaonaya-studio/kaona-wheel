@@ -90,10 +90,10 @@ function stampExeWithIcon(exePath, version, origFilename = "Kaona Wheel.exe") {
       "Kaona Wheel",
       "--set-version-string",
       "CompanyName",
-      "Kaona",
+      "Kaonaya",
       "--set-version-string",
       "LegalCopyright",
-      "Copyright © 2026 Lucas Moreau",
+      "Copyright © 2026 Kaonaya",
       "--set-version-string",
       "OriginalFilename",
       origFilename,
@@ -272,6 +272,14 @@ InstallDir "$LOCALAPPDATA\\Programs\\Kaona Wheel"
 InstallDirRegKey HKCU "Software\\Kaona Wheel" "Install_Dir"
 RequestExecutionLevel user
 
+VIProductVersion "${pkg.version}.0"
+VIAddVersionKey /LANG=0 "ProductName" "Kaona Wheel"
+VIAddVersionKey /LANG=0 "CompanyName" "Kaonaya"
+VIAddVersionKey /LANG=0 "LegalCopyright" "Copyright © 2026 Kaonaya"
+VIAddVersionKey /LANG=0 "FileDescription" "Kaona Wheel Setup"
+VIAddVersionKey /LANG=0 "FileVersion" "${pkg.version}"
+VIAddVersionKey /LANG=0 "ProductVersion" "${pkg.version}"
+
 !define MUI_ICON "${iconIco.replace(/\\/g, "\\\\")}"
 !define MUI_UNICON "${iconIco.replace(/\\/g, "\\\\")}"
 !define MUI_ABORTWARNING
@@ -355,13 +363,18 @@ Section "Kaona Wheel" SecMain
   FileClose $1
 
   WriteRegStr HKCU "Software\\Kaona Wheel" "Install_Dir" "$INSTDIR"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "DisplayName" "Kaona Wheel"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "DisplayIcon" "$INSTDIR\\Kaona Wheel.exe"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "DisplayVersion" "${pkg.version}"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "Publisher" "Lucas Moreau (Kaona)"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "UninstallString" '"$INSTDIR\\Uninstall Kaona Wheel.exe"'
-  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "NoModify" 1
-  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel" "NoRepair" 1
+  ; Legacy key (<= 2.5.7 used "Kaona Wheel" with a space): drop it so only one entry shows.
+  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel"
+  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "DisplayName" "Kaona Wheel"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "Publisher" "Kaonaya"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "DisplayIcon" "$INSTDIR\\Kaona Wheel.exe,0"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "DisplayVersion" "${pkg.version}"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "UninstallString" '"$INSTDIR\\Uninstall Kaona Wheel.exe"'
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "QuietUninstallString" '"$INSTDIR\\Uninstall Kaona Wheel.exe" /S'
+  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "NoModify" 1
+  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel" "NoRepair" 1
 
   WriteUninstaller "$INSTDIR\\Uninstall Kaona Wheel.exe"
 
@@ -383,6 +396,7 @@ Section "Uninstall"
 ${uninstallLines}
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "electron.app.Kaona Wheel"
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "Kaona Wheel"
+  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KaonaWheel"
   DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kaona Wheel"
   DeleteRegKey HKCU "Software\\Kaona Wheel"
 SectionEnd

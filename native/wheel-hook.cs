@@ -30,7 +30,8 @@ using Windows.Devices.Enumeration;
 [assembly: AssemblyTitle("Kaona Wheel")]
 [assembly: AssemblyDescription("Kaona Wheel")]
 [assembly: AssemblyProduct("Kaona Wheel")]
-[assembly: AssemblyCompany("Kaona")]
+[assembly: AssemblyCompany("Kaonaya")]
+[assembly: AssemblyCopyright("Copyright © 2026 Kaonaya")]
 [assembly: AssemblyVersion("2.5.7.0")]
 [assembly: AssemblyFileVersion("2.5.7.0")]
 
