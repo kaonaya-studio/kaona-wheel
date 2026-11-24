@@ -96,7 +96,7 @@ Priority: optional
 Architecture: ${DEB_ARCH}
 Depends: python3, python3-evdev, xdotool, wmctrl, pulseaudio-utils, playerctl, libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1
 Recommends: brightnessctl, xclip, wl-clipboard, x11-utils, zip, lsof, pavucontrol, imagemagick, grim, wtype, libayatana-appindicator3-1 | libappindicator3-1
-Maintainer: Lucas Moreau <contact@lucasmoreau.fr>
+Maintainer: Kaonaya <contact@lucasmoreau.fr>
 Description: Kaona Wheel — Menu radial, Pilote Logitech MX Master 3 HID++ & Studio de Macros
  Menu radial personnalisable ultra-rapide avec interception matérielle du bouton
  de pouce Logitech MX Master 3 (HID++ 2.0), contrôle DPI, switch audio PipeWire,
