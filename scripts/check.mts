@@ -1011,13 +1011,15 @@ async function main() {
       assert.ok(getDpiModeText(loc, "title").length > 0, `getDpiModeText(title) vide pour ${loc}`);
     }
 
+    // Overlay window options live in electron/window-options.cjs (D.5).
+    const overlayOptsSrc = fs.readFileSync(path.join(root, "electron", "window-options.cjs"), "utf8");
     // v2.5.5 Multi-Monitor WS_POPUP Overlay Integrity, Self-Healing Modifiers, Mouse DPI Modes & Global-Everywhere Profile Mode Verification
     assert.ok(
       mainCjsSrc.includes("ensureOverlayWindowOnDisplay") &&
         mainCjsSrc.includes("getLiveCursorDipPoint") &&
-        mainCjsSrc.includes("resizable: false") &&
-        mainCjsSrc.includes("movable: false") &&
-        mainCjsSrc.includes("enableLargerThanScreen: true") &&
+        overlayOptsSrc.includes("resizable: false") &&
+        overlayOptsSrc.includes("movable: false") &&
+        overlayOptsSrc.includes("enableLargerThanScreen: true") &&
         mainCjsSrc.includes("immediateHide") &&
         mainCjsSrc.includes("applyMouseDpiPreset") &&
         mainCjsSrc.includes("display-metrics-changed") &&
@@ -1259,7 +1261,8 @@ async function main() {
     assert.ok(!mainSrc.includes("customUrl") && !updaterSrc.includes("customUrl"), "L'URL de mise à jour ne vient jamais de la fenêtre");
     assert.ok(updaterSrc.includes("dlResult.sha256 !== expectedSha256"), "Empreinte SHA-256 obligatoire");
     assert.ok(!mainSrc.includes('appendSwitch("in-process-gpu")') && !mainSrc.includes('"NetworkServiceInProcess2")'));
-    assert.ok(mainSrc.includes('contents.on("will-navigate"') && mainSrc.includes("setWindowOpenHandler"));
+    assert.ok(mainSrc.includes("installNavigationGuards(app, isAppPageUrl)") && mainSrc.includes("installIpcSenderGuard(ipcMain, isAppPageUrl)"), "Verrouillage des fenêtres et de l'IPC branché dans main.cjs");
+    assert.ok(!mainSrc.includes("new BrowserWindow({"), "Toutes les fenêtres passent par window-options.cjs (webPreferences verrouillées)");
     logPass("Import & Cloud Sync validés (liste fermée, actions sensibles en attente d'approbation), OTA SHA-256 obligatoire, navigation verrouillée");
   }
 
@@ -1602,6 +1605,100 @@ async function main() {
     assert.equal(writes, 1, "Écriture autorisée après chargement");
 
     logPass("Gestionnaire presse-papiers (electron/clipboard-manager.cjs) : rétention 24h et garde-fou pré-chargement validés");
+  }
+
+  // 4i. Window and IPC lock-down (electron/window-security.cjs, window-options.cjs)
+  {
+    const sec = require("../electron/window-security.cjs");
+    const opts = require("../electron/window-options.cjs");
+    const indexHtml = path.join(root, "dist", "index.html");
+    const prodMatch = sec.createAppPageMatcher({ isDev: false, devOrigin: "http://127.0.0.1:5189", indexHtmlPath: indexHtml });
+    const { pathToFileURL } = await import("node:url");
+    const appUrl = pathToFileURL(indexHtml).href + "?window=studio";
+    assert.equal(prodMatch(appUrl), true, "Page de l'app reconnue");
+    for (const bad of ["https://evil.example/", "file:///C:/Windows/win.ini", pathToFileURL(path.join(root, "dist", "other.html")).href, "http://127.0.0.1:5189/", "", "javascript:alert(1)"]) {
+      assert.equal(prodMatch(bad), false, "Refusé : " + bad);
+    }
+    const devMatch = sec.createAppPageMatcher({ isDev: true, devOrigin: "http://127.0.0.1:5189", indexHtmlPath: indexHtml });
+    assert.equal(devMatch("http://127.0.0.1:5189/?window=overlay"), true);
+    assert.equal(devMatch("http://127.0.0.1:5190/"), false);
+
+    // Navigation guards on a fake app / webContents.
+    const appHandlers: Record<string, Function> = {};
+    sec.installNavigationGuards({ on: (ev: string, fn: Function) => (appHandlers[ev] = fn) }, prodMatch);
+    const wc: Record<string, Function> = {};
+    let openHandler: Function | null = null;
+    appHandlers["web-contents-created"]({}, {
+      on: (ev: string, fn: Function) => (wc[ev] = fn),
+      setWindowOpenHandler: (fn: Function) => (openHandler = fn),
+    });
+    const nav = (ev: string, url?: string) => {
+      let prevented = false;
+      wc[ev]({ preventDefault: () => (prevented = true) }, url);
+      return prevented;
+    };
+    assert.equal(nav("will-navigate", "https://evil.example/"), true, "Navigation externe bloquée");
+    assert.equal(nav("will-navigate", appUrl), false, "Navigation vers l'app autorisée");
+    assert.equal(nav("will-redirect", "https://evil.example/"), true, "Redirection externe bloquée");
+    assert.equal(nav("will-attach-webview"), true, "Webview refusée");
+    assert.deepEqual(openHandler!(), { action: "deny" }, "Nouvelles fenêtres refusées");
+
+    // IPC sender guard on a fake ipcMain.
+    const registered: Record<string, Function> = {};
+    const fakeIpc: any = {
+      handle: (ch: string, fn: Function) => (registered["handle:" + ch] = fn),
+      on: (ch: string, fn: Function) => (registered["on:" + ch] = fn),
+    };
+    const isTrusted = sec.installIpcSenderGuard(fakeIpc, prodMatch);
+    let calls = 0;
+    fakeIpc.handle("t:h", () => ++calls);
+    fakeIpc.on("t:o", () => ++calls);
+    const good = { senderFrame: { url: appUrl } };
+    const evil = { senderFrame: { url: "https://evil.example/" } };
+    assert.equal(registered["handle:t:h"](good), 1);
+    assert.throws(() => registered["handle:t:h"](evil), /Untrusted IPC sender/);
+    registered["on:t:o"](evil);
+    assert.equal(calls, 1, "Message d'un expéditeur étranger ignoré");
+    assert.equal(isTrusted({ sender: { getURL: () => appUrl } }), true, "Repli sur sender.getURL()");
+    assert.equal(isTrusted({}), false);
+
+    // webPreferences cannot be relaxed, on every window.
+    const p = sec.secureWebPreferences("/x/preload.cjs", { nodeIntegration: true, sandbox: false, contextIsolation: false, webviewTag: true, spellcheck: false });
+    assert.deepEqual(
+      { ...p },
+      { spellcheck: false, preload: "/x/preload.cjs", contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false }
+    );
+    const wins = [
+      opts.overlayWindowOptions({ x: 0, y: 0, width: 800, height: 600 }, "/p.cjs"),
+      opts.studioWindowOptions({ platform: "win32", iconPath: "i.ico", preloadPath: "/p.cjs" }),
+      opts.studioWindowOptions({ platform: "darwin", iconPath: "i.png", preloadPath: "/p.cjs" }),
+      opts.shelfWindowOptions({ x: 1, y: 2, width: 3, height: 4 }, "/p.cjs"),
+    ];
+    for (const w of wins) {
+      assert.equal(w.webPreferences.sandbox, true);
+      assert.equal(w.webPreferences.contextIsolation, true);
+      assert.equal(w.webPreferences.nodeIntegration, false);
+      assert.equal(w.webPreferences.preload, "/p.cjs");
+    }
+    assert.equal(wins[0].webPreferences.backgroundThrottling, false, "Overlay toujours réactif");
+    assert.equal(wins[0].focusable, false, "Overlay ne vole pas le focus");
+    assert.equal(wins[1].frame, false, "Studio sans cadre sous Windows");
+    assert.equal(wins[2].titleBarStyle, "hiddenInset", "Studio : feux tricolores macOS");
+
+    // Icon: .ico on Windows, PNG elsewhere, packaged copy first.
+    const exists = (set: string[]) => ({ existsSync: (f: string) => set.includes(f) });
+    const res = path.join("R", "app.asar.unpacked", "build");
+    assert.equal(opts.getWindowIconPath({ resourcesPath: "R", rootDir: "S", moduleDir: "M", platform: "win32", fs: exists([path.join(res, "icon.ico"), path.join("S", "build", "icon.ico")]) }), path.join(res, "icon.ico"));
+    assert.equal(opts.getWindowIconPath({ resourcesPath: "R", rootDir: "S", moduleDir: "M", platform: "linux", fs: exists([path.join(res, "icon.ico"), path.join("S", "build", "icon.png")]) }), path.join("S", "build", "icon.png"));
+    assert.equal(opts.getWindowIconPath({ resourcesPath: "", rootDir: "S", moduleDir: "M", platform: "darwin", fs: exists([]) }), path.join("M", "icon.png"));
+
+    // Page loading.
+    const loads: unknown[] = [];
+    const fakeWin = { loadURL: (u: string) => loads.push(u), loadFile: (f: string, o: unknown) => loads.push([f, o]) };
+    opts.loadWindowView(fakeWin, "overlay", { isDev: true, devOrigin: "http://127.0.0.1:5189", indexHtmlPath: indexHtml });
+    opts.loadWindowView(fakeWin, "studio", { isDev: false, devOrigin: "http://127.0.0.1:5189", indexHtmlPath: indexHtml });
+    assert.deepEqual(loads, ["http://127.0.0.1:5189/?window=overlay", [indexHtml, { query: { window: "studio" } }]]);
+    logPass("Fenêtres (electron/window-security.cjs, window-options.cjs) : navigation, IPC, webPreferences verrouillées, icône, chargement");
   }
 
   // 4h. Approval store (electron/approval-store.cjs)

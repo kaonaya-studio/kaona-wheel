@@ -31,6 +31,8 @@ const { createClipboardStore, dropExpiredClipboardItems } = require("./clipboard
 const { createLanShareService } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
+const { createAppPageMatcher, installNavigationGuards, installIpcSenderGuard } = require("./window-security.cjs");
+const windowOptions = require("./window-options.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -73,56 +75,15 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const DEV_SERVER_ORIGIN = "http://127.0.0.1:5189";
 const APP_INDEX_HTML = path.join(ROOT_DIR, "dist", "index.html");
 
-/** True when `rawUrl` is this application's own page (dev server or dist/index.html). */
-function isAppPageUrl(rawUrl) {
-  try {
-    const parsed = new URL(String(rawUrl || ""));
-    if (isDev) return parsed.origin === DEV_SERVER_ORIGIN;
-    if (parsed.protocol !== "file:") return false;
-    const a = path.resolve(require("url").fileURLToPath(parsed));
-    const b = path.resolve(APP_INDEX_HTML);
-    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-  } catch {
-    return false;
-  }
-}
-
-// No window may leave the app's own page, open another window or embed a
-// webview: the preload API (executeAction, runMacro…) must never be reachable
-// from a foreign document.
-app.on("web-contents-created", (_event, contents) => {
-  contents.on("will-navigate", (event, url) => {
-    if (!isAppPageUrl(url)) event.preventDefault();
-  });
-  contents.on("will-redirect", (event, url) => {
-    if (!isAppPageUrl(url)) event.preventDefault();
-  });
-  contents.on("will-attach-webview", (event) => event.preventDefault());
-  contents.setWindowOpenHandler(() => ({ action: "deny" }));
-});
-
-// Second line of defence: every IPC handler refuses a caller that is not the
-// app's own page.
-function isTrustedIpcSender(event) {
-  try {
-    const frame = event.senderFrame;
-    return isAppPageUrl(frame ? frame.url : event.sender.getURL());
-  } catch {
-    return false;
-  }
-}
-const rawIpcHandle = ipcMain.handle.bind(ipcMain);
-const rawIpcOn = ipcMain.on.bind(ipcMain);
-ipcMain.handle = (channel, listener) =>
-  rawIpcHandle(channel, (event, ...args) => {
-    if (!isTrustedIpcSender(event)) throw new Error("Untrusted IPC sender");
-    return listener(event, ...args);
-  });
-ipcMain.on = (channel, listener) =>
-  rawIpcOn(channel, (event, ...args) => {
-    if (!isTrustedIpcSender(event)) return;
-    listener(event, ...args);
-  });
+// Lock-down of the windows and of IPC: see window-security.cjs.
+//  - no window may leave the app's own page, open another window or embed a
+//    webview: the preload API (executeAction, runMacro…) must never be
+//    reachable from a foreign document;
+//  - every IPC handler refuses a caller that is not the app's own page
+//    (ipcMain.handle / ipcMain.on are wrapped before any handler is registered).
+const isAppPageUrl = createAppPageMatcher({ isDev, devOrigin: DEV_SERVER_ORIGIN, indexHtmlPath: APP_INDEX_HTML });
+installNavigationGuards(app, isAppPageUrl);
+const isTrustedIpcSender = installIpcSenderGuard(ipcMain, isAppPageUrl);
 const APP_STARTED_AT = new Date().toISOString();
 const APP_STARTED_AT_MS = Date.now();
 const APP_BOOT_VERSION = (() => {
@@ -4279,63 +4240,20 @@ function pushClipboardEntry(entry) {
 
 // ─── Window Creation (Overlay + Studio + System Tray) ────────────────────────
 function getWindowIconPath() {
-  const unpackedBuild = path.join(process.resourcesPath || "", "app.asar.unpacked", "build");
-  const icoCandidates = [
-    path.join(unpackedBuild, "icon.ico"),
-    path.join(ROOT_DIR, "build", "icon.ico"),
-  ];
-  const pngCandidates = [
-    path.join(unpackedBuild, "icon.png"),
-    path.join(ROOT_DIR, "build", "icon.png"),
-    path.join(__dirname, "icon.png"),
-  ];
-  if (process.platform === "win32") {
-    const foundIco = icoCandidates.find((p) => p && fs.existsSync(p));
-    if (foundIco) return foundIco;
-  }
-  const foundPng = pngCandidates.find((p) => p && fs.existsSync(p));
-  return foundPng || path.join(__dirname, "icon.png");
+  return windowOptions.getWindowIconPath({ resourcesPath: process.resourcesPath, rootDir: ROOT_DIR, moduleDir: __dirname });
 }
 
 function loadWindowView(win, winMode) {
-  if (isDev) {
-    win.loadURL(`${DEV_SERVER_ORIGIN}/?window=${winMode}`);
-    return;
-  }
-  win.loadFile(APP_INDEX_HTML, { query: { window: winMode } });
+  windowOptions.loadWindowView(win, winMode, { isDev, devOrigin: DEV_SERVER_ORIGIN, indexHtmlPath: APP_INDEX_HTML });
 }
+
+const PRELOAD_PATH = path.join(__dirname, "preload.cjs");
 
 function createOverlayWindow() {
   const primary = screen.getPrimaryDisplay();
   liveState.overlayDisplayBounds = { ...primary.bounds };
 
-  overlayWindow = new BrowserWindow({
-    x: primary.bounds.x,
-    y: primary.bounds.y,
-    width: primary.bounds.width,
-    height: primary.bounds.height,
-    transparent: true,
-    frame: false,
-    resizable: false,
-    movable: false,
-    enableLargerThanScreen: true,
-    minimizable: false,
-    maximizable: false,
-    closable: false,
-    hasShadow: false,
-    skipTaskbar: true,
-    focusable: false,
-    alwaysOnTop: true,
-    show: false,
-    backgroundColor: "#00000000",
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-    },
-  });
+  overlayWindow = new BrowserWindow(windowOptions.overlayWindowOptions(primary.bounds, PRELOAD_PATH));
 
   overlayWindow.setAlwaysOnTop(true, "screen-saver", 1);
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -4360,26 +4278,9 @@ function createStudioWindow(initialTab = "wheel") {
     return;
   }
 
-  studioWindow = new BrowserWindow({
-    width: 1300,
-    height: 840,
-    minWidth: 1060,
-    minHeight: 680,
-    ...(process.platform === "darwin"
-      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
-      : { frame: false }),
-    minimizable: true,
-    maximizable: true,
-    backgroundColor: "#0b0c10",
-    icon: getWindowIconPath(),
-    show: true,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
+  studioWindow = new BrowserWindow(
+    windowOptions.studioWindowOptions({ iconPath: getWindowIconPath(), preloadPath: PRELOAD_PATH })
+  );
 
   loadWindowView(studioWindow, "studio");
 
@@ -4562,25 +4463,7 @@ function openOrUpdateShelfWindow({ autoShow = true } = {}) {
       broadcast("shelf:updated", payload);
       return payload;
     }
-    shelfWindow = new BrowserWindow({
-      ...targetBounds,
-      transparent: true,
-      frame: false,
-      resizable: false,
-      maximizable: false,
-      minimizable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      hasShadow: false,
-      show: false,
-      backgroundColor: "#00000000",
-      webPreferences: {
-        preload: path.join(__dirname, "preload.cjs"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    });
+    shelfWindow = new BrowserWindow(windowOptions.shelfWindowOptions(targetBounds, PRELOAD_PATH));
     shelfWindow.setAlwaysOnTop(true, "floating", 1);
     shelfWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     shelfWindow.on("closed", () => {
