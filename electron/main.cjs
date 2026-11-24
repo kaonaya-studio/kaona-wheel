@@ -33,6 +33,9 @@ const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
 const { createAppPageMatcher, installNavigationGuards, installIpcSenderGuard } = require("./window-security.cjs");
 const windowOptions = require("./window-options.cjs");
+const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
+const { registerAudioIpc } = require("./ipc/audio-ipc.cjs");
+const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -4951,26 +4954,38 @@ function setLaunchAtStartup(enabled) {
 
 // ─── IPC Handlers ────────────────────────────────────────────────────────────
 function registerIpcHandlers() {
-  ipcMain.handle("win:minimize", () => {
-    if (studioWindow && !studioWindow.isDestroyed()) studioWindow.minimize();
-  });
-  ipcMain.handle("win:toggleMaximize", () => {
-    if (!studioWindow || studioWindow.isDestroyed()) return false;
-    if (studioWindow.isMaximized()) studioWindow.unmaximize();
-    else studioWindow.maximize();
-    return studioWindow.isMaximized();
-  });
-  ipcMain.handle("win:close", () => {
-    if (currentConfig && currentConfig.settings && currentConfig.settings.closeBehavior === "quit") {
+  // Handlers grouped by domain (electron/ipc/*.cjs); ipcMain is already guarded.
+  registerWindowIpc(ipcMain, {
+    getStudioWindow: () => studioWindow,
+    shouldQuitOnClose: () => Boolean(currentConfig && currentConfig.settings && currentConfig.settings.closeBehavior === "quit"),
+    quitApp: () => {
       isQuitting = true;
       app.quit();
-      return;
-    }
-    if (studioWindow && !studioWindow.isDestroyed()) studioWindow.close();
+    },
   });
-  ipcMain.handle("win:isMaximized", () => {
-    return studioWindow && !studioWindow.isDestroyed() ? studioWindow.isMaximized() : false;
+  registerAudioIpc(ipcMain, { sendToDaemon, requestFromDaemon, liveState });
+  registerClipboardIpc(ipcMain, {
+    getItems: () => clipboardItems,
+    setItems: (items) => {
+      clipboardItems = items;
+    },
+    persist: () => persistClipboardHistory(),
+    pruneImages: () => pruneOrphanClipboardImages(),
+    broadcast,
+    readImageFile: (imagePath) => readClipboardImageFile(imagePath),
+    imageFromDataUrl: (dataUrl) => nativeImage.createFromDataURL(dataUrl),
+    fileExists: (f) => fs.existsSync(f),
+    clip,
+    suppressWatchUntil: (untilMs) => {
+      suppressClipboardWatchUntil = untilMs;
+    },
+    pasteToTarget: () => {
+      setOverlayClosedState();
+      maybeWarnUipiBlockedInput();
+      sendToDaemon({ cmd: "paste_to_target", hwnd: liveState.lastForeground.hwnd || 0 });
+    },
   });
+
   ipcMain.handle("studio:open", (_e, tab) => {
     setOverlayClosedState({ immediateHide: true });
     openOrFocusStudio(tab || "wheel");
@@ -5204,86 +5219,6 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("wheel:executeAction", (_e, action, context) => executeWheelAction(action, context));
-
-  ipcMain.on("audio:setVolume", (_e, volume) => {
-    const v = Math.max(0, Math.min(100, Math.round(volume)));
-    liveState.audio.volume = v;
-    sendToDaemon({ cmd: "set_volume", volume: v });
-  });
-
-  ipcMain.handle("audio:toggleMute", () => {
-    sendToDaemon({ cmd: "toggle_mute" });
-    return { ok: true };
-  });
-
-  ipcMain.handle("audio:toggleMicMute", () => {
-    sendToDaemon({ cmd: "toggle_mic_mute" });
-    return { ok: true };
-  });
-
-  ipcMain.handle("audio:listDevices", async () => {
-    const resp = await requestFromDaemon({ cmd: "list_audio_devices" }, 900);
-    if (resp && (Array.isArray(resp.outputs) || Array.isArray(resp.inputs))) {
-      liveState.audioDevices = {
-        outputs: resp.outputs || [],
-        inputs: resp.inputs || [],
-      };
-    }
-    return liveState.audioDevices;
-  });
-
-  ipcMain.handle("audio:setDevice", async (_e, payload) => {
-    const resp = await requestFromDaemon(
-      {
-        cmd: "set_audio_device",
-        deviceId: (payload && payload.deviceId) || "",
-        flow: (payload && payload.flow) || "render",
-      },
-      900
-    );
-    return { ok: !!(resp && resp.ok !== false) };
-  });
-
-  ipcMain.handle("audio:cycleDevice", async (_e, flow) => {
-    const resp = await requestFromDaemon(
-      {
-        cmd: "cycle_audio_device",
-        flow: flow === "capture" ? "capture" : "render",
-      },
-      900
-    );
-    const sw = resp && resp.switched;
-    return { ok: !!(sw && sw.ok !== false), name: sw && sw.name };
-  });
-
-  ipcMain.handle("audio:listSessions", async () => {
-    const resp = await requestFromDaemon({ cmd: "list_audio_sessions" }, 900);
-    if (resp && Array.isArray(resp.sessions)) {
-      liveState.audioSessions = resp.sessions;
-    }
-    return liveState.audioSessions;
-  });
-
-  ipcMain.handle("audio:setAppVolume", async (_e, payload = {}) => {
-    const pid = typeof payload.pid === "number" ? payload.pid : Number(liveState.lastForeground.pid) || 0;
-    const exeName = payload.exeName || String(liveState.lastForeground.exeName || "");
-    const resp = await requestFromDaemon(
-      {
-        cmd: "set_app_volume",
-        pid,
-        exeName,
-        ...(typeof payload.volume === "number" ? { volume: payload.volume } : {}),
-        ...(payload.toggleMute ? { toggleMute: true } : {}),
-        ...(typeof payload.delta === "number" ? { delta: payload.delta } : {}),
-      },
-      900
-    );
-    return {
-      ok: !!(resp && resp.ok !== false),
-      volume: resp ? resp.volume : undefined,
-      muted: resp ? resp.muted : undefined,
-    };
-  });
 
   ipcMain.on("wheel:jogStep", (_e, payload) => {
     if (!payload) return;
@@ -5564,63 +5499,6 @@ function registerIpcHandlers() {
 
   ipcMain.handle("kaona:listEcosystem", () => getKaonaEcosystemCatalog());
   ipcMain.handle("kaona:launchApp", (_e, appId) => launchKaonaEcosystemApp(appId));
-
-  ipcMain.handle("clipboard:list", () => clipboardItems);
-  ipcMain.handle("clipboard:paste", async (_e, id) => {
-    const item = clipboardItems.find((i) => i.id === id);
-    if (!item) return { ok: false };
-    suppressClipboardWatchUntil = Date.now() + 900;
-    if (item.kind === "image") {
-      let fullImg = null;
-      if (item.imagePath && fs.existsSync(item.imagePath)) {
-        const diskImg = await readClipboardImageFile(item.imagePath);
-        if (diskImg) fullImg = diskImg;
-      }
-      if (!fullImg && item.imageDataUrl) {
-        fullImg = nativeImage.createFromDataURL(item.imageDataUrl);
-      }
-      if (fullImg && !fullImg.isEmpty()) {
-        await clip.writeImage(fullImg);
-      }
-    } else if (item.text) {
-      await clip.writeText(item.text);
-    }
-    setOverlayClosedState();
-    maybeWarnUipiBlockedInput();
-    sendToDaemon({
-      cmd: "paste_to_target",
-      hwnd: liveState.lastForeground.hwnd || 0,
-    });
-    return { ok: true };
-  });
-
-  ipcMain.handle("clipboard:togglePin", (_e, id) => {
-    clipboardItems = clipboardItems.map((it) =>
-      it.id === id ? { ...it, pinned: !it.pinned } : it
-    );
-    const pinned = clipboardItems.filter((i) => i.pinned);
-    const unpinned = clipboardItems.filter((i) => !i.pinned);
-    clipboardItems = [...pinned, ...unpinned];
-    persistClipboardHistory();
-    broadcast("clipboard:updated", clipboardItems);
-    return clipboardItems;
-  });
-
-  ipcMain.handle("clipboard:delete", (_e, id) => {
-    clipboardItems = clipboardItems.filter((it) => it.id !== id);
-    persistClipboardHistory();
-    pruneOrphanClipboardImages();
-    broadcast("clipboard:updated", clipboardItems);
-    return clipboardItems;
-  });
-
-  ipcMain.handle("clipboard:clear", () => {
-    clipboardItems = clipboardItems.filter((it) => it.pinned);
-    persistClipboardHistory();
-    pruneOrphanClipboardImages();
-    broadcast("clipboard:updated", clipboardItems);
-    return clipboardItems;
-  });
 
   ipcMain.handle("scratchpad:save", (_e, content) => {
     currentConfig.scratchpad = {

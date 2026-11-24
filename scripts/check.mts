@@ -1701,6 +1701,121 @@ async function main() {
     logPass("Fenêtres (electron/window-security.cjs, window-options.cjs) : navigation, IPC, webPreferences verrouillées, icône, chargement");
   }
 
+  // 4j. IPC by domain (electron/ipc/*.cjs)
+  {
+    const makeIpc = () => {
+      const h: Record<string, Function> = {};
+      return { h, ipc: { handle: (ch: string, fn: Function) => (h[ch] = fn), on: (ch: string, fn: Function) => (h[ch] = fn) } };
+    };
+
+    // Window buttons.
+    {
+      const { registerWindowIpc } = require("../electron/ipc/window-ipc.cjs");
+      const { h, ipc } = makeIpc();
+      let maximized = false;
+      const log: string[] = [];
+      let win: any = {
+        isDestroyed: () => false,
+        isMaximized: () => maximized,
+        maximize: () => (maximized = true),
+        unmaximize: () => (maximized = false),
+        minimize: () => log.push("min"),
+        close: () => log.push("close"),
+      };
+      let quitOnClose = false;
+      registerWindowIpc(ipc, { getStudioWindow: () => win, shouldQuitOnClose: () => quitOnClose, quitApp: () => log.push("quit") });
+      assert.equal(h["win:toggleMaximize"](), true);
+      assert.equal(h["win:isMaximized"](), true);
+      assert.equal(h["win:toggleMaximize"](), false);
+      h["win:minimize"]();
+      h["win:close"]();
+      quitOnClose = true;
+      h["win:close"]();
+      assert.deepEqual(log, ["min", "close", "quit"], "Fermer : cache le Studio, ou quitte si choisi");
+      win = null;
+      assert.equal(h["win:isMaximized"](), false, "Sans Studio : rien ne plante");
+      assert.equal(h["win:toggleMaximize"](), false);
+    }
+
+    // Audio: values from the window are clamped before reaching the daemon.
+    {
+      const { registerAudioIpc } = require("../electron/ipc/audio-ipc.cjs");
+      const { h, ipc } = makeIpc();
+      const sent: any[] = [];
+      const requested: any[] = [];
+      const liveState: any = { audio: { volume: 50 }, audioDevices: { outputs: [], inputs: [] }, audioSessions: [], lastForeground: { pid: 42, exeName: "spotify.exe" } };
+      registerAudioIpc(ipc, {
+        sendToDaemon: (c: any) => sent.push(c),
+        requestFromDaemon: async (c: any) => {
+          requested.push(c);
+          if (c.cmd === "list_audio_devices") return { outputs: [{ id: "o1" }] };
+          if (c.cmd === "cycle_audio_device") return { switched: { ok: true, name: "Casque" } };
+          if (c.cmd === "set_app_volume") return { ok: true, volume: c.volume, muted: false };
+          return { ok: true };
+        },
+        liveState,
+      });
+      h["audio:setVolume"]({}, 250);
+      h["audio:setVolume"]({}, -3);
+      h["audio:setVolume"]({}, "abc");
+      assert.deepEqual(sent, [{ cmd: "set_volume", volume: 100 }, { cmd: "set_volume", volume: 0 }], "Volume borné, valeur invalide ignorée");
+      assert.equal(liveState.audio.volume, 0);
+      assert.deepEqual(await h["audio:listDevices"](), { outputs: [{ id: "o1" }], inputs: [] });
+      assert.deepEqual(await h["audio:cycleDevice"]({}, "nimporte"), { ok: true, name: "Casque" });
+      assert.equal(requested.at(-1).flow, "render", "Flux inconnu : sortie");
+      await h["audio:setDevice"]({}, { deviceId: "x".repeat(1000), flow: "capture" });
+      assert.equal(requested.at(-1).deviceId.length, 400);
+      assert.equal(requested.at(-1).flow, "capture");
+      const appVol = await h["audio:setAppVolume"]({}, { volume: 180, delta: 5000 });
+      assert.deepEqual(requested.at(-1), { cmd: "set_app_volume", pid: 42, exeName: "spotify.exe", volume: 100, delta: 100 }, "Application au premier plan par défaut, valeurs bornées");
+      assert.equal(appVol.ok, true);
+    }
+
+    // Clipboard: pin order, delete and clear keep pinned entries, paste writes then pastes.
+    {
+      const { registerClipboardIpc } = require("../electron/ipc/clipboard-ipc.cjs");
+      const { h, ipc } = makeIpc();
+      let items: any[] = [
+        { id: "a", kind: "text", text: "A" },
+        { id: "b", kind: "text", text: "B" },
+        { id: "c", kind: "image", imagePath: "/img/c.png", imageDataUrl: "data:image/png;base64,AA" },
+      ];
+      const events: string[] = [];
+      let suppressed = 0;
+      registerClipboardIpc(ipc, {
+        getItems: () => items,
+        setItems: (v: any[]) => (items = v),
+        persist: () => events.push("persist"),
+        pruneImages: () => events.push("prune"),
+        broadcast: (ch: string) => events.push(ch),
+        readImageFile: async () => null,
+        imageFromDataUrl: () => ({ isEmpty: () => false, tag: "fromDataUrl" }),
+        fileExists: () => true,
+        clip: {
+          writeText: async (t: string) => events.push("text:" + t),
+          writeImage: async (img: any) => events.push("image:" + img.tag),
+        },
+        suppressWatchUntil: (t: number) => (suppressed = t),
+        pasteToTarget: () => events.push("paste"),
+      });
+      assert.deepEqual(h["clipboard:togglePin"]({}, "b").map((i: any) => i.id), ["b", "a", "c"], "Épinglé en tête");
+      assert.deepEqual(events.splice(0), ["persist", "clipboard:updated"]);
+      assert.deepEqual(h["clipboard:delete"]({}, "a").map((i: any) => i.id), ["b", "c"]);
+      assert.deepEqual(events.splice(0), ["persist", "prune", "clipboard:updated"], "Suppression : images orphelines nettoyées");
+      assert.deepEqual(await h["clipboard:paste"]({}, "c"), { ok: true });
+      assert.deepEqual(events.splice(0), ["image:fromDataUrl", "paste"], "Image illisible sur disque : repli sur la miniature");
+      assert.ok(suppressed > Date.now(), "La copie faite par l'app n'est pas reprise par la surveillance");
+      assert.deepEqual(await h["clipboard:paste"]({}, "inconnu"), { ok: false });
+      assert.deepEqual(h["clipboard:clear"]().map((i: any) => i.id), ["b"], "Effacer garde les épinglés");
+      assert.equal(h["clipboard:list"](), items);
+    }
+    const mainIpcSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    for (const prefix of ['ipcMain.handle("win:', 'ipcMain.on("audio:', 'ipcMain.handle("audio:', 'ipcMain.handle("clipboard:']) {
+      assert.ok(!mainIpcSrc.includes(prefix), "Plus de copie dans main.cjs : " + prefix);
+    }
+    logPass("IPC par domaine (electron/ipc/window, audio, clipboard) : boutons de fenêtre, valeurs audio bornées, historique du presse-papiers");
+  }
+
   // 4h. Approval store (electron/approval-store.cjs)
   {
     const { createApprovalStore } = require("../electron/approval-store.cjs");
