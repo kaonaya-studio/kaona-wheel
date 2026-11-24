@@ -64,7 +64,9 @@ async function testNativeDaemon(exePath: string): Promise<void> {
     const timeout = setTimeout(() => {
       proc.kill();
       reject(new Error("Timeout lors du test de native/wheel-hook.exe"));
-    }, 6000);
+      // list_audio_sessions opens the session manager of the default output: on a
+      // Bluetooth headset this can take ~6 s, hence the margin.
+    }, 15000);
 
     const events: Record<string, any>[] = [];
     let buffer = "";
@@ -1589,6 +1591,77 @@ async function main() {
     assert.equal(writes, 1, "Écriture autorisée après chargement");
 
     logPass("Gestionnaire presse-papiers (electron/clipboard-manager.cjs) : rétention 24h et garde-fou pré-chargement validés");
+  }
+
+  // 4h. Approval store (electron/approval-store.cjs)
+  {
+    const { createApprovalStore } = require("../electron/approval-store.cjs");
+    const guard = require("../electron/config-guard.cjs");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-approvals-"));
+    try {
+      const storePath = path.join(tmpDir, "pending-approvals.json");
+      const cli = { type: "open_target", targetKind: "cli", target: "calc.exe" };
+      const imported = { profiles: [{ ring1: [{ id: "s1", label: "x", action: cli }] }] };
+      let localConfig: any = { profiles: [] };
+      let answer = 1; // 1 = "Allow and run"
+      let prompts = 0;
+      const fakeDialog = {
+        showMessageBox: async (..._args: unknown[]) => {
+          prompts++;
+          return { response: answer };
+        },
+      };
+      const make = () =>
+        createApprovalStore({
+          getStorePath: () => storePath,
+          configGuard: guard,
+          getConfig: () => localConfig,
+          dialog: fakeDialog,
+          msgLocale: (fr: string) => fr,
+        });
+      const store = make();
+
+      const untrusted = store.listUntrustedSensitive(imported, store.getLocallyTrustedFingerprints());
+      assert.equal(untrusted.length, 1, "Commande importée inconnue de l'appareil");
+      store.quarantineSensitive(untrusted);
+      assert.deepEqual(JSON.parse(fs.readFileSync(storePath, "utf8")), [untrusted[0].fp], "Empreinte enregistrée en local");
+
+      // Imported but pending: not trusted, even once present in the local config.
+      localConfig = imported;
+      assert.equal(store.getLocallyTrustedFingerprints().has(untrusted[0].fp), false);
+
+      // Refused: not run, still pending. Survives a restart (new store, same file).
+      answer = 0;
+      const descriptor = guard.describeSensitiveAction(cli);
+      assert.equal(await make().ensureSensitiveApproved(descriptor), false, "Refus : action non exécutée");
+      answer = 1;
+      const restarted = make();
+      assert.equal(await restarted.ensureSensitiveApproved(descriptor), true, "Accord : action exécutée");
+      const before = prompts;
+      assert.equal(await restarted.ensureSensitiveApproved(descriptor), true);
+      assert.equal(prompts, before, "Une fois autorisée, plus de question");
+      assert.deepEqual(JSON.parse(fs.readFileSync(storePath, "utf8")), []);
+
+      // Non-sensitive actions never prompt.
+      assert.equal(await restarted.ensureSensitiveApproved(null), true);
+
+      // Explicit trust at import (the user's own file) releases pending items.
+      restarted.quarantineSensitive(untrusted);
+      restarted.releaseSensitive(untrusted);
+      assert.equal(restarted.getPendingApprovals().size, 0);
+
+      // Import prompt: 0 cancel, 1 ask, 2 trust.
+      for (const [resp, choice] of [[0, "cancel"], [1, "ask"], [2, "trust"]] as const) {
+        answer = resp;
+        assert.equal(await restarted.confirmImportOfSensitive(untrusted, "Importer ?"), choice);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    const mainApprovalSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    assert.ok(mainApprovalSrc.includes("createApprovalStore({"), "main.cjs utilise approval-store.cjs");
+    assert.ok(!mainApprovalSrc.includes("approvalPromptsInFlight"), "Plus de copie de l'ancien code dans main.cjs");
+    logPass("Approbations (electron/approval-store.cjs) : quarantaine, refus, accord persistant, import");
   }
 
   // 5. Live test of native/wheel-hook.exe

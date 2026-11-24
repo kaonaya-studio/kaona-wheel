@@ -30,6 +30,7 @@ const { createClipboardApi } = require("./clipboard-async.cjs");
 const { createClipboardStore, dropExpiredClipboardItems } = require("./clipboard-manager.cjs");
 const { createLanShareService } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
+const { createApprovalStore } = require("./approval-store.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -659,165 +660,41 @@ function persistConfig() {
 }
 
 // ─── Approval of actions that came from a file or from the cloud ─────────────
-// Fingerprints of imported/synced actions able to run a program, a command or
-// typed keystrokes. Stored on this device only (never exported nor synced);
-// each one is confirmed by the user, command shown in clear, before its first
-// execution.
-let pendingApprovals = null;
-const approvalPromptsInFlight = new Set();
+// Imported/synced actions able to run a program, a command or typed keystrokes
+// are confirmed by the user before their first run (see approval-store.cjs).
+const approvalStore = createApprovalStore({
+  getStorePath: () => path.join(getDataDir(), "pending-approvals.json"),
+  configGuard,
+  getConfig: () => currentConfig,
+  dialog,
+  msgLocale: (fr, en) => msgLocale(fr, en),
+  getParentWindow: () => studioWindow,
+  appName: "Kaona Wheel",
+});
 
-function getPendingApprovalsPath() {
-  return path.join(getDataDir(), "pending-approvals.json");
-}
-
-function getPendingApprovals() {
-  if (pendingApprovals) return pendingApprovals;
-  pendingApprovals = new Set();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(getPendingApprovalsPath(), "utf8"));
-    if (Array.isArray(parsed)) {
-      for (const fp of parsed) if (typeof fp === "string") pendingApprovals.add(fp);
-    }
-  } catch {}
-  return pendingApprovals;
-}
-
-function persistPendingApprovals() {
-  try {
-    fs.writeFileSync(getPendingApprovalsPath(), JSON.stringify(Array.from(getPendingApprovals())), "utf8");
-  } catch (err) {
-    console.error("[Kaona Wheel] Failed to save pending approvals:", err);
-  }
-}
-
-/** Fingerprints the user already runs on this device (present locally and not pending). */
 function getLocallyTrustedFingerprints() {
-  const pending = getPendingApprovals();
-  const trusted = new Set();
-  for (const item of configGuard.collectSensitive(currentConfig)) {
-    if (!pending.has(item.fp)) trusted.add(item.fp);
-  }
-  return trusted;
+  return approvalStore.getLocallyTrustedFingerprints();
 }
 
-/** Sensitive items of `incoming` that this device has never run. */
 function listUntrustedSensitive(incoming, trusted) {
-  return configGuard.collectSensitive(incoming).filter((item) => !trusted.has(item.fp));
+  return approvalStore.listUntrustedSensitive(incoming, trusted);
 }
 
 function quarantineSensitive(items) {
-  if (!items || items.length === 0) return;
-  const pending = getPendingApprovals();
-  for (const item of items) pending.add(item.fp);
-  persistPendingApprovals();
+  return approvalStore.quarantineSensitive(items);
 }
 
-/** The user explicitly allowed these items (import of their own file). */
 function releaseSensitive(items) {
-  const pending = getPendingApprovals();
-  let changed = false;
-  for (const item of items || []) changed = pending.delete(item.fp) || changed;
-  if (changed) persistPendingApprovals();
+  return approvalStore.releaseSensitive(items);
 }
 
-function sensitiveKindLabel(kind) {
-  switch (kind) {
-    case "cli":
-      return msgLocale("Commande", "Command");
-    case "app":
-      return msgLocale("Programme", "Program");
-    case "url":
-      return msgLocale("Lien", "Link");
-    case "text":
-      return msgLocale("Texte tapé", "Typed text");
-    case "macro":
-      return "Macro";
-    default:
-      return msgLocale("Fichier", "File");
-  }
+/** Gate placed in front of every sink: true when the item may run. */
+function ensureSensitiveApproved(descriptor) {
+  return approvalStore.ensureSensitiveApproved(descriptor);
 }
 
-/**
- * Gate placed in front of every sink. Resolves true when the item may run:
- * it is not pending, or the user approves it now. A second trigger while the
- * prompt is open is refused instead of being queued.
- */
-async function ensureSensitiveApproved(descriptor) {
-  if (!descriptor) return true;
-  const pending = getPendingApprovals();
-  if (!pending.has(descriptor.fp)) return true;
-  if (approvalPromptsInFlight.has(descriptor.fp)) return false;
-  approvalPromptsInFlight.add(descriptor.fp);
-  try {
-    const res = await dialog.showMessageBox({
-      type: "warning",
-      title: "Kaona Wheel",
-      message: msgLocale(
-        "Cette action vient d'un fichier importé ou de la synchronisation. L'autoriser sur cet appareil ?",
-        "This action comes from an imported file or from sync. Allow it on this device?"
-      ),
-      detail: `${sensitiveKindLabel(descriptor.kind)} :\n\n${descriptor.detail}`,
-      buttons: [
-        msgLocale("Ne pas exécuter", "Do not run"),
-        msgLocale("Autoriser et exécuter", "Allow and run"),
-      ],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    if (res.response !== 1) return false;
-    pending.delete(descriptor.fp);
-    persistPendingApprovals();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    approvalPromptsInFlight.delete(descriptor.fp);
-  }
-}
-
-/**
- * Shown before an import is applied when the file carries actions this device
- * has never run. Returns "cancel" | "ask" | "trust".
- */
-async function confirmImportOfSensitive(items, summaryLine) {
-  const shown = items.slice(0, 12).map((item) => {
-    const text = item.detail.replace(/\s+/g, " ");
-    return `• ${sensitiveKindLabel(item.kind)} : ${text.length > 160 ? text.slice(0, 160) + "…" : text}`;
-  });
-  if (items.length > shown.length) {
-    shown.push(msgLocale(`… et ${items.length - shown.length} autres`, `… and ${items.length - shown.length} more`));
-  }
-  const options = {
-    type: "warning",
-    title: "Kaona Wheel",
-    message: summaryLine,
-    detail:
-      msgLocale(
-        `Ce fichier contient ${items.length} action(s) qui lancent un programme, une commande ou une macro :`,
-        `This file contains ${items.length} action(s) that launch a program, a command or a macro:`
-      ) +
-      "\n\n" +
-      shown.join("\n") +
-      "\n\n" +
-      msgLocale(
-        "N'autorisez tout que si ce fichier vient de vous.",
-        "Only allow everything if this file is your own."
-      ),
-    buttons: [
-      msgLocale("Annuler", "Cancel"),
-      msgLocale("Importer, demander à la première utilisation", "Import, ask on first use"),
-      msgLocale("Importer et tout autoriser", "Import and allow everything"),
-    ],
-    defaultId: 1,
-    cancelId: 0,
-    noLink: true,
-  };
-  const res =
-    studioWindow && !studioWindow.isDestroyed()
-      ? await dialog.showMessageBox(studioWindow, options)
-      : await dialog.showMessageBox(options);
-  return res.response === 2 ? "trust" : res.response === 1 ? "ask" : "cancel";
+function confirmImportOfSensitive(items, summaryLine) {
+  return approvalStore.confirmImportOfSensitive(items, summaryLine);
 }
 
 // The history is decrypted asynchronously at startup. Until it is loaded,
