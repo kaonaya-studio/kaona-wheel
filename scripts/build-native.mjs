@@ -24,6 +24,8 @@ export function buildNativeDaemon() {
             "ApplicationServices",
             "-framework",
             "CoreAudio",
+            "-framework",
+            "ScreenCaptureKit",
             swiftSrc,
             "-o",
             macBin,

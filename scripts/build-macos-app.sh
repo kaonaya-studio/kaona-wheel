@@ -14,11 +14,13 @@ STAGE="$ROOT/release/mac-stage"
 
 echo "1. Dépendances & compilation native Swift + Vite…"
 npm ci --no-audit --no-fund
+# Electron 45 no longer downloads its binary at install time: fetch it now.
+[ -d node_modules/electron/dist ] || node node_modules/electron/install.js
 npm run build
 
 echo "2. Compilation du démon macOS CGEventTap (wheel-hook-macos)…"
 if command -v swiftc >/dev/null 2>&1; then
-  swiftc -O -framework Cocoa -framework ApplicationServices -framework CoreAudio "$ROOT/native/wheel-hook-macos.swift" -o "$ROOT/native/wheel-hook-macos"
+  swiftc -O -framework Cocoa -framework ApplicationServices -framework CoreAudio -framework ScreenCaptureKit "$ROOT/native/wheel-hook-macos.swift" -o "$ROOT/native/wheel-hook-macos"
   chmod +x "$ROOT/native/wheel-hook-macos"
   echo "✓ native/wheel-hook-macos compilé"
 else
@@ -74,6 +76,9 @@ plutil -replace NSHumanReadableCopyright -string "Copyright © 2026 Kaonaya" "$P
 plutil -replace NSAccessibilityUsageDescription -string "Kaona Wheel utilise l’Accessibilité macOS pour intercepter le bouton de votre souris MX Master 3 et ancrer vos fenêtres." "$PL"
 plutil -replace NSAppleEventsUsageDescription -string "Kaona Wheel pilote le volume système, Finder, Spotify/Music et les applications créatives." "$PL"
 plutil -replace NSScreenCaptureUsageDescription -string "Kaona Wheel utilise la capture d’écran macOS uniquement lorsque vous activez la pipette couleur." "$PL"
+
+echo "5. Fuses Electron & intégrité app.asar (après Info.plist, avant la signature)…"
+node "$ROOT/scripts/apply-fuses.mjs" macos "$APP"
 
 SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ {print $2; exit}')"
 if [ -z "$SIGN_ID" ] || ! codesign --force --deep -s "$SIGN_ID" "$APP" 2>/dev/null; then

@@ -21,6 +21,8 @@ DEB_FILE="$OUT_DIR/kaona-wheel_${VERSION}_${DEB_ARCH}.deb"
 
 echo "1. Installation des dépendances & build frontend Kaona Wheel…"
 npm ci --no-audit --no-fund
+# Electron 45 no longer downloads its binary at install time: fetch it now.
+[ -d node_modules/electron/dist ] || node node_modules/electron/install.js
 npm run build
 
 echo "2. Préparation de l’arborescence Debian (${DEB_ARCH})…"
@@ -51,6 +53,10 @@ cp "$ROOT/native/wheel-hook-linux.py" "$APP_STAGE/native/wheel-hook-linux.py"
 chmod 755 "$APP_STAGE/native/wheel-hook-linux.py"
 node "$ROOT/scripts/pack-asar.mjs" "$APP_STAGE" "$INSTALL_DIR/resources/app.asar" --unpack native,build
 rm -rf "$APP_STAGE"
+
+# Electron fuses (no Node.js mode, app.asar only). Electron has no asar
+# integrity check on Linux: see scripts/apply-fuses.mjs.
+node "$ROOT/scripts/apply-fuses.mjs" linux "$INSTALL_DIR/kaona-wheel-bin"
 
 # Launcher wrapper /usr/bin/kaona-wheel
 cat > "$PKGROOT/usr/bin/kaona-wheel" << 'EOF'

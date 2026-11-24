@@ -32,8 +32,8 @@ using Windows.Devices.Enumeration;
 [assembly: AssemblyProduct("Kaona Wheel")]
 [assembly: AssemblyCompany("Kaonaya")]
 [assembly: AssemblyCopyright("Copyright © 2026 Kaonaya")]
-[assembly: AssemblyVersion("2.5.7.0")]
-[assembly: AssemblyFileVersion("2.5.7.0")]
+[assembly: AssemblyVersion("2.5.8.0")]
+[assembly: AssemblyFileVersion("2.5.8.0")]
 
 namespace KaonaWheelNative
 {

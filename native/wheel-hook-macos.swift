@@ -7,6 +7,7 @@ import ApplicationServices
 import CoreAudio
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 struct ButtonRemapRule {
     let profileId: String
@@ -746,9 +747,43 @@ func isPasteboardConfidential() -> Bool {
     return false
 }
 
+/// Result holder for the async ScreenCaptureKit call awaited synchronously below.
+final class CapturedImageBox: @unchecked Sendable {
+    var image: CGImage?
+}
+
+/// Image of a screen rectangle (global coordinates, top-left origin).
+///  - macOS 15.2+: ScreenCaptureKit (SCScreenshotManager.captureImage(in:)).
+///  - older systems: CGWindowListCreateImage, looked up at run time because the
+///    macOS 15+ SDK no longer lets code call it directly.
+/// Both need the Screen Recording permission; nil when refused or unavailable.
+func captureScreenRect(_ rect: CGRect) -> CGImage? {
+    if #available(macOS 15.2, *) {
+        let box = CapturedImageBox()
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            box.image = try? await SCScreenshotManager.captureImage(in: rect)
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 1.5)
+        return box.image
+    }
+    typealias CreateImageFn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2) /* RTLD_DEFAULT */, "CGWindowListCreateImage") else {
+        return nil
+    }
+    let createImage = unsafeBitCast(sym, to: CreateImageFn.self)
+    return createImage(
+        rect,
+        CGWindowListOption.optionOnScreenOnly.rawValue,
+        kCGNullWindowID,
+        CGWindowImageOption.nominalResolution.rawValue
+    )?.takeRetainedValue()
+}
+
 func pickScreenColorAt(x: Int, y: Int) -> (String, Int, Int, Int) {
     let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: 1, height: 1)
-    if let cgImg = CGWindowListCreateImage(rect, .optionOnScreenOnly, kCGNullWindowID, [.nominalResolution]),
+    if let cgImg = captureScreenRect(rect),
        let dataProvider = cgImg.dataProvider,
        let data = dataProvider.data,
        let ptr = CFDataGetBytePtr(data),

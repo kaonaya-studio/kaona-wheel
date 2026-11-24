@@ -381,7 +381,7 @@ async function main() {
 
   // 4. Verify Default Config v2.5.7, macOS Polish, Per-OS Dissociated Shortcuts, Unified Kaona Inter UI, Mouse DPI Modes & Global-Everywhere Default Mode
   const { DEFAULT_CONFIG } = require("../electron/default-config.cjs");
-  assert.equal(DEFAULT_CONFIG.version, "2.5.7");
+  assert.equal(DEFAULT_CONFIG.version, JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version, "Version de la config par défaut = version de l'app");
   assert.ok(Array.isArray(DEFAULT_CONFIG.settings.mouseDpiPresets) && DEFAULT_CONFIG.settings.mouseDpiPresets.length >= 3, "mouseDpiPresets[] requis");
   assert.equal(DEFAULT_CONFIG.settings.appProfilesEnabled, false, "Même roue partout (Profil Global) requis par défaut");
   assert.equal(DEFAULT_CONFIG.settings.onboardingCompleted, false);
@@ -1445,7 +1445,17 @@ async function main() {
         instSrc.indexOf("embedAsarIntegrity(newExe, outAsarPath)") < instSrc.indexOf("await flipFuses(newExe"),
       "Intégrité app.asar : empreinte embarquée avant l'activation du fuse"
     );
-    logPass("Intégrité app.asar : empreinte de l'en-tête embarquée dans l'exécutable, fuse activé");
+    // macOS and Linux builds: same fuses through scripts/apply-fuses.mjs.
+    const fusesSrc = fs.readFileSync(path.join(root, "scripts", "apply-fuses.mjs"), "utf8");
+    for (const opt of ["RunAsNode]: false", "EnableNodeOptionsEnvironmentVariable]: false", "EnableNodeCliInspectArguments]: false", "OnlyLoadAppFromAsar]: true", "EnableEmbeddedAsarIntegrityValidation]: integrity"]) {
+      assert.ok(fusesSrc.includes(opt), "apply-fuses.mjs : " + opt);
+    }
+    assert.ok(fusesSrc.includes("ElectronAsarIntegrity"), "Intégrité app.asar écrite dans Info.plist (macOS)");
+    const macSh = fs.readFileSync(path.join(root, "scripts", "build-macos-app.sh"), "utf8");
+    const linuxSh = fs.readFileSync(path.join(root, "scripts", "build-linux-deb.sh"), "utf8");
+    assert.ok(macSh.indexOf("apply-fuses.mjs\" macos") > 0 && macSh.indexOf("apply-fuses.mjs\" macos") < macSh.indexOf("codesign --force"), "macOS : fuses avant la signature");
+    assert.ok(linuxSh.includes("apply-fuses.mjs\" linux") && linuxSh.indexOf("apply-fuses.mjs") < linuxSh.indexOf("dpkg-deb --build"), "Linux : fuses avant le paquet");
+    logPass("Intégrité app.asar : empreinte de l'en-tête embarquée dans l'exécutable, fuse activé ; fuses macOS et Linux branchés");
   }
 
   // 4e. LAN share service (electron/lan-share.cjs)
@@ -1507,11 +1517,12 @@ async function main() {
   // 4f. Updater service (electron/updater.cjs)
   {
     const { createUpdaterService } = require("../electron/updater.cjs");
+    const pkgVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
     const updater = createUpdaterService({
       app: { isPackaged: false },
       shell: { openPath: async () => "" },
       ROOT_DIR: root,
-      APP_BOOT_VERSION: "2.5.7",
+      APP_BOOT_VERSION: pkgVersion,
       APP_STARTED_AT: "2026-11-24T00:00:00.000Z",
       getDataDir: () => root,
       getLiveState: () => ({ isAdmin: false }),
@@ -1523,14 +1534,14 @@ async function main() {
       isTrustedUpdateHost: (u: URL) => u.hostname === "os.lucasmoreau.fr",
       resolveUpdateAssetUrl: (u: string) => u,
       formatReleaseChangelog: () => "",
-      readLatestAvailableVersion: () => "2.5.7",
+      readLatestAvailableVersion: () => pkgVersion,
       compareSemver: (a: string, b: string) => a.localeCompare(b),
       broadcast: () => {},
       msgLocale: (fr: string) => fr,
     });
 
     const info = updater.buildAppInfoPayload(false);
-    assert.equal(info.version, "2.5.7");
+    assert.equal(info.version, pkgVersion);
     assert.equal(info.daemonReady, true);
 
     // Refuses missing URL
