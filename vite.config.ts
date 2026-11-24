@@ -21,9 +21,14 @@ const PRODUCTION_CSP = [
   "form-action 'none'",
 ].join("; ");
 
+// KAONA_WEB_EMBED=1: web build embedded in Kaona Studio (kaona-os /apps/kaona-wheel/).
+// That page runs kaona-web-shim.js (fetch, WebSocket) under the CSP of
+// kaona-os itself, so the Electron CSP above is left out of that build only.
+const isWebEmbed = process.env.KAONA_WEB_EMBED === "1";
+
 const cspPlugin = (): Plugin => ({
   name: "kaona-production-csp",
-  apply: "build",
+  apply: (_config, env) => env.command === "build" && !isWebEmbed,
   transformIndexHtml: () => [
     {
       tag: "meta",
