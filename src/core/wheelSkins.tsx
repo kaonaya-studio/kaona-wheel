@@ -163,6 +163,7 @@ export function renderStyledWheelRing(opts: {
         return (
           <g
             key={slice.id}
+            data-wheel-slice={`${isOuterRing ? 2 : 1}-${idx}`}
             className={interactiveCursor ? "cursor-pointer" : ""}
             style={isDragSource ? { opacity: 0.45 } : undefined}
             onClick={() => onSliceClick?.(slice, idx)}

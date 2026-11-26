@@ -994,7 +994,10 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                             size={13}
                             className="shrink-0"
                           />
-                          <span className="truncate">{dev.isDefault ? `✓ ${dev.name}` : dev.name}</span>
+                          <span className="truncate flex items-center gap-1">
+                            {dev.isDefault && <KaonaIcon name="Check" size={11} className="shrink-0 text-[var(--k-accent)]" />}
+                            <span className="truncate">{dev.name}</span>
+                          </span>
                         </div>
                         <span className="text-[9.5px] font-mono opacity-70 ml-2 shrink-0">
                           {dev.flow === "capture" ? "MICRO" : "SORTIE"}

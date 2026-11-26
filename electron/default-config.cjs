@@ -59,13 +59,13 @@ const DEFAULT_CONFIG = {
       label: "Mouse 5 (Forward Thumb)",
     },
 
-    // Thumb Button Single-Tap Action (Kaona Speech Hands-Free Dictation)
+    // Thumb Button Single-Tap Action (Kaona Flow Hands-Free Dictation)
     tapBehavior: "custom_action", // "custom_action" | "lock_wheel" | "none"
     tapAction: {
       type: "kaona_speech",
       mode: "handsfree",
     },
-    tapActionLabel: "Kaona Speech Dictation (Hands-Free)",
+    tapActionLabel: "Kaona Flow Dictation (Hands-Free)",
     tapToLockEnabled: false,
 
     // Thumb Horizontal Wheel Default Behavior inside Wheel
@@ -118,10 +118,10 @@ const DEFAULT_CONFIG = {
             label: "Open Windows Fan",
           },
         },
-        // 1 — NORTH-EAST (45° = Kaona Speech Voice Suite)
+        // 1 — NORTH-EAST (45° = Kaona Flow Voice Suite)
         {
           id: "g-r1-ne",
-          label: "Kaona Speech",
+          label: "Kaona Flow",
           subtitle: "Voice Dictation & AI",
           icon: "Mic",
           action: { type: "kaona_speech", mode: "handsfree" },
@@ -495,7 +495,7 @@ const DEFAULT_CONFIG = {
             items: [
               {
                 id: "kb-speech",
-                label: "Kaona Speech",
+                label: "Kaona Flow",
                 icon: "Mic",
                 action: { type: "kaona_bridge", appId: "kaona-speech" },
               },
@@ -507,19 +507,19 @@ const DEFAULT_CONFIG = {
               },
               {
                 id: "kb-darkroom",
-                label: "Kaona Darkroom",
+                label: "Kaona Frame",
                 icon: "Palette",
                 action: { type: "kaona_bridge", appId: "kaona-darkroom" },
               },
               {
                 id: "kb-video",
-                label: "Kaona Video",
+                label: "Kaona Player (Video)",
                 icon: "Film",
                 action: { type: "kaona_bridge", appId: "kaona-video" },
               },
               {
                 id: "kb-music",
-                label: "Kaona Music",
+                label: "Kaona Player (Music)",
                 icon: "Music",
                 action: { type: "kaona_bridge", appId: "kaona-music" },
               },
@@ -1085,10 +1085,10 @@ const DEFAULT_CONFIG = {
       ring2: [],
     },
 
-    // 5. ADOBE SUITE & KAONA CREATE PROFILE
+    // 5. ADOBE SUITE & KAONA FRAME PROFILE
     {
       id: "adobe-suite",
-      name: "Adobe Suite & Kaona Create",
+      name: "Adobe Suite & Kaona Frame",
       icon: "Palette",
       isDefault: false,
       enabled: false,
@@ -1451,7 +1451,7 @@ const DEFAULT_CONFIG = {
         },
         {
           id: "b-8",
-          label: "Kaona Speech",
+          label: "Kaona Flow",
           subtitle: "Voice Dictation & AI",
           icon: "Mic",
           action: { type: "kaona_speech", mode: "handsfree" },
@@ -1704,8 +1704,8 @@ const DEFAULT_CONFIG = {
     },
     {
       id: "smart-dictation-architect",
-      name: "Smart Action · Kaona Speech Prompt Architect",
-      description: "Triggers Kaona Speech Prompt Architect mode directly (Alt+Shift+A).",
+      name: "Smart Action · Kaona Flow Prompt Architect",
+      description: "Triggers Kaona Flow Prompt Architect mode directly (Alt+Shift+A).",
       macroType: "smart_action",
       playbackMode: "once",
       repeatCount: 1,

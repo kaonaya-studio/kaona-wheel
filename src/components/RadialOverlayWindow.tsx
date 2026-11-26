@@ -20,6 +20,7 @@ import { wheelBridge } from "../bridge/wheelBridge";
 import { IS_WEB_EMBED, isWebDemoEmptySlice } from "../web/webDemo";
 import { ACTION_CATALOG } from "../core/actionCatalog";
 import { haptics } from "../core/haptics";
+import { flashSectorNow, playKaonaSound } from "../core/kaonaKit";
 import { ICON_NAMES, KaonaIcon } from "../core/icons";
 import { applyDocumentLocale, resolveLocale, t, trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
@@ -235,6 +236,21 @@ export const RadialOverlayWindow: React.FC = () => {
     x: number;
     y: number;
   } | null>(null);
+  // s7·d4: Brief translucent glass keycap HUD for keyboard shortcuts
+  const [shortcutHud, setShortcutHud] = useState<{ keys: string; seq: number } | null>(null);
+  const shortcutHudTimerRef = useRef<number | null>(null);
+
+  const showShortcutHud = useCallback((keysLabel: string) => {
+    if (!keysLabel) return;
+    if (shortcutHudTimerRef.current !== null) {
+      window.clearTimeout(shortcutHudTimerRef.current);
+    }
+    setShortcutHud((prev) => ({ keys: keysLabel, seq: (prev?.seq ?? 0) + 1 }));
+    shortcutHudTimerRef.current = window.setTimeout(() => {
+      shortcutHudTimerRef.current = null;
+      setShortcutHud(null);
+    }, 840);
+  }, []);
 
   // Refs for instant 0-lag access inside native event callbacks
   const sessionRef = useRef<ActiveSession | null>(null);
@@ -668,11 +684,34 @@ export const RadialOverlayWindow: React.FC = () => {
         return;
       }
 
-      haptics.confirmFire();
+      // s13·w1 + 0 ms guard: flash sector WITHOUT callback while firing action immediately in parallel
+      if (sliceMeta) {
+        const sectorEl = document.querySelector(
+          `[data-wheel-slice="${sliceMeta.ring}-${sliceMeta.sliceIndex}"]`
+        );
+        flashSectorNow(sectorEl);
+      }
+
+      // Non-blocking sound: macro uses toggle-on, standard selection uses click
+      if (action.type === "macro") {
+        playKaonaSound("toggle-on");
+      } else {
+        playKaonaSound("click");
+      }
+
+      // s7·d4: Display shortcut keycap HUD when firing a shortcut action
+      if (action.type === "shortcut" && Array.isArray(action.keys) && action.keys.length > 0) {
+        showShortcutHud(action.keys.join(" + "));
+      }
+
       closeAll();
-      wheelBridge.executeAction(action, rawOrigin ? { coords: rawOrigin } : undefined);
+      Promise.resolve(
+        wheelBridge.executeAction(action, rawOrigin ? { coords: rawOrigin } : undefined)
+      ).catch(() => {
+        playKaonaSound("error");
+      });
     },
-    [closeAll, enterSubWheel, locale]
+    [closeAll, enterSubWheel, locale, showShortcutHud]
   );
 
   const handleMediaTransport = useCallback((cmd: "prev" | "play_pause" | "next") => {
@@ -697,8 +736,7 @@ export const RadialOverlayWindow: React.FC = () => {
       if (boot.pomodoro) setPomodoro(boot.pomodoro);
       setScratchpad(boot.config.scratchpad?.content || "");
       document.documentElement.dataset.theme = boot.config.settings.theme || "glass";
-      haptics.enabled = boot.config.settings.soundHaptics !== false;
-      haptics.volume = boot.config.settings.soundVolume ?? 0.35;
+      haptics.syncFromSettings(boot.config.settings.soundHaptics, boot.config.settings.soundVolume);
     });
 
     const unsubs = [
@@ -707,8 +745,7 @@ export const RadialOverlayWindow: React.FC = () => {
         configRef.current = cfg;
         setScratchpad(cfg.scratchpad?.content || "");
         document.documentElement.dataset.theme = cfg.settings.theme || "glass";
-        haptics.enabled = cfg.settings.soundHaptics !== false;
-        haptics.volume = cfg.settings.soundVolume ?? 0.35;
+        haptics.syncFromSettings(cfg.settings.soundHaptics, cfg.settings.soundVolume);
       }),
       wheelBridge.onEvent<AudioState>("audio:updated", (a) => setAudio(a)),
       wheelBridge.onEvent<number>("brightness:updated", (b) => setBrightness(b)),
@@ -1436,7 +1473,7 @@ export const RadialOverlayWindow: React.FC = () => {
           if (!inSubWheel && elapsedMs <= maxTapMs && rawDist <= maxTapPx) {
             const tapMode = s.tapBehavior || (s.tapToLockEnabled ? "lock_wheel" : "none");
             if (tapMode === "custom_action" && s.tapAction) {
-              const cleanLabel = (s.tapActionLabel || "Kaona Speech").split("(")[0].trim();
+              const cleanLabel = (s.tapActionLabel || "Kaona Flow").split("(")[0].trim();
               setFlickBadge({
                 label: cleanLabel,
                 icon: s.tapAction.type === "kaona_speech" ? "Mic" : "Zap",
@@ -2310,17 +2347,28 @@ export const RadialOverlayWindow: React.FC = () => {
     );
   }
 
-  // 3. Brief Flick / Single-Tap / System Toast Micro-Badge
-  if (!session && flickBadge) {
+  // 3. Brief Flick / Single-Tap / System Toast Micro-Badge & s7·d4 Shortcut HUD
+  if (!session && (flickBadge || shortcutHud)) {
     return (
       <div className="fixed inset-0 pointer-events-none">
-        <div
-          className="fixed -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-full bg-[var(--k-wheel-hub)] border border-[var(--k-accent)] text-xs font-medium text-[var(--k-accent)] shadow-lg flex items-center gap-1.5"
-          style={{ left: flickBadge.x, top: flickBadge.y }}
-        >
-          <KaonaIcon name={flickBadge.icon || "Zap"} size={12} />
-          <span>{flickBadge.label}</span>
-        </div>
+        {flickBadge && (
+          <div
+            className="fixed -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-full bg-[var(--k-wheel-hub)] border border-[var(--k-accent)] text-xs font-medium text-[var(--k-accent)] shadow-lg flex items-center gap-1.5"
+            style={{ left: flickBadge.x, top: flickBadge.y }}
+          >
+            <KaonaIcon name={flickBadge.icon || "Zap"} size={12} />
+            <span>{flickBadge.label}</span>
+          </div>
+        )}
+        {shortcutHud && (
+          <div
+            key={shortcutHud.seq}
+            data-kaona-gesture="s7-d4"
+            className="k-key-hud fixed left-1/2 top-1/2 px-4 py-2 rounded-2xl bg-[var(--k-wheel-hub)] border border-[var(--k-line-strong)] text-sm font-mono font-semibold text-[var(--k-fg)] shadow-2xl"
+          >
+            {shortcutHud.keys}
+          </div>
+        )}
       </div>
     );
   }
@@ -2847,6 +2895,33 @@ export const RadialOverlayWindow: React.FC = () => {
                 </g>
               );
             })()}
+
+          {/* s9·b5: Translucent Glass Pill Following Pointer / Active Sector */}
+          {!wheelEditMode && hit && hit.zone !== "hub" && hit.sliceIndex >= 0 && (() => {
+            const pillR = hit.activeRing === 2 && hasRing2 ? (radii.ring2Inner + radii.ring2Outer) * 0.5 : (radii.ring1Inner + radii.ring1Outer) * 0.5;
+            const pillCount = hit.activeRing === 2 && hasRing2 ? effRings.ring2.length : effRings.ring1.length;
+            const pillAngle = sliceCenterAngleDeg(hit.sliceIndex, Math.max(1, pillCount));
+            const pillPt = polarToCartesian(svgHalf, svgHalf, pillR, pillAngle);
+            return (
+              <g
+                data-kaona-gesture="s9-b5"
+                className="k-wheel-follow-pill"
+                style={{ transform: `translate3d(${pillPt.x}px, ${pillPt.y}px, 0)` }}
+              >
+                <rect
+                  x={-34 * scale}
+                  y={-20 * scale}
+                  width={68 * scale}
+                  height={40 * scale}
+                  rx={12 * scale}
+                  fill="var(--k-wheel-slice-hover)"
+                  stroke="var(--k-accent)"
+                  strokeOpacity={0.35}
+                  strokeWidth={1}
+                />
+              </g>
+            );
+          })()}
 
           {/* Direction Pointer Ray from Hub Edge to Cursor */}
           {!wheelEditMode && hit && hit.zone !== "hub" && (

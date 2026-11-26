@@ -210,8 +210,8 @@ function convertLogiCardToAction(card, kaonaSpeechShortcuts = {}) {
 
     if (normChord && normChord === hfNorm) {
       return {
-        label: "Dictée Kaona Speech",
-        summary: `${chordStr} (Mains Libres Kaona Speech)`,
+        label: "Dictée Kaona Flow",
+        summary: `${chordStr} (Mains Libres Kaona Flow)`,
         icon: "Mic",
         isKaonaSpeechDictation: true,
         keys,

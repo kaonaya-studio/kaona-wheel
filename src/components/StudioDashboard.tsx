@@ -31,6 +31,7 @@ import type {
 import { wheelBridge } from "../bridge/wheelBridge";
 import { ACTION_CATALOG, inferSliceMetadata } from "../core/actionCatalog";
 import { haptics } from "../core/haptics";
+import { playKaonaSound, setKaonaSoundMuted } from "../core/kaonaKit";
 import { KaonaIcon } from "../core/icons";
 import {
   applyDocumentLocale,
@@ -429,8 +430,7 @@ export const StudioDashboard: React.FC = () => {
           .catch(() => {});
       }
       document.documentElement.dataset.theme = boot.config.settings.theme || "glass";
-      haptics.enabled = boot.config.settings.soundHaptics !== false;
-      haptics.volume = boot.config.settings.soundVolume ?? 0.35;
+      haptics.syncFromSettings(boot.config.settings.soundHaptics, boot.config.settings.soundVolume);
     });
 
     wheelBridge.isWindowMaximized().then(setIsMaximized);
@@ -684,7 +684,10 @@ export const StudioDashboard: React.FC = () => {
   const handleSubmitBugReport = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = bugMessage.trim();
-    if (trimmed.length < 8) return;
+    if (trimmed.length < 8) {
+      playKaonaSound("error");
+      return;
+    }
     setBugSubmitting(true);
     setBugFeedback(null);
     try {
@@ -695,10 +698,12 @@ export const StudioDashboard: React.FC = () => {
         includeDiagnostics: bugIncludeDiag,
       });
       if (res.ok) {
+        playKaonaSound("done");
         setBugFeedback({ ok: true, msg: t(locale, "bug.sentOk") });
         setBugMessage("");
         showToast(t(locale, "bug.sentOk"));
       } else {
+        playKaonaSound("error");
         setBugFeedback({
           ok: false,
           msg: `${t(locale, "bug.sentErr")}: ${res.error || "Relay"}`,
@@ -886,11 +891,11 @@ export const StudioDashboard: React.FC = () => {
     switch (val) {
       case "kaona_handsfree":
         tapAction = { type: "kaona_speech", mode: "handsfree" };
-        tapActionLabel = "Dictée Kaona Speech (Mains Libres · Ctrl+Shift+Alt)";
+        tapActionLabel = "Dictée Kaona Flow (Mains Libres · Ctrl+Shift+Alt)";
         break;
       case "kaona_ptt":
         tapAction = { type: "kaona_speech", mode: "ptt" };
-        tapActionLabel = "Dictée Kaona Speech (PTT · RightCtrl)";
+        tapActionLabel = "Dictée Kaona Flow (PTT · RightCtrl)";
         break;
       case "kaona_vision":
         tapAction = { type: "kaona_speech", mode: "vision_aware" };
@@ -1144,7 +1149,7 @@ export const StudioDashboard: React.FC = () => {
         if (res.ok) {
           setConfig(res.config);
           setLogiSync(res.logiSync);
-          showToast("Logi Options+ & Kaona Speech synced!");
+          showToast("Logi Options+ & Kaona Flow synced!");
         }
       } finally {
         setSyncingLogi(false);
@@ -3060,11 +3065,11 @@ export const StudioDashboard: React.FC = () => {
                     [
                       {
                         id: "kaona-darkroom",
-                        name: "Kaona Darkroom",
+                        name: "Kaona Frame",
                         subtitle: "Before/After · Export · Zoom",
                         icon: "Aperture",
-                        matchExes: ["kaona-darkroom.exe", "Kaona Darkroom", "kaona-darkroom"],
-                        matchTitles: ["Kaona Darkroom"],
+                        matchExes: ["kaona-darkroom.exe", "Kaona Darkroom", "kaona-darkroom", "kaona-frame.exe", "Kaona Frame"],
+                        matchTitles: ["Kaona Darkroom", "Kaona Frame"],
                         ring1: [
                           { id: "kd_0", label: "Avant / Après", subtitle: "Comparer (\\)", icon: "Columns2", action: { type: "shortcut" as const, keys: ["\\"] } },
                           { id: "kd_1", label: "Auto Tone", subtitle: "Ctrl + U", icon: "Wand2", action: { type: "shortcut" as const, keys: ["Ctrl", "U"] } },
@@ -3078,11 +3083,11 @@ export const StudioDashboard: React.FC = () => {
                       },
                       {
                         id: "kaona-video",
-                        name: "Kaona Video & LG",
+                        name: "Kaona Player (Video & LG)",
                         subtitle: "Cinéma OLED · Veille · Audio",
                         icon: "Tv",
-                        matchExes: ["kaona-video.exe", "kaona video.exe", "Kaona Video", "kaona-video"],
-                        matchTitles: ["Kaona Video"],
+                        matchExes: ["kaona-video.exe", "kaona video.exe", "Kaona Video", "kaona-video", "kaona-player.exe", "Kaona Player"],
+                        matchTitles: ["Kaona Video", "Kaona Player"],
                         ring1: [
                           { id: "kv_0", label: "Lecture / Pause", subtitle: "Espace", icon: "Play", action: { type: "shortcut" as const, keys: ["Space"] } },
                           { id: "kv_1", label: "Scène Cinéma LG", subtitle: "Dimmer + Caféine", icon: "Clapperboard", action: { type: "scene" as const, sceneId: "scene_cinema_lg" as const } },
@@ -3091,16 +3096,16 @@ export const StudioDashboard: React.FC = () => {
                           { id: "kv_4", label: "Mode Veille LG", subtitle: "--veille-lg", icon: "Tv", action: { type: "kaona_bridge" as const, appId: "kaona-video-veille-lg" } },
                           { id: "kv_5", label: "Plein Écran", subtitle: "F", icon: "Maximize", action: { type: "shortcut" as const, keys: ["F"] } },
                           { id: "kv_6", label: "Reculer -10s", subtitle: "Flèche Gauche", icon: "SkipBack", action: { type: "shortcut" as const, keys: ["Left"] } },
-                          { id: "kv_7", label: "Volume App", subtitle: "Arc Audio App", icon: "Volume1", action: { type: "app_audio" as const, operation: "mute_foreground" as const }, pushPast: { mode: "arc_slider" as const, sliderKind: "app_volume" as const, label: "Volume Kaona Video" } },
+                          { id: "kv_7", label: "Volume App", subtitle: "Arc Audio App", icon: "Volume1", action: { type: "app_audio" as const, operation: "mute_foreground" as const }, pushPast: { mode: "arc_slider" as const, sliderKind: "app_volume" as const, label: "Volume Kaona Player" } },
                         ],
                       },
                       {
                         id: "kaona-music",
-                        name: "Kaona Music & Spotify",
+                        name: "Kaona Player (Music) & Spotify",
                         subtitle: "Pistes · Sortie Audio · BPM",
                         icon: "Music",
-                        matchExes: ["kaona-music.exe", "kaona music.exe", "spotify.exe", "Kaona Music", "Spotify", "kaona-music", "spotify"],
-                        matchTitles: ["Kaona Music", "Spotify"],
+                        matchExes: ["kaona-music.exe", "kaona music.exe", "spotify.exe", "Kaona Music", "Spotify", "kaona-music", "spotify", "kaona-player.exe", "Kaona Player"],
+                        matchTitles: ["Kaona Music", "Kaona Player", "Spotify"],
                         ring1: [
                           { id: "sp_0", label: "Lecture / Pause", subtitle: "Play / Pause", icon: "Play", action: { type: "media" as const, mediaCmd: "play_pause" as const } },
                           { id: "sp_1", label: "Bluetooth Win+K", subtitle: "Appareils sans fil", icon: "Bluetooth", action: { type: "system_action" as const, actionId: "cast_connect" as const } },
@@ -3162,7 +3167,7 @@ export const StudioDashboard: React.FC = () => {
                           { id: "gh_3", label: "Nettoyer URL", subtitle: "Sans UTM", icon: "ExternalLink", action: { type: "selection_action" as const, operation: "strip_url_trackers" as const } },
                           { id: "gh_4", label: "Capture Zone", subtitle: "Kaona Capture", icon: "Camera", action: { type: "kaona_capture" as const, mode: "photo" as const } },
                           { id: "gh_5", label: "Snippets", subtitle: "Modèles PR", icon: "FileText", action: { type: "tool_open" as const, tool: "snippets" as const } },
-                          { id: "gh_6", label: "Dictée Vocale", subtitle: "Kaona Speech", icon: "Mic", action: { type: "kaona_speech" as const, mode: "handsfree" as const } },
+                          { id: "gh_6", label: "Dictée Vocale", subtitle: "Kaona Flow", icon: "Mic", action: { type: "kaona_speech" as const, mode: "handsfree" as const } },
                           { id: "gh_7", label: "Issues / PRs", subtitle: "G puis P", icon: "Layers", action: { type: "shortcut" as const, keys: ["Ctrl", "F"] } },
                         ],
                       },
@@ -3210,7 +3215,7 @@ export const StudioDashboard: React.FC = () => {
                         matchExes: ["notion.exe", "obsidian.exe", "Notion", "Obsidian", "obsidian"],
                         matchTitles: ["Notion", "Obsidian"],
                         ring1: [
-                          { id: "no_0", label: "Dictée Vocale", subtitle: "Kaona Speech", icon: "Mic", action: { type: "kaona_speech" as const, mode: "handsfree" as const } },
+                          { id: "no_0", label: "Dictée Vocale", subtitle: "Kaona Flow", icon: "Mic", action: { type: "kaona_speech" as const, mode: "handsfree" as const } },
                           { id: "no_1", label: "Recherche", subtitle: "Ctrl + P", icon: "Search", action: { type: "shortcut" as const, keys: ["Ctrl", "P"] } },
                           { id: "no_2", label: "OCR Texte", subtitle: "Kaona Capture", icon: "FileText", action: { type: "kaona_capture" as const, mode: "ocr" as const } },
                           { id: "no_3", label: "Casse Texte", subtitle: "MAJ ⇄ min", icon: "Edit3", action: { type: "selection_action" as const, operation: "case_cycle" as const } },
@@ -3889,21 +3894,28 @@ export const StudioDashboard: React.FC = () => {
                         </div>
                         <input
                           type="checkbox"
-                          checked={config.settings.soundHaptics}
+                          data-kaona-setting="sons"
+                          checked={config.settings.soundHaptics !== false}
                           onChange={(e) => {
                             const nextVal = e.target.checked;
+                            if (!nextVal) {
+                              playKaonaSound("toggle-off");
+                              setKaonaSoundMuted(true);
+                            } else {
+                              setKaonaSoundMuted(false);
+                              playKaonaSound("toggle-on");
+                            }
                             persistNextConfig({
                               ...config,
                               settings: { ...config.settings, soundHaptics: nextVal },
                             });
-                            if (nextVal) haptics.confirmFire();
                           }}
                         />
                       </label>
 
                       <div className="space-y-1">
                         <div className="flex justify-between text-[11px] text-[var(--k-dim)]">
-                          <span>Volume WebAudio</span>
+                          <span>{t(locale, "settings.soundVolume")}</span>
                           <span className="font-mono text-[var(--k-fg)]">
                             {Math.round((config.settings.soundVolume ?? 0.35) * 100)} %
                           </span>
@@ -3985,7 +3997,7 @@ export const StudioDashboard: React.FC = () => {
                           </div>
                           <div className="text-[10.5px] text-[var(--k-dim)] mt-1 leading-snug">
                             {locale === "fr"
-                              ? "Fond translucide et sobre dans le cercle central pendant la lecture Kaona Music / système."
+                              ? "Fond translucide et sobre dans le cercle central pendant la lecture Kaona Player / système."
                               : "Subtle, dimmed & translucent album artwork inside the central Hub while playing."}
                           </div>
                         </div>
@@ -4109,7 +4121,7 @@ export const StudioDashboard: React.FC = () => {
                           </div>
                           <p className="text-xs text-[var(--k-dim)] mt-1">
                             {locale === "fr"
-                              ? "Synchronise automatiquement vos profils par logiciel, skins visuels, thèmes, macros et snippets sur votre compte Kaona ID (kaona-api.lucasmoreau.fr). Détection SSO automatique si vous êtes déjà connecté dans Kaona Music ou Kaona OS."
+                              ? "Synchronise automatiquement vos profils par logiciel, skins visuels, thèmes, macros et snippets sur votre compte Kaona ID (kaona-api.lucasmoreau.fr). Détection SSO automatique si vous êtes déjà connecté dans Kaona Player ou Kaona Studio."
                               : "Automatically backs up and syncs your app profiles, wheel skins, themes, macros, and snippets to your Kaona ID account."}
                           </p>
                         </div>
@@ -4430,8 +4442,8 @@ export const StudioDashboard: React.FC = () => {
                               />
                               <span>
                                 {locale === "fr"
-                                  ? "Appairage rapide depuis Kaona OS / Mobile"
-                                  : "Quick Pairing from Kaona OS / Mobile"}
+                                  ? "Appairage rapide depuis Kaona Studio / Mobile"
+                                  : "Quick Pairing from Kaona Studio / Mobile"}
                               </span>
                             </div>
                             <p className="text-[11px] text-[var(--k-dim)]">
@@ -4789,10 +4801,10 @@ export const StudioDashboard: React.FC = () => {
                           className="w-full h-9 px-3 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
                         >
                           <option value="kaona_handsfree">
-                            Kaona Speech — Hands-Free (Ctrl+Shift+Alt)
+                            Kaona Flow — Hands-Free (Ctrl+Shift+Alt)
                           </option>
-                          <option value="kaona_ptt">Kaona Speech — PTT (RightCtrl)</option>
-                          <option value="kaona_vision">Kaona Speech — Vision-Aware (Alt+!)</option>
+                          <option value="kaona_ptt">Kaona Flow — PTT (RightCtrl)</option>
+                          <option value="kaona_vision">Kaona Flow — Vision-Aware (Alt+!)</option>
                           <option value="kaona_architect">Prompt Architect AI (Alt+Shift+A)</option>
                           <option value="media_play">Media — Play / Pause</option>
                           <option value="lock_wheel">{t(locale, "settings.tapLock")}</option>

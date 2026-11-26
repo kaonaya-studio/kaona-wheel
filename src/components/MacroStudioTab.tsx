@@ -15,6 +15,7 @@ import { wheelBridge } from "../bridge/wheelBridge";
 import { KaonaIcon } from "../core/icons";
 import { trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
+import { playKaonaSound, shakeElement } from "../core/kaonaKit";
 
 interface MacroStudioTabProps {
   macros: MacroDefinition[];
@@ -31,7 +32,7 @@ const MACRO_CREATION_MODES: Array<{
   {
     id: "smart_action",
     label: "Smart Action Multi-Étapes",
-    sub: "Chaîne App + Fenêtre + Système + Kaona Speech",
+    sub: "Chaîne App + Fenêtre + Système + Kaona Flow",
   },
   {
     id: "no_delay",
@@ -96,10 +97,10 @@ const SMART_ACTION_TEMPLATES: Array<{
   },
   {
     label: "Vision + Prompt Architect",
-    sub: "Capture contexte IA Kaona Speech",
+    sub: "Capture contexte IA Kaona Flow",
     build: () => ({
       name: "Smart Action · Prompt Architect IA",
-      description: "Active directement le Prompt Architect Antigravity de Kaona Speech",
+      description: "Active directement le Prompt Architect Antigravity de Kaona Flow",
       macroType: "smart_action",
       playbackMode: "once",
       repeatCount: 1,
@@ -228,8 +229,13 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
     setSelectedId(id);
   };
 
-  const deleteCurrentMacro = () => {
-    if (!selectedMacro || macros.length <= 1) return;
+  const deleteCurrentMacro = (btnEl?: HTMLElement | null) => {
+    if (!selectedMacro || macros.length <= 1) {
+      playKaonaSound("error");
+      shakeElement(btnEl);
+      return;
+    }
+    playKaonaSound("click");
     const next = macros.filter((m) => m.id !== selectedMacro.id);
     onSaveMacros(next);
     setSelectedId(next[0]?.id || "");
@@ -307,7 +313,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
   const describeStepBadge = (step: MacroStep) => {
     switch (step.type) {
       case "kaona_speech":
-        return "Kaona Speech";
+        return "Kaona Flow";
       case "system_action":
         return "Action Système";
       case "window_snap":
@@ -501,7 +507,10 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 {macroLive.running ? (
                   <button
                     type="button"
-                    onClick={() => wheelBridge.stopMacro()}
+                    onClick={() => {
+                      playKaonaSound("toggle-off");
+                      wheelBridge.stopMacro();
+                    }}
                     className="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400 text-rose-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     <KaonaIcon name="X" size={14} />
@@ -512,7 +521,10 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => wheelBridge.runMacro(selectedMacro)}
+                    onClick={() => {
+                      playKaonaSound("toggle-on");
+                      wheelBridge.runMacro(selectedMacro);
+                    }}
                     className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     <KaonaIcon name="Play" size={14} />
@@ -522,7 +534,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={deleteCurrentMacro}
+                  onClick={(e) => deleteCurrentMacro(e.currentTarget)}
                   className="p-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
                   title={tp(effLocale, "macro.deleteMacro")}
                 >
@@ -635,6 +647,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    playKaonaSound("toggle-on");
                     setLiveRecCount(0);
                     setIsRecording(true);
                     wheelBridge.startMacroRecording(recordMoves);
@@ -647,7 +660,10 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() => wheelBridge.stopMacroRecording()}
+                  onClick={() => {
+                    playKaonaSound("toggle-off");
+                    wheelBridge.stopMacroRecording();
+                  }}
                   className="px-3.5 py-2 rounded-xl bg-rose-500/25 border border-rose-400 text-rose-200 text-xs font-medium cursor-pointer"
                 >
                   {tp(effLocale, "macro.stopRecord")} (F12)

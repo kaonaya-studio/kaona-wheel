@@ -3236,18 +3236,24 @@ function getKaonaEcosystemCatalog() {
     {
       id: "kaona-speech",
       aliases: ["kaona-flow"],
-      name: "Kaona Speech",
+      name: "Kaona Flow",
+      legacyNames: ["Kaona Speech"],
       subtitle: isFr ? "Dictée Vocale IA & Prompt Architect" : "AI Voice Dictation & Prompt Architect",
       color: "#d3d3d3",
-      paths: [path.join(localAppData, "Programs", "Kaona Speech", "Kaona Speech.exe")],
+      paths: [
+        path.join(localAppData, "Programs", "Kaona Flow", "Kaona Flow.exe"),
+        path.join(localAppData, "Programs", "Kaona Speech", "Kaona Speech.exe"),
+      ],
       webUrl: "https://os.lucasmoreau.fr/kaona-speech",
     },
     {
       id: "kaona-darkroom",
-      name: "Kaona Darkroom",
+      name: "Kaona Frame",
+      legacyNames: ["Kaona Darkroom"],
       subtitle: isFr ? "Chambre Noire Photo RAW & LUTs 33³" : "RAW Photo Darkroom & 3D LUTs",
       color: "#46675e",
       paths: [
+        path.join(localAppData, "Kaona Frame", "kaona-darkroom.exe"),
         path.join(localAppData, "Kaona Darkroom", "kaona-darkroom.exe"),
         path.join(localAppData, "Programs", "Kaona Darkroom", "Kaona Darkroom.exe"),
       ],
@@ -3255,10 +3261,12 @@ function getKaonaEcosystemCatalog() {
     },
     {
       id: "kaona-video",
-      name: "Kaona Video",
+      name: "Kaona Player (Video)",
+      legacyNames: ["Kaona Player", "Kaona Video"],
       subtitle: isFr ? "Salle de Projection 4K HDR & Direct Play" : "4K HDR Cinema Player & Direct Play",
       color: "#736cc3",
       paths: [
+        path.join(localAppData, "Kaona Player", "kaona-player.exe"),
         path.join(localAppData, "Kaona Video", "kaona-video.exe"),
         path.join(localAppData, "Programs", "Kaona Video", "Kaona Video.exe"),
       ],
@@ -3266,10 +3274,12 @@ function getKaonaEcosystemCatalog() {
     },
     {
       id: "kaona-music",
-      name: "Kaona Music",
+      name: "Kaona Player (Music)",
+      legacyNames: ["Kaona Player", "Kaona Music"],
       subtitle: isFr ? "Lecteur Audio Hi-Res FLAC & DSP 10 bandes" : "Hi-Res FLAC Audio Player & 10-Band DSP",
       color: "#a14f6e",
       paths: [
+        path.join(localAppData, "Kaona Player", "kaona-player.exe"),
         path.join(localAppData, "Kaona Music", "kaona-app.exe"),
         path.join(localAppData, "Programs", "Kaona", "Kaona.exe"),
         path.join(localAppData, "Kaona", "Kaona.exe"),
@@ -3278,8 +3288,9 @@ function getKaonaEcosystemCatalog() {
     },
     {
       id: "kaona-sample",
-      name: "Kaona Sample",
-      subtitle: isFr ? "Bibliothèque de Samples & Sound Design" : "Sample Library & Sound Design",
+      name: "Kaona Frame (Grade)",
+      legacyNames: ["Kaona Sample"],
+      subtitle: isFr ? "Étalonnage & LUTs .cube (Grade)" : "Color Grading & .cube LUTs (Grade)",
       color: "#5fa89b",
       paths: [path.join(localAppData, "Programs", "Kaona Sample", "Kaona Sample.exe")],
       webUrl: "https://os.lucasmoreau.fr",
@@ -3297,10 +3308,12 @@ function getKaonaEcosystemCatalog() {
     },
     {
       id: "kaona-os",
-      name: "Kaona OS",
+      name: "Kaona Studio",
+      legacyNames: ["Kaona OS"],
       subtitle: isFr ? "Environnement & Portail Unifié Kaona" : "Unified Kaona Workspace & Hub",
       color: "#8b7cf6",
       paths: [
+        path.join(localAppData, "Kaona Studio", "kaona-os.exe"),
         path.join(localAppData, "Kaona OS", "kaona-os.exe"),
         path.join(localAppData, "Programs", "Kaona OS", "Kaona OS.exe"),
       ],
@@ -3308,16 +3321,21 @@ function getKaonaEcosystemCatalog() {
     },
     {
       id: "kaona-pdf",
-      name: "Kaona PDF",
-      subtitle: isFr ? "Studio PDF Vectoriel, Signatures & SHA-256" : "Vector PDF Studio, Signatures & SHA-256",
+      name: "Kaona Files",
+      legacyNames: ["Kaona PDF"],
+      subtitle: isFr ? "Bibliothèque, PDF, Signatures & Compression" : "File Library, PDF, Signatures & Compression",
       color: "#a8ab4f",
-      paths: [path.join(localAppData, "Programs", "Kaona PDF", "Kaona PDF.exe")],
+      paths: [
+        path.join(localAppData, "Programs", "Kaona Files", "Kaona Files.exe"),
+        path.join(localAppData, "Programs", "Kaona PDF", "Kaona PDF.exe"),
+      ],
       webUrl: "https://os.lucasmoreau.fr/kaona-pdf",
     },
     {
       id: "kaona-create",
-      name: "Kaona Create",
-      subtitle: isFr ? "Studio Graphique & Création Visuelle" : "Graphic Design & Visual Creation Studio",
+      name: "Kaona Frame (Animate)",
+      legacyNames: ["Kaona Create"],
+      subtitle: isFr ? "Studio Animation & Création Visuelle (Animate)" : "Animation & Visual Creation Studio (Animate)",
       color: "#c88a55",
       paths: [path.join(localAppData, "Programs", "Kaona Create", "Kaona Create.exe")],
       webUrl: "https://os.lucasmoreau.fr",
@@ -3326,17 +3344,18 @@ function getKaonaEcosystemCatalog() {
 
   return candidates.map((item) => {
     const customPaths = Array.isArray(privExtraAppPaths[item.id]) ? privExtraAppPaths[item.id] : [];
+    const candidateBundleNames = [item.name, ...(item.legacyNames || [])];
     const extraPaths =
       process.platform === "darwin"
-        ? [
-            `/Applications/${item.name}.app`,
-            path.join(os.homedir(), "Applications", `${item.name}.app`),
-          ]
+        ? candidateBundleNames.flatMap((bn) => [
+            `/Applications/${bn}.app`,
+            path.join(os.homedir(), "Applications", `${bn}.app`),
+          ])
         : process.platform === "linux"
           ? [
               `/usr/bin/${item.id}`,
               `/opt/${item.id}/${item.id}`,
-              `/opt/${item.name}/${item.id}`,
+              ...candidateBundleNames.map((bn) => `/opt/${bn}/${item.id}`),
               path.join(os.homedir(), ".local", "bin", item.id),
             ]
           : [];
@@ -3362,7 +3381,7 @@ async function launchKaonaEcosystemApp(appId) {
     if (vid && vid.installedPath) {
       spawnCrossPlatformApp(vid.installedPath, ["--veille-lg"]);
       broadcast("toast:notify", {
-        label: msgLocale("Kaona Video · Mode Cinéma activé", "Kaona Video · Cinema Mode enabled"),
+        label: msgLocale("Kaona Player · Mode Cinéma activé", "Kaona Player · Cinema Mode enabled"),
         icon: "Tv",
       });
       return { ok: true, mode: "native_args" };
@@ -3542,7 +3561,7 @@ async function executeFileQuickAction(operation) {
     const vid = catalog.find((c) => c.id === "kaona-video");
     if (vid && vid.installedPath && /^https?:\/\//i.test(rawUrl)) {
       spawnCrossPlatformApp(vid.installedPath, [rawUrl]);
-      broadcast("toast:notify", { label: "Flux ouvert dans Kaona Video", icon: "Play" });
+      broadcast("toast:notify", { label: "Flux ouvert dans Kaona Player", icon: "Play" });
       return { ok: true };
     }
     if (/^https?:\/\//i.test(rawUrl)) {

@@ -544,7 +544,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 </div>
               </div>
 
-              {/* Note Input + Voice Dictation with Kaona Speech */}
+              {/* Note Input + Voice Dictation with Kaona Flow */}
               <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-medium text-[var(--k-muted)]">
@@ -558,12 +558,14 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     type="button"
                     onClick={() => {
                       roadmapTextareaRef.current?.focus();
-                      setDictatingActive((prev) => !prev);
+                      const nextDictating = !dictatingActive;
+                      setDictatingActive(nextDictating);
+                      haptics.toggle(nextDictating);
                       wheelBridge.triggerRoadmapDictation();
                       setRoadmapStatus(
-                        dictatingActive
-                          ? "Kaona Speech stopped"
-                          : "Kaona Speech active"
+                        nextDictating
+                          ? "Kaona Flow active"
+                          : "Kaona Flow stopped"
                       );
                     }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer ${
@@ -579,8 +581,8 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           ? "Arrêter Dictée"
                           : "Stop Dictation"
                         : effLocale === "fr"
-                        ? "Dicter avec Kaona Speech"
-                        : "Dictate with Kaona Speech"}
+                        ? "Dicter avec Kaona Flow"
+                        : "Dictate with Kaona Flow"}
                     </span>
                   </button>
                 </div>
@@ -1869,7 +1871,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                         {app.name}
                       </div>
                       <div className="text-[10px] text-[var(--k-dim)]">
-                        {app.installed ? "Installé sur ce PC" : "Ouvrir sur Kaona OS"}
+                        {app.installed ? "Installé sur ce PC" : "Ouvrir sur Kaona Studio"}
                       </div>
                     </div>
                   </div>

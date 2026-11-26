@@ -708,7 +708,7 @@ function buildDropFileSlices(filePaths = [], opts = {}) {
         : mk("webp", "Convert to WebP", "Lightweight WebP", "Image", "img_to_webp"),
       mk("half", "Resize 50%", "Scale ×0.5", "Minimize2", "img_resize_50"),
       mk("copyimg", "Copy Image", "Clipboard Image", "Copy", "copy_image"),
-      mk("darkroom", "Kaona Darkroom", "Edit Photo", "Aperture", "open_kaona_app", "darkroom"),
+      mk("darkroom", "Kaona Frame", "Edit Photo", "Aperture", "open_kaona_app", "darkroom"),
       mk("qr", "Wi-Fi QR Code", "Mobile Download", "QrCode", "lan_qr_share"),
       mk("shelf", "File Shelf", "Pin to Drop Shelf", "FolderPlus", "drop_shelf"),
     ];
@@ -723,8 +723,8 @@ function buildDropFileSlices(filePaths = [], opts = {}) {
       mk("mp4", "Compress MP4", "Lightweight H.264", "Film", "video_compress_mp4"),
       mk("wav", "Extract WAV", "48 kHz PCM Audio", "Music", "video_extract_wav"),
       isAudio
-        ? mk("kmusic", "Kaona Music", "Play Track", "Play", "open_kaona_app", "music")
-        : mk("kvideo", "Kaona Video", "Open in Studio", "Film", "open_kaona_app", "video"),
+        ? mk("kmusic", "Kaona Player", "Play Track", "Play", "open_kaona_app", "music")
+        : mk("kvideo", "Kaona Player", "Open in Studio", "Film", "open_kaona_app", "video"),
       mk("qr", "Wi-Fi QR Code", "Mobile Download", "QrCode", "lan_qr_share"),
       mk("copypath", "Copy Path", "Full File Path", "Clipboard", "copy_path"),
       mk("shelf", "File Shelf", "Pin to Drop Shelf", "FolderPlus", "drop_shelf"),
@@ -735,7 +735,7 @@ function buildDropFileSlices(filePaths = [], opts = {}) {
     mk("ls", "LocalSend", "LAN Share", "Send", "localsend"),
     hasScpPeer
       ? mk("scp", scpLabel, "Direct SCP", "Laptop", "scp_peer")
-      : mk("kpdf", "Kaona PDF", "Open Document", "FileText", "open_kaona_app", "pdf"),
+      : mk("kpdf", "Kaona Files", "Open Document", "FileText", "open_kaona_app", "pdf"),
     mk("zip", "ZIP Archive", "Compress File", "Archive", "zip_archive"),
     mk("copypath", "Copy Path", "Full File Path", "Clipboard", "copy_path"),
     mk("sha", "SHA-256 & Size", "Copy Checksum", "Shield", "sha256_info"),
@@ -795,7 +795,7 @@ function buildMagicSelectionSlices(kind, rawText, opts = {}) {
       sel("open", "Open Link", "Default Browser", "ExternalLink", "open_url_or_path"),
       sel("cleanurl", "Clean Tracking URL", "Strip UTM Trackers", "Shield", "strip_url_trackers"),
       sel("qr", "Mobile QR Code", "Scan on Phone", "QrCode", "qr_from_text"),
-      sel("kvid", "Kaona Video", "Open Stream", "Film", "open_kaona_video"),
+      sel("kvid", "Kaona Player", "Open Stream", "Film", "open_kaona_video"),
       ...remoteNoteSlices,
       sel("tr", "Translate (DeepL)", "Translate Page/Text", "Languages", "translate_deepl"),
       sel("agy", "Send to Antigravity", "Analyze URL", "Bot", "send_to_antigravity"),
@@ -820,7 +820,7 @@ function buildMagicSelectionSlices(kind, rawText, opts = {}) {
       {
         id: "msel_rewrite",
         label: "Rewrite",
-        subtitle: "Kaona Speech AI",
+        subtitle: "Kaona Flow AI",
         icon: "Wand2",
         action: { type: "kaona_speech", mode: "command_rewrite" },
       },
@@ -876,7 +876,7 @@ function buildMagicSelectionSlices(kind, rawText, opts = {}) {
     {
       id: "msel_rephrase",
       label: "Rephrase",
-      subtitle: "Kaona Speech AI",
+      subtitle: "Kaona Flow AI",
       icon: "Sparkles",
       action: { type: "kaona_speech", mode: "quick_rephrase" },
     },

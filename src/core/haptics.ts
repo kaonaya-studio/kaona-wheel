@@ -1,108 +1,77 @@
-/**
- * Kaona Micro-Haptic WebAudio Engine
- * Produces ultra-short (< 18 ms), tactile acoustic ticks at 120–240 Hz interaction speed.
- */
-class MicroHapticsEngine {
-  private ctx: AudioContext | null = null;
-  public enabled = true;
-  public volume = 0.35;
+import {
+  isKaonaSoundMuted,
+  playKaonaSound,
+  setKaonaSoundMuted,
+  setKaonaSoundVolume,
+} from "./kaonaKit";
 
-  private ensureCtx(): AudioContext | null {
-    if (!this.enabled || typeof window === "undefined") return null;
-    if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      this.ctx = new AC();
-    }
-    if (this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
+/**
+ * Kaona Wheel Sound Feedback Facade (backed by Kaona Kit 1.0.0 `KaonaSons`).
+ * Non-blocking: `KaonaSons.jouer()` never delays wheel actions or IPC dispatch.
+ * Respects `localStorage['kaona:sons']` via `KaonaSons.couper()`.
+ */
+class WheelSoundEngine {
+  private _enabled = true;
+  private _volume = 0.8;
+
+  public get enabled(): boolean {
+    return this._enabled && !isKaonaSoundMuted();
   }
 
-  public sliceTick(sliceIndex = 0, ring: 1 | 2 = 1): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+  public set enabled(val: boolean) {
+    this._enabled = Boolean(val);
+    setKaonaSoundMuted(!this._enabled);
+  }
 
-    const baseFreq = ring === 1 ? 185 : 235;
-    const semitoneOffset = (sliceIndex % 8) * 6;
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(baseFreq + semitoneOffset, now);
-    osc.frequency.exponentialRampToValueAtTime(82, now + 0.016);
+  public get volume(): number {
+    return this._volume;
+  }
 
-    const amp = Math.max(0.01, Math.min(0.22, this.volume * 0.16));
-    gain.gain.setValueAtTime(amp, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.017);
+  public set volume(val: number) {
+    this._volume = Math.max(0, Math.min(1, Number.isFinite(val) ? val : 0.8));
+    setKaonaSoundVolume(this._volume);
+  }
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.018);
+  /** Syncs initial state honoring `localStorage['kaona:sons'] === 'off'` if already set. */
+  public syncFromSettings(soundHaptics?: boolean, soundVolume?: number): void {
+    const storedMuted = isKaonaSoundMuted();
+    const effectiveEnabled = storedMuted ? false : soundHaptics !== false;
+    this._enabled = effectiveEnabled;
+    setKaonaSoundMuted(!effectiveEnabled);
+    if (typeof soundVolume === "number" && Number.isFinite(soundVolume)) {
+      this.volume = soundVolume;
+    }
+  }
+
+  public sliceTick(_sliceIndex = 0, _ring: 1 | 2 = 1): void {
+    if (!this.enabled) return;
+    playKaonaSound("hover");
   }
 
   public pushPastBloom(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.028);
-
-    const amp = Math.max(0.01, Math.min(0.24, this.volume * 0.18));
-    gain.gain.setValueAtTime(amp, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.032);
+    if (!this.enabled) return;
+    playKaonaSound("hover");
   }
 
   public confirmFire(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    if (!this.enabled) return;
+    playKaonaSound("click");
+  }
 
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(290, now);
-    osc.frequency.exponentialRampToValueAtTime(430, now + 0.024);
+  public toggle(on: boolean): void {
+    if (!this.enabled) return;
+    playKaonaSound(on ? "toggle-on" : "toggle-off");
+  }
 
-    const amp = Math.max(0.01, Math.min(0.25, this.volume * 0.2));
-    gain.gain.setValueAtTime(amp, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.028);
+  public error(): void {
+    if (!this.enabled) return;
+    playKaonaSound("error");
   }
 
   public timerChime(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const notes = [523.25, 659.25, 783.99];
-    notes.forEach((freq, idx) => {
-      const start = ctx.currentTime + idx * 0.12;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.12, start);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.46);
-    });
+    if (!this.enabled) return;
+    playKaonaSound("done");
   }
 }
 
-export const haptics = new MicroHapticsEngine();
+export const haptics = new WheelSoundEngine();

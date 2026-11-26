@@ -39,6 +39,7 @@ html[data-theme="glass"] {
   --k-muted: rgba(243, 246, 248, 0.72);
   --k-dim: rgba(243, 246, 248, 0.48);
   --k-accent: #5eead4;
+  --kaona-accent: var(--k-accent);
   --k-accent-strong: #2aa6a0;
   --k-accent-rgb: 94, 234, 212;
   --k-lc-0: 42, 166, 160;
@@ -93,6 +94,7 @@ html[data-theme="oled"] {
   --k-muted: rgba(245, 247, 250, 0.7);
   --k-dim: rgba(245, 247, 250, 0.44);
   --k-accent: #5eead4;
+  --kaona-accent: var(--k-accent);
   --k-accent-strong: #2aa6a0;
   --k-accent-rgb: 94, 234, 212;
   --k-lc-0: 42, 166, 160;
@@ -299,11 +301,10 @@ html[data-theme="frost"] select option {
 }
 
 /* Cosine falloff w(t) = 0.5 * (1 + cos(pi * t)) at t = 0, .11, .22, .33, .44, .56, .67, .78, .89, 1.0:
-   weights: 1.000, 0.970, 0.885, 0.755, 0.594, 0.406, 0.245, 0.115, 0.030, 0.000 */
+   weights: 1.000, 0.970, 0.885, 0.755, 0.594, 0.406, 0.245, 0.115, 0.030, 0.000
+   Static at rest: zero infinite animations and zero permanent will-change (Kaona Kit perf rule). */
 .living-cover__blob {
   position: absolute;
-  will-change: transform;
-  animation: k-lc-drift 26s ease-in-out infinite alternate;
 }
 
 .living-cover__blob--0 {
@@ -601,15 +602,13 @@ html[dir="rtl"] .k-winbtns {
   border-color: rgba(var(--k-accent-rgb), 0.55);
 }
 
-/* High-refresh spring animations for Radial Wheel */
+/* ─── Kaona Kit 1.0.0 Gestures for Kaona Wheel (s2·d1, s9·b5, s13·w1, s7·d4) ─── */
+
+/* s2·d1: Wheel born under pointer — 0 ms guard: visible immediately at opacity 1, fast scale bloom */
 @keyframes k-wheel-bloom {
   0% {
-    opacity: 0;
-    transform: scale(0.82);
-  }
-  70% {
     opacity: 1;
-    transform: scale(1.018);
+    transform: scale(0.92);
   }
   100% {
     opacity: 1;
@@ -618,5 +617,86 @@ html[dir="rtl"] .k-winbtns {
 }
 
 .animate-wheel-bloom {
-  animation: k-wheel-bloom 135ms cubic-bezier(0.2, 1.15, 0.32, 1) forwards;
+  transform-origin: center;
+  animation: k-wheel-bloom 115ms cubic-bezier(0.22, 0.8, 0.22, 1) both;
+}
+
+/* s9·b5: Translucent glass pill following pointer / active sector */
+.k-wheel-follow-pill {
+  transition: transform 110ms cubic-bezier(0.22, 0.8, 0.22, 1), opacity 95ms ease;
+  pointer-events: none;
+}
+
+/* s13·w1: KaonaMotion.flash() support on SVG wheel sectors (non-blocking 0 ms) */
+g.kaona-flash {
+  background: transparent !important;
+}
+g.kaona-flash > path,
+g.kaona-flash > rect {
+  fill: var(--k-accent) !important;
+  fill-opacity: 0.42 !important;
+  stroke: var(--k-accent) !important;
+}
+g.kaona-flash.kaona-flash-off > path,
+g.kaona-flash.kaona-flash-off > rect {
+  fill: transparent !important;
+  fill-opacity: 0.06 !important;
+}
+
+/* s7·d4: Shortcut keycap HUD shown briefly in glass when a shortcut fires */
+@keyframes k-key-hud-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.94);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -54%) scale(0.97);
+  }
+}
+
+.k-key-hud {
+  animation: k-key-hud-pop 820ms cubic-bezier(0.22, 0.8, 0.22, 1) forwards;
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+
+/* Motion & performance guardrails: prefers-reduced-motion, kaona-calm, kaona-lite, data-perf="low" */
+@media (prefers-reduced-motion: reduce) {
+  .animate-wheel-bloom,
+  .k-key-hud {
+    animation: none !important;
+  }
+  .k-wheel-follow-pill {
+    transition: none !important;
+  }
+}
+
+html.kaona-calm .animate-wheel-bloom,
+html.kaona-lite .animate-wheel-bloom,
+html[data-perf="low"] .animate-wheel-bloom,
+html.kaona-calm .k-key-hud,
+html.kaona-lite .k-key-hud,
+html[data-perf="low"] .k-key-hud {
+  animation: none !important;
+}
+
+html.kaona-calm .k-wheel-follow-pill,
+html.kaona-lite .k-wheel-follow-pill,
+html[data-perf="low"] .k-wheel-follow-pill {
+  transition: none !important;
+}
+
+html.kaona-lite .k-key-hud,
+html[data-perf="low"] .k-key-hud {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
