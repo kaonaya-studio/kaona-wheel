@@ -32,7 +32,7 @@ ZIP="$OUT/Kaona-Wheel-${VERSION}-macOS.zip"
 if [ "$MODE" != "--notarize-only" ]; then
   ID="$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')"
   if [ -z "$ID" ]; then echo "Certificat Developer ID introuvable"; exit 1; fi
-  echo "1. Signature (runtime renforcé, horodatage) avec $ID…"
+  echo "1. Signature (runtime renforcé, horodatage) avec ${ID}…"
   # Inside out: the native daemon sits in app.asar.unpacked, which --deep does not reach.
   find "$APP/Contents/Resources/app.asar.unpacked" -type f -perm -u+x 2>/dev/null | while read -r bin; do
     if file "$bin" | grep -q "Mach-O"; then

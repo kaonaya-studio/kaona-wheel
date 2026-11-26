@@ -1468,6 +1468,11 @@ async function main() {
     const notarizeSh = fs.readFileSync(path.join(root, "scripts", "sign-notarize-macos.sh"), "utf8");
     assert.ok(notarizeSh.includes("--options runtime --timestamp --entitlements") && notarizeSh.includes("app.asar.unpacked") && notarizeSh.includes("notarytool submit") && notarizeSh.includes("stapler staple"), "Signature Developer ID, daemon compris, notarisation et agrafage");
     assert.ok(macSh.includes("sign-notarize-macos.sh\" \"$APP\" --sign-only"), "Build macOS : Developer ID + runtime renforcé si disponible");
+    // bash 3.2 (macOS) reads a non-ASCII character right after $VAR as part of its name.
+    for (const f of ["sign-notarize-macos.sh", "build-macos-app.sh", "build-linux-deb.sh"]) {
+      const src = fs.readFileSync(path.join(root, "scripts", f), "utf8");
+      assert.ok(!/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(src), f + " : écrire $" + "{VAR} devant un caractère non ASCII");
+    }
     logPass("Intégrité app.asar : empreinte de l'en-tête embarquée dans l'exécutable, fuse activé ; fuses macOS et Linux branchés");
   }
 
