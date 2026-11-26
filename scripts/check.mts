@@ -1466,7 +1466,9 @@ async function main() {
     assert.ok(ent.includes("com.apple.security.cs.allow-jit") && ent.includes("com.apple.security.automation.apple-events"), "Droits macOS : JIT V8 et Apple Events");
     assert.ok(!ent.includes("disable-library-validation") && !ent.includes("device.camera") && !ent.includes("device.audio-input"), "Droits macOS : rien de plus");
     const notarizeSh = fs.readFileSync(path.join(root, "scripts", "sign-notarize-macos.sh"), "utf8");
-    assert.ok(notarizeSh.includes("--options runtime --timestamp --entitlements") && notarizeSh.includes("app.asar.unpacked") && notarizeSh.includes("notarytool submit") && notarizeSh.includes("stapler staple"), "Signature Developer ID, daemon compris, notarisation et agrafage");
+    assert.ok(notarizeSh.includes("codesign --force --options runtime") && notarizeSh.includes("notarytool submit") && notarizeSh.includes("stapler staple"), "Signature Developer ID avec runtime renforcé, notarisation et agrafage");
+    // Apple refused --deep (26/11): libraries in Versions/A/Libraries and ShipIt were left unsigned.
+    assert.ok(notarizeSh.includes("deepest_first") && notarizeSh.includes('grep -q "^Mach-O"') && !/codesign[^\n]*--deep[^\n]*-s "\$ID"/.test(notarizeSh), "Chaque binaire Mach-O signé, du plus profond vers l'app, sans --deep");
     assert.ok(macSh.includes("sign-notarize-macos.sh\" \"$APP\" --sign-only"), "Build macOS : Developer ID + runtime renforcé si disponible");
     // bash 3.2 (macOS) reads a non-ASCII character right after $VAR as part of its name.
     for (const f of ["sign-notarize-macos.sh", "build-macos-app.sh", "build-linux-deb.sh"]) {

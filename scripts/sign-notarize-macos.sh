@@ -29,17 +29,30 @@ OUT="$(dirname "$APP")"
 VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
 ZIP="$OUT/Kaona-Wheel-${VERSION}-macOS.zip"
 
+# Deepest paths first: a bundle is only signed once everything inside it is.
+deepest_first() { awk -F/ '{ print NF "\t" $0 }' | sort -rn | cut -f2-; }
+
 if [ "$MODE" != "--notarize-only" ]; then
-  ID="$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')"
+  if [ "${SIGN_TEST_ADHOC:-}" = "1" ]; then
+    # Tests over SSH only: same walk, ad hoc signature, no Apple timestamp.
+    ID="-"; TS="--timestamp=none"
+  else
+    ID="$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')"
+    TS="--timestamp"
+  fi
   if [ -z "$ID" ]; then echo "Certificat Developer ID introuvable"; exit 1; fi
   echo "1. Signature (runtime renforcé, horodatage) avec ${ID}…"
-  # Inside out: the native daemon sits in app.asar.unpacked, which --deep does not reach.
-  find "$APP/Contents/Resources/app.asar.unpacked" -type f -perm -u+x 2>/dev/null | while read -r bin; do
-    if file "$bin" | grep -q "Mach-O"; then
-      codesign --force --options runtime --timestamp --entitlements "$ENT" -s "$ID" "$bin"
-    fi
+  sign() { codesign --force --options runtime "$TS" --entitlements "$ENT" -s "$ID" "$1"; }
+  # Every Mach-O file, wherever it is: --deep misses libraries in
+  # Versions/A/Libraries, Squirrel's ShipIt and the daemon in app.asar.unpacked.
+  find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/*" | deepest_first | while read -r f; do
+    if file -b "$f" | grep -q "^Mach-O"; then sign "$f"; fi
   done
-  codesign --force --deep --options runtime --timestamp --entitlements "$ENT" -s "$ID" "$APP"
+  # Then the nested bundles (helper apps, frameworks), then the app itself.
+  find "$APP/Contents" -type d \( -name "*.app" -o -name "*.framework" \) | deepest_first | while read -r b; do
+    sign "$b"
+  done
+  sign "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
   if [ "$MODE" = "--sign-only" ]; then exit 0; fi
 fi
