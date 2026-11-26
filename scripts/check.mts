@@ -748,6 +748,55 @@ async function main() {
     "FileDescription épuré strictement à 'Kaona Wheel' requis dans build-windows-installer.mjs"
   );
 
+  // kaona-os HANDOFFS/19: Windows installer and first-boot hygiene (R1-R4).
+  {
+    const nsi = buildWinSrc.slice(buildWinSrc.indexOf("const nsiContent = `"), buildWinSrc.indexOf("fs.writeFileSync(nsiScriptPath"));
+    assert.ok(nsi.length > 1000, "Script NSIS trouvé dans build-windows-installer.mjs");
+    // R1: the installer never writes a Run key (it only removes them on uninstall).
+    assert.ok(!/WriteReg\w+\s+HK\w+\s+"[^"]*CurrentVersion\\\\+Run"/.test(nsi), "R1 : aucune clé Run écrite par l'installeur");
+    assert.ok(!/\\Startup\b|\$SMSTARTUP/i.test(nsi), "R1 : aucun raccourci dans le dossier Démarrage");
+    const defaults = require(path.join(root, "electron", "default-config.cjs"));
+    const defaultSettings = (defaults.DEFAULT_CONFIG || defaults.defaultConfig || defaults).settings;
+    assert.equal(defaultSettings.launchAtStartup, false, "R1 : lancement au démarrage décoché par défaut");
+    const mainForRun = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const loginCalls = mainForRun.split("app.setLoginItemSettings(").length - 1;
+    const setFn = mainForRun.slice(mainForRun.indexOf("function setLaunchAtStartup("), mainForRun.indexOf("function setLaunchAtStartup(") + 3000);
+    assert.ok(loginCalls === 1 && setFn.includes("app.setLoginItemSettings("), "R1 : la clé Run n'est écrite que par setLaunchAtStartup (choix de l'utilisateur)");
+    const bootBlock = mainForRun.slice(mainForRun.indexOf("app.whenReady().then("));
+    assert.ok(!bootBlock.slice(0, bootBlock.indexOf("\n});")).includes("setLaunchAtStartup("), "R1 : rien n'active le démarrage auto au lancement");
+    // R2: "Run Kaona Wheel" unchecked on a first install, nothing launched in /S.
+    assert.ok(
+      nsi.includes('ReadRegStr $IsUpdate HKCU "Software\\\\Kaona Wheel" "Install_Dir"') &&
+        nsi.includes("!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow") &&
+        nsi.indexOf("MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow") < nsi.indexOf("!insertmacro MUI_PAGE_FINISH") &&
+        /Function FinishShow\s+StrCmp \$IsUpdate "" 0 \+2\s+SendMessage \$mui\.FinishPage\.Run 0x00F1 0 0/.test(nsi),
+      "R2 : case « Lancer » décochée à la première installation"
+    );
+    assert.ok(!/\bExec(Shell|Wait)?\s/.test(nsi.replace(/nsExec::ExecToLog '"\$SYSDIR\\\\taskkill\.exe"[^\n]*/g, "")), "R2 : l'installeur ne lance aucun programme (hors taskkill)");
+    // R4: no process injection or encoded PowerShell anywhere in the shipped code.
+    const shipped = [
+      hookCsSrc,
+      fs.readFileSync(path.join(root, "native", "wheel-hook-macos.swift"), "utf8"),
+      fs.readFileSync(path.join(root, "native", "wheel-hook-linux.py"), "utf8"),
+      ...fs.readdirSync(path.join(root, "electron"), { recursive: true })
+        .map(String)
+        .filter((f) => /\.(c?js|mjs)$/.test(f))
+        .map((f) => fs.readFileSync(path.join(root, "electron", f), "utf8")),
+    ].join("\n");
+    for (const bad of ["WriteProcessMemory", "CreateRemoteThread", "VirtualAllocEx", "NtWriteVirtualMemory", "QueueUserAPC", "SetThreadContext", "LoadLibrary", "-EncodedCommand", "-encodedcommand", "FromBase64String"]) {
+      assert.ok(!shipped.includes(bad), `R4 : ${bad} absent du code livré`);
+    }
+    // Only low-level hooks (no DLL injected into other processes), and OpenProcess read-only.
+    assert.ok(!/SetWindowsHookEx\((?!WH_MOUSE_LL|WH_KEYBOARD_LL|int idHook)/.test(hookCsSrc), "R4 : seuls les hooks bas niveau WH_MOUSE_LL / WH_KEYBOARD_LL");
+    for (const m of hookCsSrc.matchAll(/OpenProcess\(([^,]+),/g)) {
+      assert.ok(/SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|uint dwDesiredAccess/.test(m[1]), "R4 : OpenProcess en lecture seule : " + m[1]);
+    }
+    // R3: no UDP / LAN discovery in Wheel; the LAN share server starts only on demand.
+    assert.ok(!/require\(["']node:dgram["']\)|require\(["']dgram["']\)|53318/.test(shipped), "R3 : aucun trafic UDP ni port 53318");
+    assert.ok(!bootBlock.slice(0, bootBlock.indexOf("\n});")).includes("ensureLanShareServer"), "R3 : partage LAN jamais démarré au lancement");
+    logPass("HANDOFFS/19 : installeur Windows (0 clé Run, « Lancer » décoché à la 1re installation, rien en /S), 0 injection ni PowerShell encodé, 0 UDP");
+  }
+
   // Security & process consolidation checks in electron/main.cjs
   const mainCjsSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
   const updaterCjsSrc = fs.readFileSync(path.join(root, "electron", "updater.cjs"), "utf8");

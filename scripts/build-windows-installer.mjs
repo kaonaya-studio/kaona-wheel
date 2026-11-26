@@ -283,11 +283,16 @@ VIAddVersionKey /LANG=0 "ProductVersion" "${pkg.version}"
 !define MUI_ICON "${iconIco.replace(/\\/g, "\\\\")}"
 !define MUI_UNICON "${iconIco.replace(/\\/g, "\\\\")}"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\\Kaona Wheel.exe"
-
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+; kaona-os HANDOFFS/19 R2 (same rule as Kaona Flow, approved by Lucas 26/11): on a first
+; install "Run Kaona Wheel" is unchecked (the app starts global mouse/keyboard hooks and
+; several processes); it stays checked for an update, which closes Kaona Wheel first.
+; In silent mode (/S) this page does not exist: nothing is launched.
+Var IsUpdate
+!define MUI_FINISHPAGE_RUN "$INSTDIR\\Kaona Wheel.exe"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -311,7 +316,14 @@ VIAddVersionKey /LANG=0 "ProductVersion" "${pkg.version}"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Function .onInit
+  ; An existing install (its folder is recorded before any file is copied) means an update.
+  ReadRegStr $IsUpdate HKCU "Software\\Kaona Wheel" "Install_Dir"
   !insertmacro MUI_LANGDLL_DISPLAY
+FunctionEnd
+
+Function FinishShow
+  StrCmp $IsUpdate "" 0 +2
+    SendMessage $mui.FinishPage.Run 0x00F1 0 0 ; BM_SETCHECK, BST_UNCHECKED
 FunctionEnd
 
 ; The install folder must be a dedicated "Kaona Wheel" folder (12 = length of "\\Kaona Wheel").
