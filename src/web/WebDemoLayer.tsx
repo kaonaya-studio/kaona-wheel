@@ -23,6 +23,7 @@ import {
   isModifierKey,
   isWebDemoEmptySlice,
   makeWebDemoEmptySlice,
+  MOUSE_BUTTON_LABELS,
   mouseButtonFromEvent,
   onLocalEvent,
   setWebTestWheelOpener,
@@ -118,6 +119,20 @@ function keyMatches(t: TriggerBinding, e: KeyboardEvent): boolean {
     !!t.shift === e.shiftKey &&
     !!t.win === e.metaKey
   );
+}
+
+// Libellé affiché, recalculé depuis le raccourci : le libellé enregistré peut venir d'ailleurs
+// (configuration par défaut du shim, en français et avec un nom de souris)
+function displayTriggerLabel(t: TriggerBinding | undefined): string {
+  if (!t) return "your shortcut";
+  if ((t.kind || "key") === "mouse") return MOUSE_BUTTON_LABELS[t.mouseButton || "Mouse5"];
+  const parts: string[] = [];
+  if (t.ctrl) parts.push("Ctrl");
+  if (t.alt) parts.push("Alt");
+  if (t.shift) parts.push("Shift");
+  if (t.win) parts.push("Win");
+  parts.push(t.key || "Space");
+  return parts.join("+");
 }
 
 const STEP_TITLES = ["Choose a shortcut", "Record your shortcut", "Hold to open the wheel", "Choose an action"];
@@ -486,9 +501,9 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
   };
 
   const trig = config.settings.trigger;
-  const triggerLabel = trig?.label || "your shortcut";
-  const keyboardTrigger =
-    trig?.kind === "key" || (config.settings.secondaryTrigger?.enabled && config.settings.secondaryTrigger.kind === "key");
+  const triggerLabel = displayTriggerLabel(trig);
+  // L'indice de focus ne concerne que le raccourci #1 au clavier (la souris arrive sans focus)
+  const keyboardTrigger = (trig?.kind || "key") === "key";
   const modal = tutorialOpen && step < 2;
 
   const focusHint = !pageFocused && (
@@ -557,7 +572,7 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
               <KaonaIcon name={isKey ? "Keyboard" : "Mouse"} size={14} className="text-[var(--k-accent)]" />
               <span className="text-xs font-semibold text-[var(--k-fg)]">Shortcut:</span>
               <code className="px-2 py-0.5 rounded-md bg-[var(--k-surface)] border border-[var(--k-accent)]/50 text-xs font-mono text-[var(--k-accent)]">
-                {recorded || triggerLabel}
+                {recorded || "Not recorded yet"}
               </code>
             </div>
             <button
