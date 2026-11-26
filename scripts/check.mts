@@ -1144,7 +1144,8 @@ async function main() {
       updaterCjsSrc.includes("update:progress") &&
       updaterCjsSrc.includes("update:available") &&
       mainCjsSrc.includes("powerMonitor") &&
-      mainCjsSrc.includes("system:relaunchAdmin") &&
+      fs.readFileSync(path.join(root, "electron", "ipc", "system-ipc.cjs"), "utf8").includes("system:relaunchAdmin") &&
+      mainCjsSrc.includes("WINDOWS_ELEVATED_RELAUNCH_COMMAND") &&
       mainCjsSrc.includes("resolveDeepLTargetLang") &&
       mainCjsSrc.includes("app.asar.unpacked") &&
       hookCsSrc.includes("WM_REHOOK") &&
@@ -1255,8 +1256,10 @@ async function main() {
     // Wiring: sinks gated in the main process, sync validated, updater hash mandatory.
     const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
     const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
-    assert.ok(mainSrc.includes("configGuard.sanitizeImportedConfig(raw, currentConfig)"));
-    assert.ok(mainSrc.includes("configGuard.sanitizeProfile({ ...rawCandidate, id: cleanId })"));
+    const configIpcSrc = fs.readFileSync(path.join(root, "electron", "ipc", "config-ipc.cjs"), "utf8");
+    assert.ok(configIpcSrc.includes("configGuard.sanitizeImportedConfig(raw, deps.getConfig())"));
+    assert.ok(configIpcSrc.includes("configGuard.sanitizeProfile({ ...rawCandidate, id: cleanId })"));
+    assert.ok(mainSrc.includes("registerConfigIpc(ipcMain, {"), "Import de configuration et de profil branché via config-ipc.cjs");
     assert.ok(mainSrc.split("ensureSensitiveApproved(").length - 1 >= 6, "Garde d'approbation sur tous les points d'exécution");
     assert.ok(syncSrc.includes("configGuard.sanitizeProfile(rEntry.v)") && syncSrc.includes("configGuard.sanitizeMacros(remMacros.v)"));
     assert.ok(!syncSrc.includes("clipboardPrivacyGuard: p.clipboardPrivacyGuard"), "Le cloud ne peut pas désactiver le garde-fou");
@@ -1383,7 +1386,7 @@ async function main() {
     assert.ok(lanShareSrc.includes("srv.listen(0, host,") && !lanShareSrc.includes('srv.listen(0, "0.0.0.0"'), "Partage LAN lié à l'adresse LAN seulement");
     assert.ok(mainSrc.includes("ALLOWED_SQLITE_QUERIES"), "Requêtes SQLite limitées");
     assert.ok(mainSrc.includes("MACRO_RECORD_MAX_MS"), "Enregistrement de macro limité dans le temps");
-    assert.ok(mainSrc.includes("lastListedPortPids.has(numPid)"), "Arrêt de processus limité aux ports listés");
+    assert.ok(fs.readFileSync(path.join(root, "electron", "ipc", "system-ipc.cjs"), "utf8").includes("if (!listedPids.has(numPid))"), "Arrêt de processus limité aux ports listés");
     assert.ok(!/Stremio|M-Audio AIR|LG OLED/.test(mainSrc + fs.readFileSync(path.join(root, "src", "core", "actionCatalog.ts"), "utf8")), "Traces personnelles retirées");
     assert.ok(instSrc.includes("[FuseV1Options.RunAsNode]: false") && instSrc.includes("[FuseV1Options.OnlyLoadAppFromAsar]: true"), "Fuses Electron");
     logPass("Étape 2 : session et historique chiffrés, consentement Cloud, secrets retenus, icônes data:, mode Administrateur restreint, partage LAN, fuses");
@@ -1935,11 +1938,227 @@ async function main() {
       h["shelf:clear"]();
       assert.deepEqual(files, []);
     }
+    // Wheel configuration and single profiles (D.8).
+    {
+      const cfgIpc = require("../electron/ipc/config-ipc.cjs");
+      const configGuard = require("../electron/config-guard.cjs");
+      const secret = "sk-ant-api03-" + "x".repeat(40);
+      assert.equal(configGuard.containsSecretText({ text: secret }), true, "Précondition : la clé d'essai est vue comme un secret");
+
+      // Shareable export: device-only settings and items with a secret are removed.
+      const config = {
+        version: "2.5.9",
+        settings: { theme: "dark", launchAtStartup: true, bugReportWebhookUrl: "https://hook", excludedExes: ["a.exe"], tapAction: { type: "text", text: secret } },
+        profiles: [{ id: "p1", name: "Ok" }, { id: "p2", name: "Clé", ring1: [{ text: secret }] }],
+        macros: [{ id: "m1", steps: [] }],
+        scratchpad: "notes privées",
+      };
+      const { payload, removed } = cfgIpc.buildShareableExport(config, configGuard);
+      assert.equal(removed, 1);
+      assert.deepEqual(payload.profiles.map((p: any) => p.id), ["p1"]);
+      assert.deepEqual(Object.keys(payload).sort(), ["macros", "profiles", "settings", "version"], "Ni bloc-notes ni extraits dans l'export à partager");
+      for (const k of cfgIpc.DEVICE_ONLY_SETTINGS) assert.ok(!(k in payload.settings), "Réglage propre à l'appareil retiré : " + k);
+      assert.ok(!("tapAction" in payload.settings), "Action du tap avec un secret retirée");
+      assert.equal(payload.settings.theme, "dark");
+      assert.equal(config.settings.launchAtStartup, true, "La configuration en mémoire n'est pas modifiée");
+      assert.equal(cfgIpc.normalizeConfigExportPath("C:/a/conf"), "C:/a/conf.kaonawheel.json");
+      assert.equal(cfgIpc.normalizeConfigExportPath("C:/a/conf.json"), "C:/a/conf.json");
+      assert.equal(cfgIpc.profileFileSlug({ name: "  Mon Profil Été! " }), "mon-profil-t");
+      assert.equal(cfgIpc.profileFileSlug({ name: "***" }), "profile");
+
+      // Imported profile: envelope or bare, "global" id never kept, invalid rejected.
+      const fr = (f: string) => f;
+      const fromEnvelope = cfgIpc.buildImportedProfile({ schema: "kaona-wheel-profile-v1", profile: { id: "global", name: "x".repeat(80), ring1: [] } }, { configGuard, msgLocale: fr, now: () => 42 });
+      assert.equal(fromEnvelope.id, "prof_42", "L'id global n'est jamais repris");
+      assert.equal(fromEnvelope.name.length, 60);
+      assert.equal(fromEnvelope.isDefault, false);
+      assert.equal(cfgIpc.buildImportedProfile({ id: "p9", ring1: [] }, { configGuard, msgLocale: fr }).id, "p9");
+      assert.equal(cfgIpc.buildImportedProfile({ nope: true }, { configGuard, msgLocale: fr }), null);
+      assert.equal(cfgIpc.buildImportedProfile(null, { configGuard, msgLocale: fr }), null);
+
+      // Handlers, with fake dialogs and approvals.
+      const makeCfg = (opts: { untrusted?: any[]; choice?: string; confirm?: number; saveTo?: string; openFile?: any; kind?: number }) => {
+        const { h, ipc } = makeIpc();
+        let current: any = { version: "2.5.9", settings: { theme: "dark", launchAtStartup: true }, profiles: [{ id: "def", isDefault: true, name: "Défaut", ring1: [] }], macros: [], deletedProfileIds: ["p9"] };
+        const log: string[] = [];
+        const written: Record<string, string> = {};
+        cfgIpc.registerConfigIpc(ipc, {
+          getConfig: () => current,
+          setConfig: (c: any) => (current = c),
+          applyConfig: () => log.push("apply"),
+          buildBootstrap: () => ({ config: current, platform: "test" }),
+          deepMergeConfig: (c: any) => ({ ...c, merged: true }),
+          defaultConfig: { version: "2.5.9", settings: {}, profiles: [], macros: [] },
+          configGuard,
+          approvals: {
+            listUntrustedSensitive: () => opts.untrusted || [],
+            getLocallyTrustedFingerprints: () => new Set(),
+            confirmImportOfSensitive: async () => (log.push("confirmSensitive"), opts.choice || "cancel"),
+            quarantineSensitive: () => log.push("quarantine"),
+            releaseSensitive: () => log.push("release"),
+          },
+          dialog: {
+            showMessageBox: async () => (log.push("box"), { response: opts.kind ?? opts.confirm ?? 1 }),
+            showSaveDialog: async () => (opts.saveTo ? { canceled: false, filePath: opts.saveTo } : { canceled: true }),
+            showOpenDialog: async () => (opts.openFile ? { canceled: false, filePaths: ["in.json"] } : { canceled: true }),
+          },
+          getParentWindow: () => null,
+          getDocumentsDir: () => "/docs",
+          readImportedJsonFile: () => opts.openFile,
+          writeTextFile: (f: string, t: string) => (written[f] = t),
+          msgLocale: fr,
+          path,
+          now: () => Date.parse("2026-11-26T12:00:00Z"),
+        });
+        return { h, log, written, cur: () => current };
+      };
+
+      {
+        const t = makeCfg({});
+        assert.deepEqual(t.h["wheel:getBootstrap"]().platform, "test");
+        const saved = t.h["wheel:saveConfig"]({}, { settings: { theme: "light" }, profiles: [] });
+        assert.equal(saved.merged, true);
+        assert.deepEqual(t.log, ["apply"]);
+        const reset = t.h["wheel:resetDefaults"]();
+        assert.deepEqual(reset.profiles, []);
+        reset.profiles.push("x");
+        assert.deepEqual(t.h["wheel:resetDefaults"]().profiles, [], "Réinitialisation : copie neuve des valeurs par défaut");
+      }
+      {
+        const t = makeCfg({ kind: 0 });
+        assert.deepEqual(await t.h["wheel:exportConfig"](), { ok: false }, "Export annulé");
+        const t2 = makeCfg({ kind: 1, saveTo: "/out/conf" });
+        const r = await t2.h["wheel:exportConfig"]();
+        assert.deepEqual(r, { ok: true, filePath: "/out/conf.kaonawheel.json", shareable: true, removed: 0 });
+        assert.ok(!("launchAtStartup" in JSON.parse(t2.written["/out/conf.kaonawheel.json"]).settings));
+        const t3 = makeCfg({ kind: 2, saveTo: "/out/full.json" });
+        await t3.h["wheel:exportConfig"]();
+        assert.equal(JSON.parse(t3.written["/out/full.json"]).settings.launchAtStartup, true, "Sauvegarde complète : tout");
+      }
+      {
+        // Whole-config import: invalid file, user cancels, sensitive items quarantined.
+        const bad = makeCfg({ openFile: "pas un objet" });
+        assert.equal((await bad.h["wheel:importConfig"]()).ok, false);
+        assert.deepEqual(bad.log, []);
+        const good = { version: "2.5.9", settings: {}, profiles: [{ id: "p1", name: "A", ring1: [] }], macros: [] };
+        const cancel = makeCfg({ openFile: good, confirm: 0 });
+        assert.deepEqual(await cancel.h["wheel:importConfig"](), { ok: false });
+        assert.deepEqual(cancel.log, ["box"], "Pas d'import sans confirmation");
+        const q = makeCfg({ openFile: good, untrusted: [{ fp: "x" }], choice: "ask" });
+        const r = await q.h["wheel:importConfig"]();
+        assert.equal(r.ok, true);
+        assert.deepEqual(q.log, ["confirmSensitive", "quarantine", "apply"], "Actions sensibles venues d'ailleurs : quarantaine, pas de seconde boîte");
+        const c2 = makeCfg({ openFile: good, untrusted: [{ fp: "x" }], choice: "cancel" });
+        assert.deepEqual(await c2.h["wheel:importConfig"](), { ok: false });
+        assert.ok(!c2.log.includes("apply"));
+      }
+      {
+        // Single profile: export envelope, import adds it and revives a deleted id, never replaces a default.
+        const t = makeCfg({ saveTo: "/out/p" });
+        assert.equal((await t.h["profile:exportSingle"]({}, "nope")).ok, false);
+        const ex = await t.h["profile:exportSingle"]({}, "def");
+        assert.equal(ex.filePath, "/out/p.kaonaprofile.json");
+        const env = JSON.parse(t.written[ex.filePath]);
+        assert.equal(env.schema, "kaona-wheel-profile-v1");
+        assert.equal(env.exportedAt, "2026-11-26T12:00:00.000Z");
+        const imp = makeCfg({ openFile: { profile: { id: "p9", name: "Neuf", ring1: [] } } });
+        const r = await imp.h["profile:importSingle"]();
+        assert.equal(r.ok, true);
+        assert.deepEqual(imp.cur().profiles.map((p: any) => p.id), ["def", "p9"]);
+        assert.deepEqual(imp.cur().deletedProfileIds, [], "Profil importé retiré de la liste des supprimés");
+        const def = makeCfg({ openFile: { profile: { id: "def", name: "Remplaçant", ring1: [] } } });
+        await def.h["profile:importSingle"]();
+        assert.equal(def.cur().profiles[0].name, "Défaut", "Un profil par défaut n'est jamais écrasé par un import");
+        assert.equal(def.cur().profiles.length, 2);
+        const sens = makeCfg({ openFile: { profile: { id: "p7", ring1: [] } }, untrusted: [{ fp: "y" }], choice: "cancel" });
+        assert.deepEqual(await sens.h["profile:importSingle"](), { ok: false });
+        assert.equal(sens.cur().profiles.length, 1);
+        const invalid = makeCfg({ openFile: { foo: 1 } });
+        assert.equal((await invalid.h["profile:importSingle"]()).ok, false);
+      }
+    }
+
+    // System tools (D.8): only listed, still-listening PIDs may be killed.
+    {
+      const { refusePortKill, registerSystemIpc } = require("../electron/ipc/system-ipc.cjs");
+      const fr = (f: string) => f;
+      assert.equal(refusePortKill(4, { ownPid: 100, listedPids: new Set([4]), msgLocale: fr }), "PID protégé");
+      assert.equal(refusePortKill(100, { ownPid: 100, listedPids: new Set([100]), msgLocale: fr }), "PID protégé");
+      assert.equal(refusePortKill(1.5, { ownPid: 100, listedPids: new Set(), msgLocale: fr }), "PID protégé");
+      assert.match(refusePortKill(500, { ownPid: 100, listedPids: new Set(), msgLocale: fr }), /absent/);
+      assert.equal(refusePortKill(500, { ownPid: 100, listedPids: new Set([500]), msgLocale: fr }), null);
+      assert.match(refusePortKill(500, { ownPid: 100, listedPids: new Set([500]), freshPorts: [{ pid: 600 }], msgLocale: fr }), /n'écoute plus/);
+
+      const makeSys = (platform: string, over: Record<string, any> = {}) => {
+        const { h, ipc } = makeIpc();
+        const log: string[] = [];
+        let ports = [{ pid: 500 }, { pid: 501 }];
+        let launch = false;
+        registerSystemIpc(ipc, {
+          platform,
+          ownPid: 100,
+          setLaunchAtStartup: (v: boolean) => (launch = v),
+          getLaunchAtStartup: () => launch,
+          performCleanRelaunch: () => log.push("relaunch"),
+          isAdmin: () => false,
+          relaunchElevated: async () => log.push("uac"),
+          exitForElevatedRelaunch: () => log.push("exit"),
+          getAppDir: () => "/app",
+          getDataDir: () => "/data",
+          openPath: async (d: string) => log.push("open:" + d),
+          toggleKeepAwake: (x?: boolean) => !!x,
+          listLocalPorts: async () => ({ ports }),
+          killProcess: async (pid: number) => log.push("kill:" + pid),
+          flushDns: async () => log.push("dns"),
+          queryPermissions: () => ({ ok: true }),
+          requestMacPermission: async (k: string) => log.push("perm:" + k),
+          isDaemonReady: () => false,
+          startDaemon: async () => log.push("daemon"),
+          msgLocale: fr,
+          ...over,
+        });
+        return { h, log, setPorts: (p: any[]) => (ports = p) };
+      };
+      {
+        const t = makeSys("win32");
+        assert.equal(t.h["system:setLaunchAtLogin"]({}, "oui"), true);
+        assert.deepEqual(await t.h["system:killPortProcess"]({}, 500), { ok: false, error: "Processus absent de la liste des ports." }, "Rien avant d'avoir listé les ports");
+        await t.h["system:listLocalPorts"]();
+        assert.deepEqual(await t.h["system:killPortProcess"]({}, "500"), { ok: true });
+        t.setPorts([{ pid: 500 }]);
+        assert.equal((await t.h["system:killPortProcess"]({}, 501)).ok, false, "Processus qui n'écoute plus : pas tué");
+        assert.equal((await t.h["system:killPortProcess"]({}, 999)).ok, false);
+        assert.deepEqual(t.log.filter((l) => l.startsWith("kill:")), ["kill:500"]);
+        t.h["system:openFolder"]({}, "appPath");
+        t.h["system:openFolder"]({}, "C:/Windows");
+        await new Promise((r) => setImmediate(r));
+        assert.deepEqual(t.log.filter((l) => l.startsWith("open:")), ["open:/app", "open:/data"], "Seuls le dossier de l'app et celui des données s'ouvrent");
+        assert.deepEqual(t.h["system:toggleKeepAwake"]({}, true), { ok: true, keepAwake: true });
+        assert.deepEqual(await t.h["system:flushDns"](), { ok: true });
+        assert.deepEqual(await t.h["system:relaunchAdmin"](), { ok: true });
+        assert.deepEqual(t.log.slice(-2), ["uac", "exit"]);
+        await t.h["system:requestPermission"]({}, "screen");
+        assert.equal(t.log.at(-1), "daemon", "Windows : démarrage du daemon s'il est arrêté");
+      }
+      {
+        const refused = makeSys("win32", { relaunchElevated: async () => { throw new Error("UAC refusé"); } });
+        assert.deepEqual(await refused.h["system:relaunchAdmin"](), { ok: false, canceled: true, error: "UAC refusé" });
+        assert.ok(!refused.log.includes("exit"), "UAC refusé : l'app reste ouverte");
+        const admin = makeSys("win32", { isAdmin: () => true });
+        assert.deepEqual(await admin.h["system:relaunchAdmin"](), { ok: true, alreadyAdmin: true });
+        const mac = makeSys("darwin");
+        assert.deepEqual(await mac.h["system:relaunchAdmin"](), { ok: false, error: "Windows only" });
+        await mac.h["system:requestPermission"]({}, "anything");
+        assert.equal(mac.log.at(-1), "perm:accessibility");
+        const dnsFail = makeSys("linux", { flushDns: async () => { throw new Error("pas de resolvectl"); } });
+        assert.deepEqual(await dnsFail.h["system:flushDns"](), { ok: false, error: "pas de resolvectl" });
+      }
+    }
     const mainIpcSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
-    for (const prefix of ['ipcMain.handle("win:', 'ipcMain.on("audio:', 'ipcMain.handle("audio:', 'ipcMain.handle("clipboard:', 'ipcMain.handle("kaonaAccount:', 'ipcMain.handle("macro:', 'ipcMain.handle("trigger:', 'ipcMain.handle("shelf:', 'ipcMain.on("shelf:', 'ipcMain.handle("drop:']) {
+    for (const prefix of ['ipcMain.handle("system:set', 'ipcMain.handle("system:restart', 'ipcMain.handle("system:relaunch', 'ipcMain.handle("system:open', 'ipcMain.handle("system:toggle', 'ipcMain.handle("system:list', 'ipcMain.handle("system:kill', 'ipcMain.handle("system:flush', 'ipcMain.handle("system:check', 'ipcMain.handle("system:request', 'ipcMain.handle("profile:', 'ipcMain.handle("wheel:getBootstrap', 'ipcMain.handle("wheel:saveConfig', 'ipcMain.handle("wheel:resetDefaults', 'ipcMain.handle("wheel:exportConfig', 'ipcMain.handle("wheel:importConfig', 'ipcMain.handle("win:','ipcMain.on("audio:', 'ipcMain.handle("audio:', 'ipcMain.handle("clipboard:', 'ipcMain.handle("kaonaAccount:', 'ipcMain.handle("macro:', 'ipcMain.handle("trigger:', 'ipcMain.handle("shelf:', 'ipcMain.on("shelf:', 'ipcMain.handle("drop:']) {
       assert.ok(!mainIpcSrc.includes(prefix), "Plus de copie dans main.cjs : " + prefix);
     }
-    logPass("IPC par domaine (electron/ipc/ : fenêtre, audio, presse-papiers, compte Kaona, macros, étagère) : valeurs bornées, macros non approuvées bloquées, enregistrement limité");
+    logPass("IPC par domaine (electron/ipc/ : fenêtre, audio, presse-papiers, compte Kaona, macros, étagère, configuration et profils, système) : valeurs bornées, macros non approuvées bloquées, imports contrôlés, seuls les PID listés tués");
   }
 
   // 4k. Kaona Capture bridge with its token (electron/capture-bridge.cjs)
@@ -1996,6 +2215,167 @@ async function main() {
     const engineSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
     assert.ok(engineSrc.includes("captureBridge.request(") && !engineSrc.includes("http.request("), "Tous les appels au pont Capture passent par capture-bridge.cjs");
     logPass("Pont Kaona Capture (electron/capture-bridge.cjs) : jeton X-Kaona-Token, port du fichier, relecture après redémarrage de Capture");
+  }
+
+  // 4l. Ed25519 signature of updates (electron/update-signature.cjs, updater.cjs, scripts/sign-update.mjs)
+  {
+    const crypto = await import("node:crypto");
+    const { Readable } = await import("node:stream");
+    const us = require("../electron/update-signature.cjs");
+    const { createUpdaterService } = require("../electron/updater.cjs");
+    const { signInstaller, verifyInstaller } = await import("./sign-update.mjs");
+
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+    const pubHex = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+    const other = crypto.generateKeyPairSync("ed25519");
+    const sign = (msg: Buffer, key = privateKey) => crypto.sign(null, msg, key).toString("hex");
+
+    // Message format, parsing, URL.
+    const sha = "c".repeat(64);
+    assert.equal(us.signedMessage("2.5.10", sha).toString(), `kaona-wheel-update:v2:version:2.5.10:sha256:${sha}`);
+    assert.throws(() => us.signedMessage("2.5", sha), "Version x.y.z exigée");
+    assert.throws(() => us.signedMessage("2.5.10", "zz"), "Empreinte hexadécimale exigée");
+    assert.equal(us.parseSignatureText(" " + "A".repeat(128) + "\n"), "a".repeat(128));
+    assert.equal(us.parseSignatureText("a".repeat(127)), null);
+    assert.equal(us.signatureUrlFor("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/K_2.exe?x=1#y"), "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/K_2.exe.sig");
+    assert.equal(us.isSignatureCheckEnabled(""), false);
+    assert.equal(us.isSignatureCheckEnabled(pubHex), true);
+    assert.equal(us.UPDATE_PUBLIC_KEY_HEX, "", "Clé de production pas encore choisie : vérification désactivée dans le build");
+
+    // Signature bound to the version, the SHA-256 and the app.
+    const good = sign(us.signedMessage("2.5.10", sha));
+    const v = (o: object) => us.verifyUpdateSignature({ publicKeyHex: pubHex, version: "2.5.10", sha256: sha, signatureHex: good, ...o });
+    assert.equal(v({}), true);
+    assert.equal(v({ version: "2.5.9" }), false, "Rejeu sous une autre version refusé");
+    assert.equal(v({ sha256: "d".repeat(64) }), false, "Autre fichier refusé");
+    assert.equal(v({ publicKeyHex: other.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex") }), false, "Autre clé refusée");
+    assert.equal(v({ signatureHex: sign(Buffer.from(`kaona-darkroom-update:v2:version:2.5.10:sha256:${sha}`)) }), false, "Paquet signé pour une autre appli refusé");
+    assert.equal(v({ publicKeyHex: "" }), false);
+    assert.equal(v({ signatureHex: "pas une signature" }), false);
+
+    // Updater, end to end, with a fake HTTPS server.
+    const installer = crypto.randomBytes(4096);
+    const installerSha = crypto.createHash("sha256").update(installer).digest("hex");
+    const base = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_9.0.0_windows-x86_64.exe";
+    const makeUpdater = ({ keyHex, sigBody, sigStatus = 200, latest = "9.0.0" }: { keyHex: string; sigBody?: string; sigStatus?: number; latest?: string }) => {
+      const requested: string[] = [];
+      let launched = 0;
+      const httpsModule = {
+        get(url: string, _opts: unknown, cb: (res: any) => void) {
+          requested.push(url);
+          const isSig = url.endsWith(".sig");
+          const status = isSig ? sigStatus : 200;
+          const body = isSig ? Buffer.from(sigBody || "") : installer;
+          const req: any = { on: () => req, destroy: () => {} };
+          setImmediate(() => {
+            const res: any = Readable.from([body]);
+            res.statusCode = status;
+            res.headers = { "content-length": String(body.length) };
+            cb(res);
+          });
+          return req;
+        },
+      };
+      const upd = createUpdaterService({
+        app: { isPackaged: true },
+        shell: { openPath: async () => void launched++ },
+        ROOT_DIR: root,
+        APP_BOOT_VERSION: "2.5.9",
+        APP_STARTED_AT: "2026-11-26T00:00:00.000Z",
+        getDataDir: () => root,
+        getLiveState: () => ({}),
+        getProcessElevatedSnapshot: () => false,
+        getHookProc: () => null,
+        getDaemonReady: () => true,
+        getIsQuitting: () => true,
+        isTrustedUpdateApiHost: () => true,
+        isTrustedUpdateHost: (u: URL) => u.hostname === "kaona-api.lucasmoreau.fr",
+        resolveUpdateAssetUrl: (u: string) => u,
+        formatReleaseChangelog: () => "",
+        readLatestAvailableVersion: () => "2.5.9",
+        compareSemver: (a: string, b: string) => {
+          const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+          for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+          return 0;
+        },
+        broadcast: () => {},
+        msgLocale: (fr: string) => fr,
+        httpsModule,
+        updatePublicKeyHex: keyHex,
+      });
+      upd.setCachedRemoteReleaseForTest({ latestVersion: latest, downloadUrl: base, sha256: installerSha, size: installer.length });
+      return { upd, requested, launched: () => launched };
+    };
+    const validSig = sign(us.signedMessage("9.0.0", installerSha)) + "\n";
+
+    // No key embedded: today's behaviour, SHA-256 only, no .sig fetched.
+    {
+      const t = makeUpdater({ keyHex: "" });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(r.signatureChecked, false);
+      assert.deepEqual(t.requested, [base]);
+      assert.equal(t.launched(), 1);
+    }
+    // Key embedded, valid signature: installed.
+    {
+      const t = makeUpdater({ keyHex: pubHex, sigBody: validSig });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(r.signatureChecked, true);
+      assert.deepEqual(t.requested, [base + ".sig", base], "Signature lue avant l'installeur");
+      assert.equal(t.launched(), 1);
+    }
+    // Key embedded, no signature published: refused before downloading the installer.
+    {
+      const t = makeUpdater({ keyHex: pubHex, sigStatus: 404 });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, false);
+      assert.deepEqual(t.requested, [base + ".sig"], "Pas de téléchargement sans signature");
+      assert.equal(t.launched(), 0);
+    }
+    // Key embedded, signature of an older version (replay): refused, nothing launched.
+    {
+      const t = makeUpdater({ keyHex: pubHex, sigBody: sign(us.signedMessage("2.5.8", installerSha)) });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, false);
+      assert.match(r.error, /Ed25519/);
+      assert.equal(t.launched(), 0);
+    }
+    // Key embedded, signature from another key: refused.
+    {
+      const t = makeUpdater({ keyHex: pubHex, sigBody: sign(us.signedMessage("9.0.0", installerSha), other.privateKey) });
+      assert.equal((await t.upd.downloadAndInstallUpdate()).ok, false);
+      assert.equal(t.launched(), 0);
+    }
+    // Oversized .sig: refused.
+    {
+      const t = makeUpdater({ keyHex: pubHex, sigBody: "a".repeat(5000) });
+      assert.equal((await t.upd.downloadAndInstallUpdate()).ok, false);
+      assert.equal(t.launched(), 0);
+    }
+    // Same or older version than the installed one: never installed, key or not.
+    for (const keyHex of ["", pubHex]) {
+      const t = makeUpdater({ keyHex, sigBody: validSig, latest: "2.5.9" });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, false);
+      assert.deepEqual(t.requested, [], "Rien téléchargé pour une version pas plus récente");
+    }
+
+    // Signing script: round trip on a real file.
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-sig-"));
+      const file = path.join(dir, "KaonaWheel_9.0.0_windows-x86_64.exe");
+      fs.writeFileSync(file, installer);
+      signInstaller(file, privateKey, "9.0.0");
+      assert.match(fs.readFileSync(file + ".sig", "utf8"), /^[a-f0-9]{128}\n$/);
+      assert.equal(verifyInstaller(file, "9.0.0", pubHex), true);
+      assert.equal(verifyInstaller(file, "9.0.1", pubHex), false);
+      fs.appendFileSync(file, "x");
+      assert.equal(verifyInstaller(file, "9.0.0", pubHex), false, "Fichier modifié après signature refusé");
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    logPass("Signature Ed25519 des mises à jour (electron/update-signature.cjs) : liée à la version, au fichier et à l'appli, .sig lu avant l'installeur, version plus récente exigée ; désactivée tant que la clé n'est pas choisie");
   }
 
   // 4h. Approval store (electron/approval-store.cjs)

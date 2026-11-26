@@ -39,6 +39,8 @@ const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
 const { registerAccountIpc } = require("./ipc/account-ipc.cjs");
 const { registerMacroIpc } = require("./ipc/macro-ipc.cjs");
 const { registerShelfIpc } = require("./ipc/shelf-ipc.cjs");
+const { registerConfigIpc } = require("./ipc/config-ipc.cjs");
+const { registerSystemIpc } = require("./ipc/system-ipc.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -172,7 +174,6 @@ let lastUipiToastAt = 0;
 const MACRO_RECORD_MAX_MS = 60 * 1000;
 // Set by registerIpcHandlers (electron/ipc/macro-ipc.cjs): owns the recording time limit.
 let macroIpc = null;
-let lastListedPortPids = new Set();
 
 let liveState = {
   isAdmin: false,
@@ -5009,174 +5010,50 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  ipcMain.handle("wheel:getBootstrap", () => ({
-    config: currentConfig,
-    clipboard: clipboardItems,
-    audio: liveState.audio,
-    audioDevices: liveState.audioDevices,
-    audioSessions: liveState.audioSessions,
-    brightness: liveState.brightness,
-    media: liveState.media,
-    macro: liveState.macro,
-    pomodoro: liveState.pomodoro,
-    kaonaApps: getKaonaEcosystemCatalog(),
-    kaonaAccount: kaonaCloudSync ? kaonaCloudSync.getState() : undefined,
-    logiSync: liveState.logiSync,
-    platform: process.platform,
-    systemLocale: detectInstallerOrSystemLocale(),
-  }));
-
-  ipcMain.handle("wheel:saveConfig", (_e, nextConfig) => {
-    currentConfig = configGuard.stripUnsafeIconUrls(deepMergeConfig(nextConfig, { isRuntimeSave: true }));
-    persistConfig();
-    syncDaemonConfig();
-    rebuildTrayMenu();
-    broadcast("config:updated", currentConfig);
-    return currentConfig;
-  });
-
-  ipcMain.handle("wheel:resetDefaults", () => {
-    currentConfig = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-    persistConfig();
-    syncDaemonConfig();
-    rebuildTrayMenu();
-    broadcast("config:updated", currentConfig);
-    return currentConfig;
-  });
-
-  ipcMain.handle("wheel:exportConfig", async () => {
-    const kind = await dialog.showMessageBox(studioWindow, {
-      type: "question",
-      title: "Kaona Wheel",
-      message: msgLocale("Que voulez-vous exporter ?", "What do you want to export?"),
-      detail: msgLocale(
-        "Export à partager : profils, macros, thème et réglages de la roue. Sans bloc-notes, extraits, historique de la pipette ni réglages propres à cet appareil ; les éléments qui contiennent une clé d'API ou un jeton sont retirés.\n\nSauvegarde complète : tout, y compris le bloc-notes et les extraits. À garder pour vous.",
-        "Shareable export: profiles, macros, theme and wheel settings. No scratchpad, snippets, eyedropper history or device-specific settings; items containing an API key or token are removed.\n\nFull backup: everything, including the scratchpad and snippets. Keep it to yourself."
-      ),
-      buttons: [
-        msgLocale("Annuler", "Cancel"),
-        msgLocale("Export à partager", "Shareable export"),
-        msgLocale("Sauvegarde complète", "Full backup"),
-      ],
-      defaultId: 1,
-      cancelId: 0,
-      noLink: true,
-    });
-    if (kind.response === 0) return { ok: false };
-    const shareable = kind.response === 1;
-    const res = await dialog.showSaveDialog(studioWindow, {
-      title: msgLocale(
-        "Exporter la configuration Kaona Wheel",
-        "Export Kaona Wheel configuration"
-      ),
-      defaultPath: path.join(
-        app.getPath("documents"),
-        msgLocale("ma-configuration.kaonawheel.json", "kaona-wheel-config.kaonawheel.json")
-      ),
-      filters: [
-        {
-          name: msgLocale("Configuration Kaona Wheel", "Kaona Wheel Configuration"),
-          extensions: ["kaonawheel.json", "json"],
-        },
-      ],
-    });
-    if (res.canceled || !res.filePath) return { ok: false };
-    let outPath = res.filePath;
-    if (!outPath.endsWith(".kaonawheel.json") && outPath.endsWith(".json")) {
-      // Keep user chosen .json or .kaonawheel.json cleanly
-    } else if (!outPath.endsWith(".json")) {
-      outPath += ".kaonawheel.json";
-    }
-    let payload = currentConfig;
-    let removed = 0;
-    if (shareable) {
-      const profiles = (currentConfig.profiles || []).filter((p) => !configGuard.containsSecretText(p));
-      const macros = (currentConfig.macros || []).filter((mc) => !configGuard.containsSecretText(mc));
-      removed =
-        (currentConfig.profiles || []).length - profiles.length + (currentConfig.macros || []).length - macros.length;
-      const settings = { ...currentConfig.settings };
-      for (const key of [
-        "paused",
-        "clipboardPaused",
-        "clipboardPrivacyGuard",
-        "kaonaCloudAutoSync",
-        "launchAtStartup",
-        "startMinimized",
-        "closeBehavior",
-        "excludedExes",
-        "manualProfileOverride",
-        "bugReportWebhookUrl",
-        "onboardingCompleted",
-      ]) {
-        delete settings[key];
-      }
-      if (configGuard.containsSecretText(settings.tapAction)) delete settings.tapAction;
-      payload = { version: currentConfig.version, settings, profiles, macros };
-    }
-    fs.writeFileSync(outPath, JSON.stringify(payload, null, 2), "utf8");
-    return { ok: true, filePath: outPath, shareable, removed };
-  });
-
-  ipcMain.handle("wheel:importConfig", async () => {
-    const res = await dialog.showOpenDialog(studioWindow, {
-      title: msgLocale(
-        "Importer une configuration Kaona Wheel (.kaonawheel.json)",
-        "Import Kaona Wheel configuration (.kaonawheel.json)"
-      ),
-      properties: ["openFile"],
-      filters: [
-        {
-          name: msgLocale("Configuration Kaona Wheel", "Kaona Wheel Configuration"),
-          extensions: ["json"],
-        },
-      ],
-    });
-    if (res.canceled || !res.filePaths || !res.filePaths[0]) return { ok: false };
-    try {
-      const raw = readImportedJsonFile(res.filePaths[0]);
-      let incoming;
-      try {
-        incoming = configGuard.sanitizeImportedConfig(raw, currentConfig);
-      } catch {
-        return {
-          ok: false,
-          error: msgLocale(
-            "Ce fichier JSON n'est pas une configuration Kaona Wheel valide.",
-            "This JSON file is not a valid Kaona Wheel configuration."
-          ),
-        };
-      }
-      const untrusted = listUntrustedSensitive(incoming, getLocallyTrustedFingerprints());
-      const summaryLine = msgLocale(
-        `Remplacer votre configuration par ce fichier ? Vos profils, macros, extraits, notes et réglages (déclencheur compris) seront remplacés par ${incoming.profiles.length} profil(s) importé(s).`,
-        `Replace your configuration with this file? Your profiles, macros, snippets, notes and settings (trigger included) will be replaced by ${incoming.profiles.length} imported profile(s).`
-      );
-      if (untrusted.length > 0) {
-        const choice = await confirmImportOfSensitive(untrusted, summaryLine);
-        if (choice === "cancel") return { ok: false };
-        if (choice === "ask") quarantineSensitive(untrusted);
-        else releaseSensitive(untrusted);
-      } else {
-        const confirm = await dialog.showMessageBox(studioWindow, {
-          type: "question",
-          title: "Kaona Wheel",
-          message: summaryLine,
-          buttons: [msgLocale("Annuler", "Cancel"), msgLocale("Importer", "Import")],
-          defaultId: 1,
-          cancelId: 0,
-          noLink: true,
-        });
-        if (confirm.response !== 1) return { ok: false };
-      }
-      currentConfig = deepMergeConfig(incoming);
+  registerConfigIpc(ipcMain, {
+    getConfig: () => currentConfig,
+    setConfig: (next) => {
+      currentConfig = next;
+    },
+    applyConfig: () => {
       persistConfig();
       syncDaemonConfig();
       rebuildTrayMenu();
       broadcast("config:updated", currentConfig);
-      return { ok: true, config: currentConfig };
-    } catch (err) {
-      return { ok: false, error: String(err) };
-    }
+    },
+    buildBootstrap: () => ({
+      config: currentConfig,
+      clipboard: clipboardItems,
+      audio: liveState.audio,
+      audioDevices: liveState.audioDevices,
+      audioSessions: liveState.audioSessions,
+      brightness: liveState.brightness,
+      media: liveState.media,
+      macro: liveState.macro,
+      pomodoro: liveState.pomodoro,
+      kaonaApps: getKaonaEcosystemCatalog(),
+      kaonaAccount: kaonaCloudSync ? kaonaCloudSync.getState() : undefined,
+      logiSync: liveState.logiSync,
+      platform: process.platform,
+      systemLocale: detectInstallerOrSystemLocale(),
+    }),
+    deepMergeConfig,
+    defaultConfig: DEFAULT_CONFIG,
+    configGuard,
+    approvals: {
+      listUntrustedSensitive,
+      getLocallyTrustedFingerprints,
+      confirmImportOfSensitive,
+      quarantineSensitive,
+      releaseSensitive,
+    },
+    dialog,
+    getParentWindow: () => studioWindow,
+    getDocumentsDir: () => app.getPath("documents"),
+    readImportedJsonFile,
+    writeTextFile: (filePath, text) => fs.writeFileSync(filePath, text, "utf8"),
+    msgLocale,
+    path,
   });
 
   ipcMain.on("overlay:setState", (_e, payload) => {
@@ -5476,9 +5353,88 @@ function registerIpcHandlers() {
     return currentConfig.scratchpad;
   });
 
-  ipcMain.handle("system:setLaunchAtLogin", (_e, enabled) => {
-    setLaunchAtStartup(!!enabled);
-    return currentConfig.settings.launchAtStartup;
+  registerSystemIpc(ipcMain, {
+    platform: process.platform,
+    ownPid: process.pid,
+    setLaunchAtStartup: (enabled) => setLaunchAtStartup(enabled),
+    getLaunchAtStartup: () => currentConfig.settings.launchAtStartup,
+    performCleanRelaunch: () => performCleanRelaunch(),
+    isAdmin: () => !!liveState.isAdmin,
+    relaunchElevated: async () => {
+      const relaunchArgs = JSON.stringify({
+        exe: process.execPath,
+        args: app.isPackaged ? [] : [`"${ROOT_DIR}"`],
+      });
+      await execFileAsync(
+        path.join(WINDOWS_SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_ELEVATED_RELAUNCH_COMMAND],
+        { windowsHide: true, timeout: 25000, env: { ...process.env, KW_RELAUNCH_ARGS: relaunchArgs } }
+      );
+    },
+    exitForElevatedRelaunch: () => {
+      isQuitting = true;
+      closeShelfWindow();
+      if (clipboardTimer) clearInterval(clipboardTimer);
+      if (mediaPollTimer) clearInterval(mediaPollTimer);
+      if (daemonWatchdogTimer) clearInterval(daemonWatchdogTimer);
+      if (hookProc && !hookProc.killed) {
+        try {
+          hookProc.kill();
+        } catch {}
+      }
+      try {
+        app.releaseSingleInstanceLock();
+      } catch {}
+      setTimeout(() => app.exit(0), 80);
+    },
+    getAppDir: () => (app.isPackaged ? path.dirname(process.execPath) : ROOT_DIR),
+    getDataDir,
+    openPath: (dir) => shell.openPath(dir),
+    toggleKeepAwake: (explicit) => toggleKeepAwakeState(explicit),
+    listLocalPorts: () => listLocalPortsAndNetwork(),
+    killProcess: async (pid) => {
+      if (process.platform === "win32") {
+        await execFileAsync(path.join(WINDOWS_SYSTEM32, "taskkill.exe"), ["/PID", String(pid), "/F"], {
+          windowsHide: true,
+        });
+      } else {
+        process.kill(pid, "SIGTERM");
+      }
+    },
+    flushDns: async () => {
+      if (process.platform === "win32") {
+        await execFileAsync("ipconfig.exe", ["/flushdns"], { windowsHide: true });
+      } else if (process.platform === "darwin") {
+        await execFileAsync("dscacheutil", ["-flushcache"]);
+      } else {
+        const resolvectl = findExecutableOnPath("resolvectl");
+        if (resolvectl) {
+          await execFileAsync(resolvectl, ["flush-caches"]);
+        } else {
+          await execFileAsync("systemd-resolve", ["--flush-caches"]);
+        }
+      }
+    },
+    queryPermissions: () => queryOsPermissionsStatus(),
+    requestMacPermission: async (kind) => {
+      if (kind === "screen") {
+        await requestFromDaemon({ cmd: "request_permission", kind: "screen" }, 800);
+        shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").catch(() => {});
+      } else {
+        const { systemPreferences } = require("electron");
+        if (systemPreferences && typeof systemPreferences.isTrustedAccessibilityClient === "function") {
+          systemPreferences.isTrustedAccessibilityClient(true);
+        }
+        await requestFromDaemon({ cmd: "request_permission", kind: "accessibility" }, 800);
+        shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").catch(() => {});
+      }
+    },
+    isDaemonReady: () => daemonReady,
+    startDaemon: async () => {
+      startNativeDaemon();
+      await sleepMs(350);
+    },
+    msgLocale,
   });
 
   function compareSemver(a, b) {
@@ -5622,118 +5578,6 @@ function registerIpcHandlers() {
   });
   updaterService.registerUpdaterIpc(ipcMain);
 
-  ipcMain.handle("system:restartApp", () => {
-    performCleanRelaunch();
-    return { ok: true };
-  });
-
-  ipcMain.handle("system:relaunchAdmin", async () => {
-    if (process.platform !== "win32") {
-      return { ok: false, error: "Windows only" };
-    }
-    if (liveState.isAdmin) {
-      return { ok: true, alreadyAdmin: true };
-    }
-    const relaunchArgs = JSON.stringify({
-      exe: process.execPath,
-      args: app.isPackaged ? [] : [`"${ROOT_DIR}"`],
-    });
-    try {
-      await execFileAsync(
-        path.join(WINDOWS_SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe"),
-        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_ELEVATED_RELAUNCH_COMMAND],
-        { windowsHide: true, timeout: 25000, env: { ...process.env, KW_RELAUNCH_ARGS: relaunchArgs } }
-      );
-      isQuitting = true;
-      closeShelfWindow();
-      if (clipboardTimer) clearInterval(clipboardTimer);
-      if (mediaPollTimer) clearInterval(mediaPollTimer);
-      if (daemonWatchdogTimer) clearInterval(daemonWatchdogTimer);
-      if (hookProc && !hookProc.killed) {
-        try {
-          hookProc.kill();
-        } catch {}
-      }
-      try {
-        app.releaseSingleInstanceLock();
-      } catch {}
-      setTimeout(() => app.exit(0), 80);
-      return { ok: true };
-    } catch (err) {
-      return {
-        ok: false,
-        canceled: true,
-        error: String(err && err.message ? err.message : err),
-      };
-    }
-  });
-
-  ipcMain.handle("system:openFolder", (_e, target) => {
-    const appDir = app.isPackaged ? path.dirname(process.execPath) : ROOT_DIR;
-    const dir = target === "appPath" ? appDir : getDataDir();
-    shell.openPath(dir).catch(() => {});
-    return { ok: true };
-  });
-
-  ipcMain.handle("system:toggleKeepAwake", (_e, explicit) => {
-    const next = toggleKeepAwakeState(explicit);
-    return { ok: true, keepAwake: next };
-  });
-
-  ipcMain.handle("system:listLocalPorts", async () => {
-    const state = await listLocalPortsAndNetwork();
-    lastListedPortPids = new Set(((state && state.ports) || []).map((p) => Number(p.pid)).filter(Boolean));
-    return state;
-  });
-
-  ipcMain.handle("system:killPortProcess", async (_e, pid) => {
-    const numPid = Number(pid);
-    if (!Number.isInteger(numPid) || numPid <= 4 || numPid === process.pid) {
-      return { ok: false, error: "PID protégé" };
-    }
-    // The PID must still be listening on a port right now, and must have been
-    // shown in the ports list: no arbitrary process can be killed.
-    if (!lastListedPortPids.has(numPid)) {
-      return { ok: false, error: msgLocale("Processus absent de la liste des ports.", "Process not in the ports list.") };
-    }
-    const fresh = await listLocalPortsAndNetwork();
-    if (!((fresh && fresh.ports) || []).some((p) => Number(p.pid) === numPid)) {
-      return { ok: false, error: msgLocale("Ce processus n'écoute plus sur aucun port.", "This process no longer listens on a port.") };
-    }
-    try {
-      if (process.platform === "win32") {
-        await execFileAsync(path.join(WINDOWS_SYSTEM32, "taskkill.exe"), ["/PID", String(numPid), "/F"], {
-          windowsHide: true,
-        });
-      } else {
-        process.kill(numPid, "SIGTERM");
-      }
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
-    }
-  });
-
-  ipcMain.handle("system:flushDns", async () => {
-    try {
-      if (process.platform === "win32") {
-        await execFileAsync("ipconfig.exe", ["/flushdns"], { windowsHide: true });
-      } else if (process.platform === "darwin") {
-        await execFileAsync("dscacheutil", ["-flushcache"]);
-      } else {
-        const resolvectl = findExecutableOnPath("resolvectl");
-        if (resolvectl) {
-          await execFileAsync(resolvectl, ["flush-caches"]);
-        } else {
-          await execFileAsync("systemd-resolve", ["--flush-caches"]);
-        }
-      }
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
-    }
-  });
-
   ipcMain.handle("roadmap:getSummary", async (_e, target) => {
     return getRoadmapSummary(target || "board1");
   });
@@ -5849,34 +5693,6 @@ function registerIpcHandlers() {
     };
   }
 
-  ipcMain.handle("system:checkPermissions", () => queryOsPermissionsStatus());
-
-  ipcMain.handle("system:requestPermission", async (_e, kind) => {
-    if (process.platform === "darwin") {
-      try {
-        if (kind === "screen") {
-          await requestFromDaemon({ cmd: "request_permission", kind: "screen" }, 800);
-          shell
-            .openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-            .catch(() => {});
-        } else {
-          const { systemPreferences } = require("electron");
-          if (systemPreferences && typeof systemPreferences.isTrustedAccessibilityClient === "function") {
-            systemPreferences.isTrustedAccessibilityClient(true);
-          }
-          await requestFromDaemon({ cmd: "request_permission", kind: "accessibility" }, 800);
-          shell
-            .openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            .catch(() => {});
-        }
-      } catch {}
-    } else if (process.platform === "win32" && !daemonReady) {
-      startNativeDaemon();
-      await sleepMs(350);
-    }
-    return queryOsPermissionsStatus();
-  });
-
   ipcMain.handle("window:listOpen", async () => {
     const resp = await requestFromDaemon({ cmd: "list_open_windows", maxCount: 24 }, 900);
     const rawWins =
@@ -5918,131 +5734,6 @@ function registerIpcHandlers() {
       });
     }
     return out;
-  });
-
-  ipcMain.handle("profile:exportSingle", async (_e, profileId) => {
-    const prof = (currentConfig.profiles || []).find((p) => p && p.id === profileId);
-    if (!prof) return { ok: false, error: msgLocale("Profil introuvable.", "Profile not found.") };
-    const safeSlug =
-      String(prof.name || prof.id || "profile")
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "profile";
-    const res = await dialog.showSaveDialog(studioWindow, {
-      title: msgLocale(
-        `Exporter le profil « ${prof.name} »`,
-        `Export profile "${prof.name}"`
-      ),
-      defaultPath: path.join(app.getPath("documents"), `${safeSlug}.kaonaprofile.json`),
-      filters: [
-        {
-          name: msgLocale("Profil Kaona Wheel", "Kaona Wheel Profile"),
-          extensions: ["kaonaprofile.json", "json"],
-        },
-      ],
-    });
-    if (res.canceled || !res.filePath) return { ok: false };
-    let outPath = res.filePath;
-    if (!outPath.endsWith(".json")) {
-      outPath += ".kaonaprofile.json";
-    }
-    const envelope = {
-      schema: "kaona-wheel-profile-v1",
-      version: DEFAULT_CONFIG.version,
-      exportedAt: new Date().toISOString(),
-      profile: prof,
-    };
-    fs.writeFileSync(outPath, JSON.stringify(envelope, null, 2), "utf8");
-    return { ok: true, filePath: outPath };
-  });
-
-  ipcMain.handle("profile:importSingle", async () => {
-    const res = await dialog.showOpenDialog(studioWindow, {
-      title: msgLocale(
-        "Importer un profil Kaona Wheel (.kaonaprofile.json)",
-        "Import Kaona Wheel profile (.kaonaprofile.json)"
-      ),
-      properties: ["openFile"],
-      filters: [
-        {
-          name: msgLocale("Profil Kaona Wheel", "Kaona Wheel Profile"),
-          extensions: ["json"],
-        },
-      ],
-    });
-    if (res.canceled || !res.filePaths || !res.filePaths[0]) return { ok: false };
-    try {
-      const raw = readImportedJsonFile(res.filePaths[0]);
-      const rawCandidate =
-        raw && raw.profile && typeof raw.profile === "object"
-          ? raw.profile
-          : raw && typeof raw === "object" && Array.isArray(raw.ring1)
-            ? raw
-            : null;
-      const cleanId =
-        rawCandidate && typeof rawCandidate.id === "string" && rawCandidate.id && rawCandidate.id !== "global"
-          ? rawCandidate.id.slice(0, 120)
-          : `prof_${Date.now()}`;
-      // Closed list of action types and fields: see config-guard.cjs
-      const candidate = rawCandidate ? configGuard.sanitizeProfile({ ...rawCandidate, id: cleanId }) : null;
-      if (!candidate || !Array.isArray(candidate.ring1)) {
-        return {
-          ok: false,
-          error: msgLocale(
-            "Ce fichier JSON n'est pas un profil Kaona Wheel valide.",
-            "This JSON file is not a valid Kaona Wheel profile."
-          ),
-        };
-      }
-      const importedProf = {
-        id: cleanId,
-        name: String(
-          candidate.name || msgLocale("Profil Importé", "Imported Profile")
-        ).slice(0, 60),
-        icon: String(candidate.icon || "Sparkles"),
-        isDefault: false,
-        enabled: candidate.enabled !== false,
-        matchExes: Array.isArray(candidate.matchExes) ? candidate.matchExes.map(String) : [],
-        matchTitles: Array.isArray(candidate.matchTitles) ? candidate.matchTitles.map(String) : [],
-        matchChildExes: Array.isArray(candidate.matchChildExes) ? candidate.matchChildExes.map(String) : [],
-        ring1: Array.isArray(candidate.ring1) ? candidate.ring1 : [],
-        ring2: Array.isArray(candidate.ring2) ? candidate.ring2 : [],
-        ...(Array.isArray(candidate.stashedRing1) ? { stashedRing1: candidate.stashedRing1 } : {}),
-        ...(candidate.mouseButtons && typeof candidate.mouseButtons === "object"
-          ? { mouseButtons: candidate.mouseButtons }
-          : {}),
-      };
-      const untrusted = listUntrustedSensitive({ profiles: [importedProf] }, getLocallyTrustedFingerprints());
-      if (untrusted.length > 0) {
-        const choice = await confirmImportOfSensitive(
-          untrusted,
-          msgLocale(`Importer le profil « ${importedProf.name} » ?`, `Import profile "${importedProf.name}"?`)
-        );
-        if (choice === "cancel") return { ok: false };
-        if (choice === "ask") quarantineSensitive(untrusted);
-        else releaseSensitive(untrusted);
-      }
-      const existingIdx = (currentConfig.profiles || []).findIndex(
-        (p) => p && p.id === importedProf.id && !p.isDefault
-      );
-      if (existingIdx >= 0) {
-        currentConfig.profiles[existingIdx] = importedProf;
-      } else {
-        currentConfig.profiles.push(importedProf);
-      }
-      if (Array.isArray(currentConfig.deletedProfileIds)) {
-        currentConfig.deletedProfileIds = currentConfig.deletedProfileIds.filter(
-          (id) => id !== importedProf.id
-        );
-      }
-      persistConfig();
-      syncDaemonConfig();
-      rebuildTrayMenu();
-      broadcast("config:updated", currentConfig);
-      return { ok: true, config: currentConfig, profile: importedProf };
-    } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
-    }
   });
 
   registerAccountIpc(ipcMain, { getSync: () => kaonaCloudSync });

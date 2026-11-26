@@ -3,6 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const https = require("node:https");
 const crypto = require("node:crypto");
+const updateSignature = require("./update-signature.cjs");
 
 const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
 const KAONA_UPDATER_CHECK_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/updates/check";
@@ -28,7 +29,9 @@ function createUpdaterService({
   broadcast,
   msgLocale,
   httpsModule = https,
+  updatePublicKeyHex = updateSignature.UPDATE_PUBLIC_KEY_HEX,
 }) {
+  const signatureRequired = updateSignature.isSignatureCheckEnabled(updatePublicKeyHex);
   let cachedRemoteRelease = {
     latestVersion: "",
     downloadUrl: "",
@@ -214,6 +217,58 @@ function createUpdaterService({
     };
   }
 
+  /** GET of a small text file (a .sig) from a trusted update host, redirects included. */
+  function fetchSmallText(targetUrl, hopsLeft = 3) {
+    return new Promise((resolve, reject) => {
+      let targetParsed;
+      try {
+        targetParsed = new URL(targetUrl);
+      } catch {
+        reject(new Error("Invalid URL"));
+        return;
+      }
+      if (!isTrustedUpdateHost(targetParsed)) {
+        reject(new Error("Untrusted host"));
+        return;
+      }
+      const req = httpsModule.get(
+        targetParsed.toString(),
+        { timeout: 15000, headers: { "User-Agent": `KaonaWheel/${APP_BOOT_VERSION}` } },
+        (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hopsLeft > 0) {
+            res.resume();
+            let next;
+            try {
+              next = new URL(res.headers.location, targetUrl).toString();
+            } catch {
+              reject(new Error("Invalid redirect URL"));
+              return;
+            }
+            fetchSmallText(next, hopsLeft - 1).then(resolve, reject);
+            return;
+          }
+          if (res.statusCode !== 200) {
+            res.resume();
+            reject(new Error(`HTTP ${res.statusCode}`));
+            return;
+          }
+          let raw = "";
+          res.setEncoding("utf8");
+          res.on("data", (c) => {
+            raw += c;
+            if (raw.length > updateSignature.MAX_SIGNATURE_BYTES) {
+              req.destroy();
+              reject(new Error("Signature file too large"));
+            }
+          });
+          res.on("end", () => resolve(raw));
+        }
+      );
+      req.on("timeout", () => req.destroy(new Error("timeout")));
+      req.on("error", reject);
+    });
+  }
+
   async function downloadAndInstallUpdate() {
     // The URL and the expected SHA-256 both come from the manifest this process
     // fetched itself; the window cannot supply either.
@@ -252,6 +307,41 @@ function createUpdaterService({
           "Update refused: the server did not provide a valid SHA-256 for this installer."
         ),
       };
+    }
+
+    // Only a newer version is ever installed: an older (even genuine) installer
+    // could bring back a fixed vulnerability.
+    const targetVersion = String(cachedRemoteRelease.latestVersion || "").trim();
+    if (!targetVersion || compareSemver(targetVersion, APP_BOOT_VERSION) <= 0) {
+      return {
+        ok: false,
+        error: msgLocale(
+          "Mise à jour refusée : la version proposée n’est pas plus récente que celle installée.",
+          "Update refused: the offered version is not newer than the installed one."
+        ),
+      };
+    }
+
+    // Ed25519 signature (update-signature.cjs), fetched before the installer so a
+    // missing one fails fast. Off until a public key is embedded.
+    let signatureHex = null;
+    if (signatureRequired) {
+      try {
+        signatureHex = updateSignature.parseSignatureText(
+          await fetchSmallText(updateSignature.signatureUrlFor(parsedUrl.toString()), 3)
+        );
+      } catch {
+        signatureHex = null;
+      }
+      if (!signatureHex) {
+        return {
+          ok: false,
+          error: msgLocale(
+            "Mise à jour refusée : signature de l’installeur introuvable.",
+            "Update refused: the installer signature could not be found."
+          ),
+        };
+      }
     }
 
     const defaultExt =
@@ -385,6 +475,26 @@ function createUpdaterService({
           ),
         };
       }
+      if (
+        signatureRequired &&
+        !updateSignature.verifyUpdateSignature({
+          publicKeyHex: updatePublicKeyHex,
+          version: targetVersion,
+          sha256: dlResult.sha256,
+          signatureHex,
+        })
+      ) {
+        try {
+          fs.unlinkSync(destPath);
+        } catch {}
+        return {
+          ok: false,
+          error: msgLocale(
+            "Mise à jour refusée : la signature Ed25519 de l’installeur n’est pas valide.",
+            "Update refused: the installer's Ed25519 signature is not valid."
+          ),
+        };
+      }
       broadcast("update:progress", {
         phase: "launching",
         percent: 100,
@@ -392,7 +502,7 @@ function createUpdaterService({
         totalBytes: st.size,
       });
       await shell.openPath(destPath);
-      return { ok: true, filePath: destPath, sha256: dlResult.sha256 };
+      return { ok: true, filePath: destPath, sha256: dlResult.sha256, signatureChecked: signatureRequired };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
