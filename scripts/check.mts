@@ -2240,7 +2240,30 @@ async function main() {
     assert.equal(us.signatureUrlFor("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/K_2.exe?x=1#y"), "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/K_2.exe.sig");
     assert.equal(us.isSignatureCheckEnabled(""), false);
     assert.equal(us.isSignatureCheckEnabled(pubHex), true);
-    assert.equal(us.UPDATE_PUBLIC_KEY_HEX, "", "Clé de production pas encore choisie : vérification désactivée dans le build");
+    assert.equal(us.UPDATE_PUBLIC_KEY_HEX, "c8a7c653db685cc726c96f31fe07babe3f18496cc2bc57d001874bc354f5389a", "Clé publique de la suite (HANDOFFS/17, Option A) embarquée");
+    assert.equal(us.isSignatureCheckEnabled(), true, "Vérification active dans le build");
+    assert.ok(us.MAX_SIGNATURE_BYTES <= 4096);
+
+    // Download URLs pinned to kaona-api, wheel/files, HTTPS (HANDOFFS/17 rule 3).
+    const okUrl = (u: string) => us.isTrustedUpdateDownloadUrl(new URL(u));
+    assert.equal(okUrl("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_2.5.10_windows-x86_64.exe"), true);
+    assert.equal(okUrl("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_2.5.10_windows-x86_64.exe.sig"), true);
+    for (const bad of [
+      "https://github.com/lucas/kaona-wheel/releases/download/v1/setup.exe",
+      "https://objects.githubusercontent.com/x/setup.exe",
+      "https://os.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
+      "https://evil.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
+      "http://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
+      "https://kaona-api.lucasmoreau.fr:8443/v1/updates/wheel/files/a.exe",
+      "https://u:p@kaona-api.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
+      "https://kaona-api.lucasmoreau.fr/v1/updates/capture/files/a.exe",
+      "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/manifest",
+      "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/..%2Fmanifest",
+      "https://kaona-api.lucasmoreau.fr.evil.com/v1/updates/wheel/files/a.exe",
+    ]) assert.equal(okUrl(bad), false, "Refusé : " + bad);
+    const mainUpdSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    assert.ok(!/githubusercontent|host === "github\.com"/.test(mainUpdSrc), "Plus d'hôte GitHub accepté pour les mises à jour");
+    assert.ok(mainUpdSrc.includes("return isTrustedUpdateDownloadUrl(parsedUrl);"), "isTrustedUpdateHost passe par l'URL épinglée");
 
     // Signature bound to the version, the SHA-256 and the app.
     const good = sign(us.signedMessage("2.5.10", sha));
@@ -2257,28 +2280,33 @@ async function main() {
     const installer = crypto.randomBytes(4096);
     const installerSha = crypto.createHash("sha256").update(installer).digest("hex");
     const base = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_9.0.0_windows-x86_64.exe";
-    const makeUpdater = ({ keyHex, sigBody, sigStatus = 200, latest = "9.0.0" }: { keyHex: string; sigBody?: string; sigStatus?: number; latest?: string }) => {
+    type MakeOpts = { keyHex: string; sigBody?: string; sigStatus?: number; latest?: string; packaged?: boolean; platform?: string; redirectInstallerTo?: string; mac?: (zip: string) => any };
+    const makeUpdater = ({ keyHex, sigBody, sigStatus = 200, latest = "9.0.0", packaged = true, platform = "win32", redirectInstallerTo, mac }: MakeOpts) => {
       const requested: string[] = [];
       let launched = 0;
+      const shown: string[] = [];
       const httpsModule = {
         get(url: string, _opts: unknown, cb: (res: any) => void) {
           requested.push(url);
           const isSig = url.endsWith(".sig");
-          const status = isSig ? sigStatus : 200;
-          const body = isSig ? Buffer.from(sigBody || "") : installer;
+          const redirect = !isSig && !!redirectInstallerTo && url !== redirectInstallerTo;
+          const status = redirect ? 302 : isSig ? sigStatus : 200;
+          const body = redirect ? Buffer.alloc(0) : isSig ? Buffer.from(sigBody || "") : installer;
           const req: any = { on: () => req, destroy: () => {} };
           setImmediate(() => {
             const res: any = Readable.from([body]);
             res.statusCode = status;
-            res.headers = { "content-length": String(body.length) };
+            res.headers = { "content-length": String(body.length), ...(redirect ? { location: redirectInstallerTo } : {}) };
             cb(res);
           });
           return req;
         },
       };
       const upd = createUpdaterService({
-        app: { isPackaged: true },
-        shell: { openPath: async () => void launched++ },
+        app: { isPackaged: packaged },
+        shell: { openPath: async () => void launched++, showItemInFolder: (p: string) => void shown.push(p) },
+        platform,
+        verifyMacArchive: async (zip: string) => (mac ? mac(zip) : { ok: false, error: "no mac stub" }),
         ROOT_DIR: root,
         APP_BOOT_VERSION: "2.5.9",
         APP_STARTED_AT: "2026-11-26T00:00:00.000Z",
@@ -2289,7 +2317,7 @@ async function main() {
         getDaemonReady: () => true,
         getIsQuitting: () => true,
         isTrustedUpdateApiHost: () => true,
-        isTrustedUpdateHost: (u: URL) => u.hostname === "kaona-api.lucasmoreau.fr",
+        isTrustedUpdateHost: (u: URL) => us.isTrustedUpdateDownloadUrl(u),
         resolveUpdateAssetUrl: (u: string) => u,
         formatReleaseChangelog: () => "",
         readLatestAvailableVersion: () => "2.5.9",
@@ -2304,18 +2332,91 @@ async function main() {
         updatePublicKeyHex: keyHex,
       });
       upd.setCachedRemoteReleaseForTest({ latestVersion: latest, downloadUrl: base, sha256: installerSha, size: installer.length });
-      return { upd, requested, launched: () => launched };
+      return { upd, requested, launched: () => launched, shown };
     };
     const validSig = sign(us.signedMessage("9.0.0", installerSha)) + "\n";
 
-    // No key embedded: today's behaviour, SHA-256 only, no .sig fetched.
+    // Packaged build without a key: fail-closed, nothing downloaded (HANDOFFS/17 rule 1).
     {
       const t = makeUpdater({ keyHex: "" });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, false);
+      assert.deepEqual(t.requested, [], "Build packagé sans clé : aucune mise à jour");
+      assert.equal(t.launched(), 0);
+    }
+    // Dev run without a key: SHA-256 only, no .sig fetched.
+    {
+      const t = makeUpdater({ keyHex: "", packaged: false });
       const r = await t.upd.downloadAndInstallUpdate();
       assert.equal(r.ok, true, JSON.stringify(r));
       assert.equal(r.signatureChecked, false);
       assert.deepEqual(t.requested, [base]);
-      assert.equal(t.launched(), 1);
+    }
+    // Redirect of the installer to another host: refused, nothing launched.
+    {
+      const t = makeUpdater({ keyHex: pubHex, sigBody: sign(us.signedMessage("9.0.0", installerSha)), redirectInstallerTo: "https://objects.githubusercontent.com/evil.exe" });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, false);
+      assert.ok(!t.requested.includes("https://objects.githubusercontent.com/evil.exe"), "Redirection vers GitHub jamais suivie");
+      assert.equal(t.launched(), 0);
+    }
+    // macOS: the .app is shown only once it passes codesign + Team ID; refused otherwise.
+    {
+      const macBase = base.replace("windows-x86_64.exe", "darwin-aarch64.zip");
+      const sigOk = sign(us.signedMessage("9.0.0", installerSha));
+      const t = makeUpdater({ keyHex: pubHex, sigBody: sigOk, platform: "darwin", mac: () => ({ ok: false, error: "codesign" }) });
+      t.upd.setCachedRemoteReleaseForTest({ downloadUrl: macBase });
+      const r = await t.upd.downloadAndInstallUpdate();
+      assert.equal(r.ok, false);
+      assert.match(r.error, /P5XGV7D886/);
+      assert.deepEqual(t.shown, []);
+      assert.equal(t.launched(), 0, "Archive non signée Kaonaya : rien ouvert");
+      let checkedZip = "";
+      const t2 = makeUpdater({ keyHex: pubHex, sigBody: sigOk, platform: "darwin", mac: (zip: string) => ((checkedZip = zip), { ok: true, appPath: "/tmp/v/Kaona Wheel.app" }) });
+      t2.upd.setCachedRemoteReleaseForTest({ downloadUrl: macBase });
+      const r2 = await t2.upd.downloadAndInstallUpdate();
+      assert.equal(r2.ok, true, JSON.stringify(r2));
+      assert.ok(checkedZip.endsWith("KaonaWheel_9.0.0_darwin-aarch64.zip"));
+      assert.deepEqual(t2.shown, ["/tmp/v/Kaona Wheel.app"], "Seule la copie vérifiée est montrée");
+      assert.equal(t2.launched(), 0, "Le zip lui-même n'est jamais ouvert");
+    }
+
+    // macOS archive check (electron/mac-update-verify.cjs), with a fake ditto/codesign.
+    {
+      const mv = require("../electron/mac-update-verify.cjs");
+      const req = mv.developerIdRequirement();
+      assert.ok(req.startsWith("anchor apple generic") && req.includes('certificate leaf[subject.OU] = "P5XGV7D886"') && req.includes("1.2.840.113635.100.6.1.13"));
+      assert.throws(() => mv.developerIdRequirement('X" or true'), "Team ID injecté refusé");
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kw-macv-"));
+      const run = async (entries: string[], codesignOk: boolean) => {
+        const calls: string[][] = [];
+        const r = await mv.verifyMacUpdateArchive(path.join(tmp, "u.zip"), {
+          tmpDir: tmp,
+          execFileAsync: async (file: string, args: string[]) => {
+            calls.push([file, ...args]);
+            if (file.endsWith("ditto")) for (const e of entries) fs.mkdirSync(path.join(args[3], e), { recursive: true });
+            if (file.endsWith("codesign") && !codesignOk) throw new Error("code object is not signed");
+          },
+        });
+        return { r, calls };
+      };
+      const good = await run(["Kaona Wheel.app"], true);
+      assert.equal(good.r.ok, true);
+      const cs = good.calls.find((c) => c[0] === "/usr/bin/codesign")!;
+      assert.deepEqual(cs.slice(1, 4), ["--verify", "--deep", "--strict"]);
+      assert.equal(cs[4], "-R=" + req);
+      assert.ok(cs[5].endsWith("Kaona Wheel.app"));
+      const bad = await run(["Kaona Wheel.app"], false);
+      assert.equal(bad.r.ok, false);
+      const two = await run(["A.app", "B.app"], true);
+      assert.equal(two.r.ok, false, "Deux apps dans l'archive : refusé");
+      assert.ok(!two.calls.some((c) => c[0] === "/usr/bin/codesign"));
+      const extra = await run(["Kaona Wheel.app", "payload"], true);
+      assert.equal(extra.r.ok, false, "Fichier en plus dans l'archive : refusé");
+      assert.equal((await mv.verifyMacUpdateArchive("/x/u.dmg", { execFileAsync: async () => {} })).ok, false, "Seul un .zip est accepté");
+      const left = fs.readdirSync(tmp).filter((n) => n.startsWith("kaona-wheel-verify-"));
+      assert.equal(left.length, 1, "Dossiers d'extraction refusés supprimés (seul le bon reste)");
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
     // Key embedded, valid signature: installed.
     {
@@ -2356,7 +2457,7 @@ async function main() {
     }
     // Same or older version than the installed one: never installed, key or not.
     for (const keyHex of ["", pubHex]) {
-      const t = makeUpdater({ keyHex, sigBody: validSig, latest: "2.5.9" });
+      const t = makeUpdater({ keyHex, sigBody: validSig, latest: "2.5.9", packaged: false });
       const r = await t.upd.downloadAndInstallUpdate();
       assert.equal(r.ok, false);
       assert.deepEqual(t.requested, [], "Rien téléchargé pour une version pas plus récente");
@@ -2375,7 +2476,7 @@ async function main() {
       assert.equal(verifyInstaller(file, "9.0.0", pubHex), false, "Fichier modifié après signature refusé");
       fs.rmSync(dir, { recursive: true, force: true });
     }
-    logPass("Signature Ed25519 des mises à jour (electron/update-signature.cjs) : liée à la version, au fichier et à l'appli, .sig lu avant l'installeur, version plus récente exigée ; désactivée tant que la clé n'est pas choisie");
+    logPass("Signature Ed25519 des mises à jour (electron/update-signature.cjs) : liée à la version, au fichier et à l'appli, .sig lu avant l'installeur, version plus récente exigée, clé de suite active, refus sans clé, URL épinglée sur kaona-api, codesign + Team ID sur macOS");
   }
 
   // 4h. Approval store (electron/approval-store.cjs)

@@ -41,6 +41,7 @@ const { registerMacroIpc } = require("./ipc/macro-ipc.cjs");
 const { registerShelfIpc } = require("./ipc/shelf-ipc.cjs");
 const { registerConfigIpc } = require("./ipc/config-ipc.cjs");
 const { registerSystemIpc } = require("./ipc/system-ipc.cjs");
+const { isTrustedUpdateDownloadUrl } = require("./update-signature.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -5479,15 +5480,10 @@ function registerIpcHandlers() {
     return 0;
   }
 
+  // Installers and their .sig: only https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/
+  // (HANDOFFS/17 rule 3), checked again on every redirect.
   function isTrustedUpdateHost(parsedUrl) {
-    if (!parsedUrl || parsedUrl.protocol !== "https:") return false;
-    const host = parsedUrl.hostname.toLowerCase();
-    return (
-      host === "lucasmoreau.fr" ||
-      host.endsWith(".lucasmoreau.fr") ||
-      host === "github.com" ||
-      host.endsWith(".githubusercontent.com")
-    );
+    return isTrustedUpdateDownloadUrl(parsedUrl);
   }
 
   // The release manifest (version, URL, SHA-256) is the root of trust of an
@@ -5569,6 +5565,7 @@ function registerIpcHandlers() {
     getIsQuitting: () => isQuitting,
     isTrustedUpdateApiHost,
     isTrustedUpdateHost,
+    execFileAsync,
     resolveUpdateAssetUrl,
     formatReleaseChangelog,
     readLatestAvailableVersion,

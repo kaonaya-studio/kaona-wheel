@@ -4,6 +4,7 @@ const path = require("node:path");
 const https = require("node:https");
 const crypto = require("node:crypto");
 const updateSignature = require("./update-signature.cjs");
+const { verifyMacUpdateArchive } = require("./mac-update-verify.cjs");
 
 const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
 const KAONA_UPDATER_CHECK_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/updates/check";
@@ -30,6 +31,9 @@ function createUpdaterService({
   msgLocale,
   httpsModule = https,
   updatePublicKeyHex = updateSignature.UPDATE_PUBLIC_KEY_HEX,
+  platform = process.platform,
+  execFileAsync = null,
+  verifyMacArchive = verifyMacUpdateArchive,
 }) {
   const signatureRequired = updateSignature.isSignatureCheckEnabled(updatePublicKeyHex);
   let cachedRemoteRelease = {
@@ -344,8 +348,19 @@ function createUpdaterService({
       }
     }
 
-    const defaultExt =
-      process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : ".deb";
+    // Fail-closed (HANDOFFS/17 rule 1): a packaged build never installs an
+    // unsigned update, even if its key were missing.
+    if (!signatureRequired && app.isPackaged) {
+      return {
+        ok: false,
+        error: msgLocale(
+          "Mise à jour refusée : cette version ne contient pas de clé de vérification.",
+          "Update refused: this build has no verification key."
+        ),
+      };
+    }
+
+    const defaultExt = platform === "win32" ? ".exe" : platform === "darwin" ? ".zip" : ".deb";
     const baseName = path.basename(parsedUrl.pathname) || `Kaona-Wheel-Update${defaultExt}`;
     const safeName = baseName.replace(/[^a-zA-Z0-9._-]/g, "_");
     // Fresh, unpredictable folder so nothing can be planted at the path we launch.
@@ -495,14 +510,34 @@ function createUpdaterService({
           ),
         };
       }
+      // macOS: the .app inside must be signed Developer ID by Kaonaya's team
+      // (HANDOFFS/17 rule 5). Only the verified copy is shown, never the zip.
+      let openTarget = destPath;
+      if (platform === "darwin") {
+        const mac = await verifyMacArchive(destPath, { execFileAsync, tmpDir: path.dirname(destPath) });
+        if (!mac || !mac.ok) {
+          try {
+            fs.unlinkSync(destPath);
+          } catch {}
+          return {
+            ok: false,
+            error: msgLocale(
+              "Mise à jour refusée : l’application n’est pas signée par Kaonaya (Developer ID P5XGV7D886).",
+              "Update refused: the app is not signed by Kaonaya (Developer ID P5XGV7D886)."
+            ),
+          };
+        }
+        openTarget = mac.appPath;
+      }
       broadcast("update:progress", {
         phase: "launching",
         percent: 100,
         transferredBytes: st.size,
         totalBytes: st.size,
       });
-      await shell.openPath(destPath);
-      return { ok: true, filePath: destPath, sha256: dlResult.sha256, signatureChecked: signatureRequired };
+      if (platform === "darwin") shell.showItemInFolder(openTarget);
+      else await shell.openPath(openTarget);
+      return { ok: true, filePath: openTarget, sha256: dlResult.sha256, signatureChecked: signatureRequired };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }

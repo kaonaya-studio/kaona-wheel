@@ -5,9 +5,12 @@
 // signature of `kaona-wheel-update:v2:version:<version>:sha256:<sha-256 hex>`.
 // Publish it in kaona-api next to the installer (PUT files/<installer>.sig).
 //
-// Private key (32-byte Ed25519 seed, 64 hex chars), read in this order:
+// Private key: the offline key of the Kaona Electron suite (HANDOFFS/17, Option A),
+// as a PKCS#8 PEM file or a 32-byte seed in hex. Read in this order:
 //   1. --key-file <path>
-//   2. env KAONA_WHEEL_UPDATE_PRIVATE_KEY
+//   2. env KAONA_UPDATE_SIGNING_KEY (path to the key file, same name as Kaona Files)
+//   3. env KAONA_WHEEL_UPDATE_PRIVATE_KEY (the seed itself, 64 hex chars)
+//   4. ~/.kaona-secrets/kaona-suite-update-ed25519.pem
 // It is never printed. Before writing anything, the script checks that it matches
 // UPDATE_PUBLIC_KEY_HEX in electron/update-signature.cjs: a wrong key would make
 // every update refused.
@@ -19,6 +22,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -39,16 +43,37 @@ function embeddedPublicKeyHex() {
   return sig.UPDATE_PUBLIC_KEY_HEX.toLowerCase();
 }
 
+export const DEFAULT_SUITE_KEY_FILE = path.join(os.homedir(), ".kaona-secrets", "kaona-suite-update-ed25519.pem");
+
+function readKeyMaterial(keyFile) {
+  if (keyFile) return fs.readFileSync(keyFile, "utf8");
+  if (process.env.KAONA_UPDATE_SIGNING_KEY) return fs.readFileSync(process.env.KAONA_UPDATE_SIGNING_KEY, "utf8");
+  if (process.env.KAONA_WHEEL_UPDATE_PRIVATE_KEY) return process.env.KAONA_WHEEL_UPDATE_PRIVATE_KEY;
+  if (fs.existsSync(DEFAULT_SUITE_KEY_FILE)) return fs.readFileSync(DEFAULT_SUITE_KEY_FILE, "utf8");
+  throw new Error(`Clé privée absente : --key-file, KAONA_UPDATE_SIGNING_KEY ou ${DEFAULT_SUITE_KEY_FILE}.`);
+}
+
+/** Ed25519 private key from a PKCS#8 PEM or a 64-hex seed. */
+export function privateKeyFromMaterial(material) {
+  const text = String(material || "").trim();
+  let privateKey;
+  if (text.startsWith("-----BEGIN")) {
+    privateKey = crypto.createPrivateKey(text);
+  } else if (/^[0-9a-fA-F]{64}$/.test(text)) {
+    privateKey = crypto.createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(text, "hex")]),
+      format: "der",
+      type: "pkcs8",
+    });
+  } else {
+    throw new Error("Clé privée invalide : PEM PKCS#8 ou 64 caractères hexadécimaux attendus.");
+  }
+  if (privateKey.asymmetricKeyType !== "ed25519") throw new Error("La clé privée n'est pas une clé Ed25519.");
+  return privateKey;
+}
+
 export function loadPrivateKey({ keyFile = null } = {}) {
-  let seedHex = keyFile ? fs.readFileSync(keyFile, "utf8") : process.env.KAONA_WHEEL_UPDATE_PRIVATE_KEY;
-  if (!seedHex) throw new Error("Clé privée absente : --key-file <chemin> ou KAONA_WHEEL_UPDATE_PRIVATE_KEY.");
-  seedHex = seedHex.trim();
-  if (!/^[0-9a-fA-F]{64}$/.test(seedHex)) throw new Error("Clé privée invalide : 64 caractères hexadécimaux attendus.");
-  const privateKey = crypto.createPrivateKey({
-    key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(seedHex, "hex")]),
-    format: "der",
-    type: "pkcs8",
-  });
+  const privateKey = privateKeyFromMaterial(readKeyMaterial(keyFile));
   if (rawPublicKey(crypto.createPublicKey(privateKey)).toString("hex") !== embeddedPublicKeyHex()) {
     throw new Error("Cette clé privée ne correspond pas à UPDATE_PUBLIC_KEY_HEX : aucune signature écrite.");
   }
