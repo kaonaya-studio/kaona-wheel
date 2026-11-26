@@ -799,6 +799,9 @@ async function main() {
         studioSrc.includes("importSingleProfile"),
       "FloatingDropShelf, OnboardingModal, OpenWindowPicker et Single-Profile Export/Import requis"
     );
+    // IPC handlers live in main.cjs and, by domain, in electron/ipc/ (D.6+).
+    const ipcDir = path.join(root, "electron", "ipc");
+    const mainAndIpcSrc = [mainCjsSrc, ...fs.readdirSync(ipcDir).filter((f) => f.endsWith(".cjs")).map((f) => fs.readFileSync(path.join(ipcDir, f), "utf8"))].join("\n");
     for (const token of [
       "shelf:startDrag",
       "system:checkPermissions",
@@ -809,7 +812,7 @@ async function main() {
       "clipboard-images",
       "kaona-wheel-profile-v1",
     ]) {
-      assert.ok(mainCjsSrc.includes(token), `Jeton v2.4.0 manquant dans electron/main.cjs : ${token}`);
+      assert.ok(mainAndIpcSrc.includes(token), `Jeton v2.4.0 manquant dans electron/main.cjs ou electron/ipc/ : ${token}`);
     }
     assert.ok(
       hookCsSrc.includes("ExcludeClipboardContentFromMonitorProcessing") &&
@@ -1816,11 +1819,109 @@ async function main() {
       assert.deepEqual(h["clipboard:clear"]().map((i: any) => i.id), ["b"], "Effacer garde les épinglés");
       assert.equal(h["clipboard:list"](), items);
     }
+
+    // Kaona account: clean answers before sync starts, then delegation.
+    {
+      const { registerAccountIpc } = require("../electron/ipc/account-ipc.cjs");
+      const { h, ipc } = makeIpc();
+      let sync: any = null;
+      registerAccountIpc(ipc, { getSync: () => sync });
+      assert.equal(h["kaonaAccount:getState"]().signedIn, false);
+      assert.deepEqual(h["kaonaAccount:syncNow"](), { ok: false, error: "Sync non initialisé" });
+      assert.deepEqual(h["kaonaAccount:signOut"](), { ok: true }, "Se déconnecter sans sync : rien à faire");
+      const calls: unknown[] = [];
+      sync = {
+        getState: () => ({ signedIn: true }),
+        verifyMagicCode: (email: string, code: string) => (calls.push([email, code]), { ok: true }),
+        syncNow: (why: string) => (calls.push(why), { ok: true }),
+        grantConsent: () => (calls.push("consent"), { ok: true }),
+      };
+      assert.equal(h["kaonaAccount:getState"]().signedIn, true);
+      h["kaonaAccount:verifyCode"]({}, { email: "a@b.c", code: "123456" });
+      h["kaonaAccount:verifyCode"]({}, null);
+      h["kaonaAccount:syncNow"]();
+      h["kaonaAccount:grantConsent"]();
+      assert.deepEqual(calls, [["a@b.c", "123456"], [null, null], "manual", "consent"]);
+    }
+
+    // Macros: recording stops by itself, an unapproved macro never runs.
+    {
+      const { registerMacroIpc } = require("../electron/ipc/macro-ipc.cjs");
+      const { h, ipc } = makeIpc();
+      const sent: string[] = [];
+      const toasts: unknown[] = [];
+      const pending: Function[] = [];
+      let approved = false;
+      let ran = 0;
+      let aborted = 0;
+      const api = registerMacroIpc(ipc, {
+        sendToDaemon: (c: any) => sent.push(c.cmd),
+        broadcast: (_ch: string, payload: unknown) => toasts.push(payload),
+        msgLocale: (fr: string) => fr,
+        ensureMacroApproved: async () => approved,
+        runMacro: async () => void ran++,
+        abortJsMacro: () => void aborted++,
+        maxRecordMs: 60000,
+        timers: { setTimeout: (fn: Function) => (pending.push(fn), pending.length), clearTimeout: (id: number) => (pending[id - 1] = () => {}) },
+      });
+      assert.deepEqual(h["macro:recordStart"]({}, 1), { ok: true, maxMs: 60000 });
+      pending[0]();
+      assert.deepEqual(sent, ["record_start", "record_stop"], "Arrêt automatique après la durée maximale");
+      assert.equal(toasts.length, 1);
+      h["macro:recordStart"]({}, 0);
+      api.clearRecordingLimit();
+      pending[1]();
+      assert.deepEqual(sent, ["record_start", "record_stop", "record_start"], "Arrêt par le daemon : plus de minuterie");
+      assert.deepEqual(await h["macro:run"]({}, { steps: [] }), { ok: false, blocked: true });
+      assert.equal(ran, 0, "Macro non approuvée : pas exécutée");
+      approved = true;
+      assert.deepEqual(await h["macro:run"]({}, { steps: [] }), { ok: true });
+      assert.equal(ran, 1);
+      h["macro:stop"]();
+      assert.equal(aborted, 1);
+      assert.equal(sent.at(-1), "stop_macro");
+    }
+
+    // Drop shelf: list edits, drag of existing files only.
+    {
+      const { registerShelfIpc } = require("../electron/ipc/shelf-ipc.cjs");
+      const { h, ipc } = makeIpc();
+      let files = ["/a.txt", "/b.txt"];
+      let collapsed = true;
+      const opened: boolean[] = [];
+      registerShelfIpc(ipc, {
+        buildState: () => ({ files }),
+        openOrUpdate: (o: { autoShow: boolean }) => (opened.push(o.autoShow), { files }),
+        closeWindow: () => {},
+        setCollapsed: (c: boolean) => (collapsed = c),
+        addPaths: (paths: string[]) => ({ added: paths.length }),
+        getFiles: () => files,
+        setFiles: (f: string[]) => (files = f),
+        isWindowVisible: () => false,
+        buildDropSlices: (paths: string[]) => paths.length,
+        fileExists: (f: string) => f !== "/gone.txt",
+        getDragIcon: () => "icon",
+      });
+      h["shelf:open"]();
+      assert.equal(collapsed, false);
+      assert.deepEqual(h["shelf:removeFile"]({}, "/a.txt"), { files: ["/b.txt"] });
+      assert.deepEqual(opened, [true, false], "Retrait : la fenêtre cachée reste cachée");
+      assert.deepEqual(h["shelf:addFiles"]({}, "pas une liste"), { added: 0 });
+      assert.equal(h["drop:getSlices"]({}, null), 0);
+      let dragged: any = null;
+      h["shelf:startDrag"]({ sender: { startDrag: (d: unknown) => (dragged = d) } }, ["/gone.txt", " /b.txt "]);
+      assert.deepEqual(dragged, { file: "/b.txt", files: ["/b.txt"], icon: "icon" }, "Glisser : fichiers existants seulement");
+      dragged = null;
+      h["shelf:startDrag"]({ sender: { startDrag: (d: unknown) => (dragged = d) } }, "/gone.txt");
+      assert.equal(dragged, null);
+      h["shelf:clear"]();
+      assert.deepEqual(files, []);
+    }
     const mainIpcSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
-    for (const prefix of ['ipcMain.handle("win:', 'ipcMain.on("audio:', 'ipcMain.handle("audio:', 'ipcMain.handle("clipboard:']) {
+    for (const prefix of ['ipcMain.handle("win:', 'ipcMain.on("audio:', 'ipcMain.handle("audio:', 'ipcMain.handle("clipboard:', 'ipcMain.handle("kaonaAccount:', 'ipcMain.handle("macro:', 'ipcMain.handle("trigger:', 'ipcMain.handle("shelf:', 'ipcMain.on("shelf:', 'ipcMain.handle("drop:']) {
       assert.ok(!mainIpcSrc.includes(prefix), "Plus de copie dans main.cjs : " + prefix);
     }
-    logPass("IPC par domaine (electron/ipc/window, audio, clipboard) : boutons de fenêtre, valeurs audio bornées, historique du presse-papiers");
+    logPass("IPC par domaine (electron/ipc/ : fenêtre, audio, presse-papiers, compte Kaona, macros, étagère) : valeurs bornées, macros non approuvées bloquées, enregistrement limité");
   }
 
   // 4h. Approval store (electron/approval-store.cjs)

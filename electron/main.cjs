@@ -36,6 +36,9 @@ const windowOptions = require("./window-options.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
 const { registerAudioIpc } = require("./ipc/audio-ipc.cjs");
 const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
+const { registerAccountIpc } = require("./ipc/account-ipc.cjs");
+const { registerMacroIpc } = require("./ipc/macro-ipc.cjs");
+const { registerShelfIpc } = require("./ipc/shelf-ipc.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -167,7 +170,8 @@ const lanShareService = createLanShareService({
 });
 let lastUipiToastAt = 0;
 const MACRO_RECORD_MAX_MS = 60 * 1000;
-let macroRecordTimer = null;
+// Set by registerIpcHandlers (electron/ipc/macro-ipc.cjs): owns the recording time limit.
+let macroIpc = null;
 let lastListedPortPids = new Set();
 
 let liveState = {
@@ -1577,10 +1581,7 @@ function handleDaemonEvent(msg) {
     }
 
     case "record_stopped": {
-      if (macroRecordTimer) {
-        clearTimeout(macroRecordTimer);
-        macroRecordTimer = null;
-      }
+      if (macroIpc) macroIpc.clearRecordingLimit();
       if (studioWindow && !studioWindow.isDestroyed()) {
         studioWindow.webContents.send("macro:recordStopped", msg.steps || []);
       }
@@ -5289,51 +5290,16 @@ function registerIpcHandlers() {
 
   ipcMain.handle("color:pick", (_e, format, coords) => performColorPick(format, coords));
 
-  ipcMain.handle("trigger:captureStart", () => {
-    sendToDaemon({ cmd: "capture_trigger_start" });
-    return { ok: true };
-  });
-  ipcMain.handle("trigger:captureStop", () => {
-    sendToDaemon({ cmd: "capture_trigger_stop" });
-    return { ok: true };
-  });
-
-  ipcMain.handle("macro:recordStart", (_e, recordMoves) => {
-    sendToDaemon({ cmd: "record_start", recordMoves: !!recordMoves });
-    // Every key is recorded while this runs (passwords included): hard stop.
-    if (macroRecordTimer) clearTimeout(macroRecordTimer);
-    macroRecordTimer = setTimeout(() => {
-      macroRecordTimer = null;
-      sendToDaemon({ cmd: "record_stop" });
-      broadcast("toast:notify", {
-        label: msgLocale(
-          "Enregistrement de macro arrêté automatiquement après 60 secondes.",
-          "Macro recording stopped automatically after 60 seconds."
-        ),
-        icon: "Circle",
-      });
-    }, MACRO_RECORD_MAX_MS);
-    return { ok: true, maxMs: MACRO_RECORD_MAX_MS };
-  });
-  ipcMain.handle("macro:recordStop", () => {
-    if (macroRecordTimer) {
-      clearTimeout(macroRecordTimer);
-      macroRecordTimer = null;
-    }
-    sendToDaemon({ cmd: "record_stop" });
-    return { ok: true };
-  });
-  ipcMain.handle("macro:run", async (_e, macro) => {
-    if (!(await ensureSensitiveApproved(configGuard.describeMacro(macro)))) {
-      return { ok: false, blocked: true };
-    }
-    await runMacroNative(macro);
-    return { ok: true };
-  });
-  ipcMain.handle("macro:stop", () => {
-    jsMacroAbort = true;
-    sendToDaemon({ cmd: "stop_macro" });
-    return { ok: true };
+  macroIpc = registerMacroIpc(ipcMain, {
+    sendToDaemon,
+    broadcast,
+    msgLocale: (fr, en) => msgLocale(fr, en),
+    ensureMacroApproved: (macro) => ensureSensitiveApproved(configGuard.describeMacro(macro)),
+    runMacro: (macro) => runMacroNative(macro),
+    abortJsMacro: () => {
+      jsMacroAbort = true;
+    },
+    maxRecordMs: MACRO_RECORD_MAX_MS,
   });
 
   ipcMain.handle("logi:inspect", async (_e, force) => {
@@ -5810,57 +5776,22 @@ function registerIpcHandlers() {
 
   ipcMain.handle("bug:submit", async (_e, payload) => submitDiscordBugReport(payload || {}));
 
-  ipcMain.handle("drop:getSlices", (_e, filePaths) =>
-    buildDropFileSlices(filePaths || [], buildIntegrationsRuntimeOpts())
-  );
-
-  // ─── Floating Drop Shelf IPC (v2.4.0) ──────────────────────────────────────
-  ipcMain.handle("shelf:getState", () => buildShelfStatePayload());
-  ipcMain.handle("shelf:open", () => {
-    shelfCollapsed = false;
-    return openOrUpdateShelfWindow({ autoShow: true });
-  });
-  ipcMain.handle("shelf:close", () => {
-    closeShelfWindow();
-    return { ok: true };
-  });
-  ipcMain.handle("shelf:setCollapsed", (_e, collapsed) => {
-    shelfCollapsed = !!collapsed;
-    return openOrUpdateShelfWindow({ autoShow: true });
-  });
-  ipcMain.handle("shelf:addFiles", (_e, filePaths) => {
-    return addPathsToDropShelf(Array.isArray(filePaths) ? filePaths : [], { autoOpenWindow: true });
-  });
-  ipcMain.handle("shelf:removeFile", (_e, filePath) => {
-    if (Array.isArray(liveState.shelfFiles)) {
-      liveState.shelfFiles = liveState.shelfFiles.filter((f) => f !== filePath);
-    }
-    return openOrUpdateShelfWindow({
-      autoShow: Boolean(shelfWindow && !shelfWindow.isDestroyed() && shelfWindow.isVisible()),
-    });
-  });
-  ipcMain.handle("shelf:clear", () => {
-    liveState.shelfFiles = [];
-    return openOrUpdateShelfWindow({
-      autoShow: Boolean(shelfWindow && !shelfWindow.isDestroyed() && shelfWindow.isVisible()),
-    });
-  });
-  ipcMain.on("shelf:startDrag", (event, rawPaths) => {
-    try {
-      const list = Array.isArray(rawPaths) ? rawPaths : [rawPaths];
-      const valid = list
-        .map((p) => String(p || "").trim())
-        .filter((p) => p && fs.existsSync(p));
-      if (valid.length === 0) return;
-      const icon = getDragIconForShelfFile(valid[0]);
-      event.sender.startDrag({
-        file: valid[0],
-        files: valid,
-        icon,
-      });
-    } catch (err) {
-      console.error("[Kaona Wheel] shelf:startDrag error:", err);
-    }
+  registerShelfIpc(ipcMain, {
+    buildState: () => buildShelfStatePayload(),
+    openOrUpdate: (opts) => openOrUpdateShelfWindow(opts),
+    closeWindow: () => closeShelfWindow(),
+    setCollapsed: (collapsed) => {
+      shelfCollapsed = collapsed;
+    },
+    addPaths: (paths) => addPathsToDropShelf(paths, { autoOpenWindow: true }),
+    getFiles: () => liveState.shelfFiles,
+    setFiles: (files) => {
+      liveState.shelfFiles = files;
+    },
+    isWindowVisible: () => Boolean(shelfWindow && !shelfWindow.isDestroyed() && shelfWindow.isVisible()),
+    buildDropSlices: (paths) => buildDropFileSlices(paths, buildIntegrationsRuntimeOpts()),
+    fileExists: (f) => fs.existsSync(f),
+    getDragIcon: (f) => getDragIconForShelfFile(f),
   });
 
   // ─── OS Permissions Assistant, Open Windows Picker & Single-Profile Export/Import (v2.4.0) ───
@@ -6114,34 +6045,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("kaonaAccount:getState", () =>
-    kaonaCloudSync
-      ? kaonaCloudSync.getState()
-      : { signedIn: false, user: null, autoSync: true, syncing: false, lastSyncAt: null }
-  );
-  ipcMain.handle("kaonaAccount:requestMagicLink", (_e, email) =>
-    kaonaCloudSync ? kaonaCloudSync.requestMagicLink(email) : { ok: false, error: "Sync non initialisé" }
-  );
-  ipcMain.handle("kaonaAccount:verifyCode", (_e, payload) =>
-    kaonaCloudSync
-      ? kaonaCloudSync.verifyMagicCode(payload && payload.email, payload && payload.code)
-      : { ok: false, error: "Sync non initialisé" }
-  );
-  ipcMain.handle("kaonaAccount:startDevicePairing", () =>
-    kaonaCloudSync ? kaonaCloudSync.startDevicePairing() : { ok: false, error: "Sync non initialisé" }
-  );
-  ipcMain.handle("kaonaAccount:pollDevicePairing", () =>
-    kaonaCloudSync ? kaonaCloudSync.pollDevicePairing() : { ok: false, error: "Sync non initialisé" }
-  );
-  ipcMain.handle("kaonaAccount:signOut", () =>
-    kaonaCloudSync ? kaonaCloudSync.signOut() : { ok: true }
-  );
-  ipcMain.handle("kaonaAccount:grantConsent", () =>
-    kaonaCloudSync ? kaonaCloudSync.grantConsent() : { ok: false, error: "Sync non initialisé" }
-  );
-  ipcMain.handle("kaonaAccount:syncNow", () =>
-    kaonaCloudSync ? kaonaCloudSync.syncNow("manual") : { ok: false, error: "Sync non initialisé" }
-  );
+  registerAccountIpc(ipcMain, { getSync: () => kaonaCloudSync });
 }
 
 function toggleKeepAwakeState(explicit) {
