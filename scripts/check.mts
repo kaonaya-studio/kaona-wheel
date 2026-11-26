@@ -1632,6 +1632,13 @@ async function main() {
     const devMatch = sec.createAppPageMatcher({ isDev: true, devOrigin: "http://127.0.0.1:5189", indexHtmlPath: indexHtml });
     assert.equal(devMatch("http://127.0.0.1:5189/?window=overlay"), true);
     assert.equal(devMatch("http://127.0.0.1:5190/"), false);
+    // Several pages (other Kaona apps have more than one window file).
+    const multi = sec.createAppPageMatcher({ isDev: false, indexHtmlPath: [indexHtml, path.join(root, "dist", "overlay.html")] });
+    assert.equal(multi(pathToFileURL(path.join(root, "dist", "overlay.html")).href + "#x"), true);
+    assert.equal(multi(pathToFileURL(path.join(root, "dist", "autre.html")).href), false);
+    assert.throws(() => sec.createAppPageMatcher({ isDev: false, indexHtmlPath: [] }), /indexHtmlPath/);
+    assert.equal(sec.createAppPageMatcher({ isDev: true, indexHtmlPath: indexHtml })("http://127.0.0.1:5189/"), false, "Dev sans origine : rien n'est accepté");
+    assert.match(sec.WINDOW_SECURITY_VERSION, /^\d+\.\d+\.\d+$/);
 
     // Navigation guards on a fake app / webContents.
     const appHandlers: Record<string, Function> = {};
@@ -1671,6 +1678,10 @@ async function main() {
     assert.equal(calls, 1, "Message d'un expéditeur étranger ignoré");
     assert.equal(isTrusted({ sender: { getURL: () => appUrl } }), true, "Repli sur sender.getURL()");
     assert.equal(isTrusted({}), false);
+    // A second install does not wrap twice (one check per call, same handler).
+    const wrappedHandle = fakeIpc.handle;
+    sec.installIpcSenderGuard(fakeIpc, prodMatch);
+    assert.equal(fakeIpc.handle, wrappedHandle, "Garde IPC posée une seule fois");
 
     // webPreferences cannot be relaxed, on every window.
     const p = sec.secureWebPreferences("/x/preload.cjs", { nodeIntegration: true, sandbox: false, contextIsolation: false, webviewTag: true, spellcheck: false });
