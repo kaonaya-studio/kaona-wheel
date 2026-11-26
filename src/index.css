@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Démo web (src/web/) : hors du balayage Tailwind, pour que le CSS du bureau reste le même.
+   Ses composants n'utilisent que des classes déjà présentes dans l'appli. */
+@source not "./web";
+
 @font-face {
   font-family: "Kaona Inter";
   src: url("./fonts/inter-latin.woff2") format("woff2");

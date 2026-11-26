@@ -31,6 +31,8 @@ import type {
   WheelProfile,
   WheelSlice,
 } from "../types/wheel";
+// Démo web (Kaona Studio) : enveloppe window.kaonaWheel avant sa lecture ci-dessous
+import "../web/webDemo";
 
 export interface BootstrapPayload {
   config: KaonaWheelConfig;
