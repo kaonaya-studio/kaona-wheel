@@ -17,6 +17,7 @@ import type {
   WheelSlice,
 } from "../types/wheel";
 import { wheelBridge } from "../bridge/wheelBridge";
+import { IS_WEB_EMBED, isWebDemoEmptySlice } from "../web/webDemo";
 import { ACTION_CATALOG } from "../core/actionCatalog";
 import { haptics } from "../core/haptics";
 import { ICON_NAMES, KaonaIcon } from "../core/icons";
@@ -632,6 +633,14 @@ export const RadialOverlayWindow: React.FC = () => {
       rawOrigin?: { x: number; y: number },
       sliceMeta?: { slice: WheelSlice; ring: 1 | 2; sliceIndex: number }
     ) => {
+      // Démo web : la case vide « Choose an action » ouvre l'éditeur rapide de la tuile
+      if (IS_WEB_EMBED && sliceMeta && isWebDemoEmptySlice(sliceMeta.slice)) {
+        haptics.sliceTick(sliceMeta.sliceIndex, sliceMeta.ring);
+        toggleWheelEditMode(true);
+        setQuickEditTarget({ ring: sliceMeta.ring, sliceIndex: sliceMeta.sliceIndex });
+        return;
+      }
+
       if (action.type === "sub_wheel") {
         const folderSlice: WheelSlice = sliceMeta?.slice || {
           id: `sub_${Date.now()}`,
