@@ -106,10 +106,13 @@ export function isModifierKey(e: KeyboardEvent): boolean {
 }
 
 // Nom de touche comme VkToName du hook natif : lettres en capitales, chiffres, F1…F24, Space…
+// Lettres et chiffres d'après keyCode (code virtuel, celui du clavier AZERTY ou QWERTY réel),
+// pas d'après e.code (position physique : la touche A d'un AZERTY donnerait « Q »).
 export function keyNameFromEvent(e: KeyboardEvent): string {
   const code = e.code || "";
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  const vk = e.keyCode || 0;
+  if (vk >= 65 && vk <= 90) return String.fromCharCode(vk);
+  if (vk >= 48 && vk <= 57) return String.fromCharCode(vk);
   if (/^Numpad[0-9]$/.test(code)) return `Num${code.slice(6)}`;
   if (/^F[0-9]{1,2}$/.test(code)) return code;
   if (code === "Space" || e.key === " ") return "Space";
