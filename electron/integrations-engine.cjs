@@ -1,4 +1,3 @@
-const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -17,7 +16,10 @@ function clipboardApi() {
   return cachedClipboardApi;
 }
 
-const KAONA_CAPTURE_PORT = Number(process.env.KAONA_CAPTURE_PORT) || 18769;
+// Kaona Capture's local bridge, with the token Capture requires since 1.7.5
+// (see capture-bridge.cjs). KAONA_CAPTURE_PORT still overrides the port.
+const { createCaptureBridgeClient } = require("./capture-bridge.cjs");
+const captureBridge = createCaptureBridgeClient({ portOverride: Number(process.env.KAONA_CAPTURE_PORT) || 0 });
 
 let cachedRecentCaptures = [];
 let lastRecentRefreshAt = 0;
@@ -118,45 +120,7 @@ function findAntigravityBinary(lastForeground) {
 }
 
 function httpJsonRequest(method, urlPath, bodyObj = null, timeoutMs = 450) {
-  return new Promise((resolve) => {
-    const payload = bodyObj ? JSON.stringify(bodyObj) : null;
-    const req = http.request(
-      {
-        hostname: "127.0.0.1",
-        port: KAONA_CAPTURE_PORT,
-        path: urlPath,
-        method,
-        timeout: timeoutMs,
-        headers: payload
-          ? {
-              "Content-Type": "application/json",
-              "Content-Length": Buffer.byteLength(payload),
-            }
-          : {},
-      },
-      (res) => {
-        let raw = "";
-        res.setEncoding("utf8");
-        res.on("data", (c) => {
-          if (raw.length < 65536) raw += c;
-        });
-        res.on("end", () => {
-          try {
-            resolve(JSON.parse(raw));
-          } catch {
-            resolve({ ok: res.statusCode === 200 });
-          }
-        });
-      }
-    );
-    req.on("timeout", () => {
-      req.destroy();
-      resolve(null);
-    });
-    req.on("error", () => resolve(null));
-    if (payload) req.write(payload);
-    req.end();
-  });
+  return captureBridge.request(method, urlPath, bodyObj, timeoutMs);
 }
 
 async function triggerKaonaCapture(mode, helpers) {

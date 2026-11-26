@@ -1942,6 +1942,62 @@ async function main() {
     logPass("IPC par domaine (electron/ipc/ : fenêtre, audio, presse-papiers, compte Kaona, macros, étagère) : valeurs bornées, macros non approuvées bloquées, enregistrement limité");
   }
 
+  // 4k. Kaona Capture bridge with its token (electron/capture-bridge.cjs)
+  {
+    const cb = require("../electron/capture-bridge.cjs");
+    const http = await import("node:http");
+    // Shared folder: same rule as Kaona Capture.
+    assert.equal(cb.resolveKaonaSharedRoot("win32", { APPDATA: "C:\\R" }, "C:\\U"), "C:\\R");
+    assert.equal(cb.resolveKaonaSharedRoot("darwin", {}, "/Users/l"), path.join("/Users/l", "Library", "Application Support"));
+    assert.equal(cb.resolveKaonaSharedRoot("linux", { XDG_DATA_HOME: "/x" }, "/home/l"), "/x");
+    assert.equal(cb.resolveKaonaSharedRoot("linux", {}, "/home/l"), path.join("/home/l", ".local", "share"));
+    const tokA = "a".repeat(64);
+    const tokB = "b".repeat(64);
+    assert.deepEqual(cb.parseBridgeInfo(JSON.stringify({ port: 1234, token: tokA })), { port: 1234, token: tokA });
+    assert.equal(cb.parseBridgeInfo(JSON.stringify({ port: 1, token: "court" })), null, "Jeton mal formé refusé");
+    assert.equal(cb.parseBridgeInfo("pas du json"), null);
+
+    // A local server that behaves like Capture: 401 without the right X-Kaona-Token.
+    let expected = tokA;
+    const seen: string[] = [];
+    const srv = http.createServer((req, res) => {
+      seen.push(String(req.headers["x-kaona-token"] || ""));
+      const okTok = req.headers["x-kaona-token"] === expected;
+      res.writeHead(okTok ? 200 : 401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(okTok ? { ok: true, path: req.url } : { ok: false, error: "Token required" }));
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as any).port;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-capture-"));
+    try {
+      const infoPath = path.join(tmpDir, "Kaona Shared", "capture-bridge.json");
+      const client = cb.createCaptureBridgeClient({ infoPath });
+      fs.mkdirSync(path.dirname(infoPath), { recursive: true });
+      fs.writeFileSync(infoPath, JSON.stringify({ app: "kaona-capture", port, token: tokA }));
+      assert.deepEqual(await client.request("POST", "/api/capture", { mode: "photo" }, 2000), { ok: true, path: "/api/capture" }, "Jeton envoyé, port lu dans le fichier");
+      // Capture restarted with a new token: one 401, reread, retry.
+      expected = tokB;
+      fs.writeFileSync(infoPath, JSON.stringify({ app: "kaona-capture", port, token: tokB }));
+      const t = new Date(Date.now() + 5000);
+      fs.utimesSync(infoPath, t, t);
+      seen.length = 0;
+      assert.deepEqual(await client.request("GET", "/api/library?limit=6", null, 2000), { ok: true, path: "/api/library?limit=6" });
+      assert.deepEqual(seen, [tokB], "Fichier modifié : relu avant l'appel");
+      // Token changed on Capture's side without the file being rewritten yet: clean refusal.
+      expected = "c".repeat(64);
+      assert.deepEqual(await client.request("GET", "/api/library", null, 2000), { ok: false, error: "capture_bridge_unauthorized" });
+      // Capture not running: null, so the caller falls back to launching it.
+      srv.close();
+      assert.equal(await client.request("GET", "/api/library", null, 500), null);
+    } finally {
+      srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    const engineSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
+    assert.ok(engineSrc.includes("captureBridge.request(") && !engineSrc.includes("http.request("), "Tous les appels au pont Capture passent par capture-bridge.cjs");
+    logPass("Pont Kaona Capture (electron/capture-bridge.cjs) : jeton X-Kaona-Token, port du fichier, relecture après redémarrage de Capture");
+  }
+
   // 4h. Approval store (electron/approval-store.cjs)
   {
     const { createApprovalStore } = require("../electron/approval-store.cjs");
