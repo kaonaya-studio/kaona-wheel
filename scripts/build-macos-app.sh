@@ -80,9 +80,13 @@ plutil -replace NSScreenCaptureUsageDescription -string "Kaona Wheel utilise la 
 echo "5. Fuses Electron & intégrité app.asar (après Info.plist, avant la signature)…"
 node "$ROOT/scripts/apply-fuses.mjs" macos "$APP"
 
-SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ {print $2; exit}')"
-if [ -z "$SIGN_ID" ] || ! codesign --force --deep -s "$SIGN_ID" "$APP" 2>/dev/null; then
-  echo "Signature ad hoc locale…"
+# Developer ID + hardened runtime + entitlements (required for notarization):
+# works from the Mac's Terminal only, the keychain refuses codesign over SSH.
+# Otherwise ad hoc, without the hardened runtime (an ad hoc signed app under the
+# hardened runtime cannot load Electron Framework: library validation).
+# Notarize afterwards with: bash scripts/sign-notarize-macos.sh "$APP" --notarize-only
+if ! bash "$ROOT/scripts/sign-notarize-macos.sh" "$APP" --sign-only >/dev/null 2>&1; then
+  echo "Signature ad hoc locale (Developer ID indisponible ici : lancer ce script depuis le Terminal du Mac)…"
   codesign --force --deep -s - "$APP"
 fi
 

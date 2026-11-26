@@ -1458,6 +1458,13 @@ async function main() {
     const linuxSh = fs.readFileSync(path.join(root, "scripts", "build-linux-deb.sh"), "utf8");
     assert.ok(macSh.indexOf("apply-fuses.mjs\" macos") > 0 && macSh.indexOf("apply-fuses.mjs\" macos") < macSh.indexOf("codesign --force"), "macOS : fuses avant la signature");
     assert.ok(linuxSh.includes("apply-fuses.mjs\" linux") && linuxSh.indexOf("apply-fuses.mjs") < linuxSh.indexOf("dpkg-deb --build"), "Linux : fuses avant le paquet");
+    // macOS notarization: hardened runtime with only the entitlements Electron needs.
+    const ent = fs.readFileSync(path.join(root, "build", "entitlements.mac.plist"), "utf8");
+    assert.ok(ent.includes("com.apple.security.cs.allow-jit") && ent.includes("com.apple.security.automation.apple-events"), "Droits macOS : JIT V8 et Apple Events");
+    assert.ok(!ent.includes("disable-library-validation") && !ent.includes("device.camera") && !ent.includes("device.audio-input"), "Droits macOS : rien de plus");
+    const notarizeSh = fs.readFileSync(path.join(root, "scripts", "sign-notarize-macos.sh"), "utf8");
+    assert.ok(notarizeSh.includes("--options runtime --timestamp --entitlements") && notarizeSh.includes("app.asar.unpacked") && notarizeSh.includes("notarytool submit") && notarizeSh.includes("stapler staple"), "Signature Developer ID, daemon compris, notarisation et agrafage");
+    assert.ok(macSh.includes("sign-notarize-macos.sh\" \"$APP\" --sign-only"), "Build macOS : Developer ID + runtime renforcé si disponible");
     logPass("Intégrité app.asar : empreinte de l'en-tête embarquée dans l'exécutable, fuse activé ; fuses macOS et Linux branchés");
   }
 
