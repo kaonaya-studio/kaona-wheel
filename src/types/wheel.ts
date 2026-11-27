@@ -533,6 +533,8 @@ export interface AppRuntimeInfo {
   downloadUrl?: string;
   sha256?: string;
   releaseNotes?: string;
+  /** Microsoft Store (MSIX) build: the Store installs updates, the built-in updater is off. */
+  storeManaged?: boolean;
 }
 
 export interface UpdateProgressState {

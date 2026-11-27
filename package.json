@@ -18,6 +18,7 @@
     "check": "node --experimental-strip-types scripts/check.mts",
     "icons": "python scripts/make-icons.py",
     "dist:win": "npm run build && node scripts/build-windows-installer.mjs",
+    "dist:msix": "npm run build && node scripts/build-msix.mjs",
     "dist:mac": "bash scripts/build-macos-app.sh",
     "dist:deb": "bash scripts/build-linux-deb.sh"
   },

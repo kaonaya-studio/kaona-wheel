@@ -106,10 +106,20 @@ function stampExeWithIcon(exePath, version, origFilename = "Kaona Wheel.exe") {
   );
 }
 
-async function main() {
-  stopRunningInstances();
-
-  console.log("1. Préparation de release/win-unpacked...");
+/**
+ * Builds the ready-to-run Windows app folder (Electron runtime renamed to
+ * Kaona Wheel.exe, resources/app.asar + app.asar.unpacked, icon and version
+ * info, embedded asar integrity, fuses) in `appDir`.
+ *
+ * Shared by the NSIS installer (release/win-unpacked) and the Microsoft Store
+ * package (scripts/build-msix.mjs, release/msix/app). With `forStore`, nothing
+ * outside `appDir` is touched: no running instance is stopped, and the dev
+ * copies (node_modules/electron, native/wheel-hook.exe) are left as they are.
+ */
+export async function stageWindowsApp(appDir = unpackedDir, { forStore = false } = {}) {
+  const unpackedDir = appDir;
+  const asarStageDir = path.join(path.dirname(appDir), `${path.basename(appDir)}-asar-stage`);
+  const outAsarPath = path.join(appDir, "resources", "app.asar");
   fs.rmSync(unpackedDir, { recursive: true, force: true });
   fs.mkdirSync(unpackedDir, { recursive: true });
 
@@ -183,7 +193,7 @@ async function main() {
   stampExeWithIcon(newExe, pkg.version);
   try {
     stampExeWithIcon(stageHookExe, pkg.version, "wheel-hook.exe");
-    stampExeWithIcon(path.join(root, "native", "wheel-hook.exe"), pkg.version, "wheel-hook.exe");
+    if (!forStore) stampExeWithIcon(path.join(root, "native", "wheel-hook.exe"), pkg.version, "wheel-hook.exe");
   } catch {}
 
   // Pack resources/app.asar + resources/app.asar.unpacked (native/ & build/)
@@ -215,9 +225,20 @@ async function main() {
   });
 
   // Stamp dev executable in node_modules/electron/dist as well
-  try {
-    stampExeWithIcon(path.join(electronDist, "electron.exe"), pkg.version);
-  } catch {}
+  if (!forStore) {
+    try {
+      stampExeWithIcon(path.join(electronDist, "electron.exe"), pkg.version);
+    } catch {}
+  }
+
+  return { pkg, exePath: newExe, asarHeaderHash };
+}
+
+async function main() {
+  stopRunningInstances();
+
+  console.log("1. Préparation de release/win-unpacked...");
+  const { pkg, exePath: newExe } = await stageWindowsApp(unpackedDir);
 
   // Compile Windows NSIS Setup Installer if makensis is present
   const makensisCandidates = [
@@ -483,7 +504,10 @@ SectionEnd
   console.log("✓ Application autonome créée :", newExe);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Run only as `node scripts/build-windows-installer.mjs`, not when build-msix.mjs imports stageWindowsApp.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

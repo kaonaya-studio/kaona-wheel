@@ -1707,6 +1707,142 @@ async function main() {
     logPass("Arrêt propre demandé par l'installeur (electron/installer-quit.cjs) : demande périmée ignorée, un seul arrêt, aucun taskkill");
   }
 
+  // 4h-bis. Microsoft Store (MSIX) build: updater off, Settings, manifest, writes (HANDOFFS/19 §3)
+  {
+    const { createUpdaterService, isWindowsStoreBuild } = require("../electron/updater.cjs");
+    // Detection: process.windowsStore, else the read-only WindowsApps folder.
+    assert.equal(isWindowsStoreBuild({ proc: { platform: "win32", windowsStore: true, execPath: "C:\\x\\Kaona Wheel.exe" } }), true);
+    assert.equal(
+      isWindowsStoreBuild({ proc: { platform: "win32", execPath: "C:\\Program Files\\WindowsApps\\Kaonaya.KaonaWheel_2.5.10.0_x64__abc123\\app\\Kaona Wheel.exe" } }),
+      true,
+      "Repli : dossier WindowsApps du paquet"
+    );
+    assert.equal(isWindowsStoreBuild({ proc: { platform: "win32", execPath: "C:\\Users\\u\\AppData\\Local\\Programs\\Kaona Wheel\\Kaona Wheel.exe" } }), false, "Build NSIS : pas Store");
+    assert.equal(isWindowsStoreBuild({ proc: { platform: "darwin", windowsStore: true, execPath: "/Applications/Kaona Wheel.app" } }), false);
+
+    const pkgVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+    const makeUpdater = (storeManaged: boolean, counter: { requests: number }) =>
+      createUpdaterService({
+        app: { isPackaged: true },
+        shell: { openPath: async () => { counter.requests++; return ""; } },
+        ROOT_DIR: root,
+        APP_BOOT_VERSION: pkgVersion,
+        APP_STARTED_AT: "2026-11-27T00:00:00.000Z",
+        getDataDir: () => os.tmpdir(),
+        getLiveState: () => ({ isAdmin: false }),
+        getProcessElevatedSnapshot: () => false,
+        getHookProc: () => null,
+        getDaemonReady: () => true,
+        getIsQuitting: () => false,
+        isTrustedUpdateApiHost: () => true,
+        isTrustedUpdateHost: () => true,
+        resolveUpdateAssetUrl: (u: string) => u,
+        formatReleaseChangelog: () => "",
+        readLatestAvailableVersion: () => pkgVersion,
+        compareSemver: (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }),
+        broadcast: () => {},
+        msgLocale: (_fr: string, en: string) => en,
+        // Every request goes through httpsModule: count them, never reach the network.
+        httpsModule: {
+          get: () => {
+            counter.requests++;
+            throw new Error("network blocked in check.mts");
+          },
+        },
+        storeManaged,
+      });
+    const fakeIpc = () => {
+      const handlers = new Map<string, (...a: unknown[]) => unknown>();
+      return { handlers, handle: (ch: string, fn: (...a: unknown[]) => unknown) => handlers.set(ch, fn) };
+    };
+    const realSetTimeout = globalThis.setTimeout;
+    let timers = 0;
+    // @ts-expect-error test double: count the background check, run nothing
+    globalThis.setTimeout = () => { timers++; return 0; };
+    try {
+      // Store build: three IPC handlers called directly, plus a cached download URL.
+      const store = { requests: 0 };
+      const upd = makeUpdater(true, store);
+      const ipc = fakeIpc();
+      upd.registerUpdaterIpc(ipc);
+      assert.equal(timers, 0, "MSIX : aucune vérification en arrière-plan programmée");
+      assert.deepEqual([...ipc.handlers.keys()].sort(), ["system:checkUpdates", "system:downloadAndInstallUpdate", "system:getAppInfo"]);
+      upd.setCachedRemoteReleaseForTest({ latestVersion: "99.0.0", downloadUrl: "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/x.exe", sha256: "a".repeat(64) });
+      const info = (await ipc.handlers.get("system:getAppInfo")!()) as { storeManaged: boolean };
+      const checked = (await ipc.handlers.get("system:checkUpdates")!()) as { storeManaged: boolean; checkedAt?: string };
+      const dl = (await ipc.handlers.get("system:downloadAndInstallUpdate")!()) as { ok: boolean; storeManaged?: boolean };
+      await upd.fetchRemoteReleaseInfo();
+      assert.equal(info.storeManaged, true, "MSIX : getAppInfo signale storeManaged");
+      assert.equal(checked.storeManaged, true);
+      assert.equal(checked.checkedAt, undefined, "MSIX : aucune vérification annoncée");
+      assert.equal(dl.ok, false);
+      assert.equal(dl.storeManaged, true, "MSIX : téléchargement refusé");
+      assert.equal(store.requests, 0, "MSIX : 0 requête vers os.lucasmoreau.fr / kaona-api, 0 installeur ouvert");
+
+      // Same calls in the direct-download build: the counter does see the requests.
+      const direct = { requests: 0 };
+      const updDirect = makeUpdater(false, direct);
+      const ipcDirect = fakeIpc();
+      updDirect.registerUpdaterIpc(ipcDirect);
+      assert.equal(timers, 1, "Build NSIS : vérification en arrière-plan gardée");
+      const directInfo = (await ipcDirect.handlers.get("system:checkUpdates")!()) as { storeManaged: boolean };
+      assert.equal(directInfo.storeManaged, false);
+      assert.ok(direct.requests > 0, "Build NSIS : le compteur voit bien les requêtes");
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+
+    // Package manifest (same layout and identity rules as Kaona Files).
+    const { buildAppxManifest, msixVersion, MSIX_DEFAULTS } = await import("./build-msix.mjs");
+    assert.equal(msixVersion("2.5.10"), "2.5.10.0");
+    assert.throws(() => msixVersion("2.70000.0"));
+    const manifest = buildAppxManifest({ version: pkgVersion });
+    assert.ok(manifest.includes('<Identity Name="Kaonaya.KaonaWheel"') && manifest.includes('Publisher="CN=Kaonaya"'), "MSIX : identité Kaonaya.KaonaWheel / CN=Kaonaya");
+    assert.ok(manifest.includes("<PublisherDisplayName>Kaonaya</PublisherDisplayName>"));
+    assert.ok(manifest.includes(`Version="${msixVersion(pkgVersion)}"`) && manifest.includes('ProcessorArchitecture="x64"'));
+    assert.equal((manifest.match(/Capability Name=/g) || []).length, 1, "MSIX : une seule capacité");
+    assert.ok(manifest.includes('<rescap:Capability Name="runFullTrust"/>'));
+    assert.ok(!/startupTask|windows\.startup|<Extensions>/i.test(manifest), "MSIX : aucune tâche de démarrage ni extension (R1 / R3)");
+    assert.ok(manifest.includes('Executable="app\\Kaona Wheel.exe"') && manifest.includes('EntryPoint="Windows.FullTrustApplication"'));
+    assert.equal(MSIX_DEFAULTS.publisherDisplayName, "Kaonaya");
+    const overridden = buildAppxManifest({ version: pkgVersion, identityName: "12345Kaonaya.KaonaWheel", publisher: "CN=ABCD-1234" });
+    assert.ok(overridden.includes('Name="12345Kaonaya.KaonaWheel"') && overridden.includes('Publisher="CN=ABCD-1234"'), "MSIX : identité Partner Center par variable d'environnement");
+    for (const f of ["StoreLogo", "Square44x44Logo", "SmallTile", "Square150x150Logo", "Wide310x150Logo", "LargeTile"]) {
+      for (const suffix of ["", ".scale-200"]) {
+        assert.ok(fs.existsSync(path.join(root, "build", "appx", `${f}${suffix}.png`)), `build/appx/${f}${suffix}.png présent`);
+      }
+    }
+    const msixSrc = fs.readFileSync(path.join(root, "scripts", "build-msix.mjs"), "utf8");
+    assert.ok(msixSrc.includes("stageWindowsApp(path.join(layoutDir, \"app\"), { forStore: true })"), "MSIX : même préparation que NSIS, sans toucher à l'installation locale");
+    assert.ok(!/signtool|Import-PfxCertificate|certutil/i.test(msixSrc.replace(/^\/\/.*$/gm, "")), "MSIX : aucun certificat signé ni installé par le script");
+    const instSrcMsix = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
+    const stageFn = instSrcMsix.slice(instSrcMsix.indexOf("export async function stageWindowsApp"), instSrcMsix.indexOf("\nasync function main()"));
+    assert.ok(stageFn.length > 500 && !stageFn.includes("stopRunningInstances") && !stageFn.includes("LOCALAPPDATA"), "MSIX : la préparation n'arrête aucune instance et ne copie rien dans l'installation locale");
+
+    // Writable state: userData only, never the (read-only) package folder.
+    const mainMsix = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const dataDirFn = mainMsix.slice(mainMsix.indexOf("function getDataDir()"), mainMsix.indexOf("function getConfigPath()"));
+    assert.ok(dataDirFn.includes('app.getPath("userData")') && /app\.isPackaged\s*\?\s*path\.join\(process\.env\.LOCALAPPDATA/.test(dataDirFn), "MSIX : données dans userData, repli LOCALAPPDATA (jamais le dossier du paquet)");
+    assert.equal(require("../electron/default-config.cjs").DEFAULT_CONFIG?.settings?.launchAtStartup ?? false, false, "Démarrage auto désactivé par défaut");
+
+    // Settings: Store wording in the 15 languages, no check / install button.
+    for (const loc of SUPPORTED_LOCALES) {
+      assert.ok(t(loc, "settings.storeManaged").includes("Microsoft Store"), `settings.storeManaged traduit (${loc})`);
+    }
+    assert.equal(t("en", "settings.storeManaged"), "Updated by the Microsoft Store");
+    assert.equal(t("fr", "settings.storeManaged"), "Mis à jour par le Microsoft Store");
+    const dashSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
+    assert.ok(dashSrc.includes("const isStoreBuild = appInfo?.storeManaged === true;"));
+    const checkBtnAt = dashSrc.indexOf('<span>{t(locale, "settings.checkUpdates")}</span>');
+    const guardAt = dashSrc.lastIndexOf("{!isStoreBuild && (", checkBtnAt);
+    assert.ok(
+      checkBtnAt > 0 && guardAt > 0 && !dashSrc.slice(guardAt, checkBtnAt).includes("</button>") && dashSrc.slice(guardAt, checkBtnAt).includes("<button"),
+      "MSIX : bouton « Vérifier les mises à jour » masqué"
+    );
+    assert.ok(dashSrc.includes("{!isStoreBuild && appInfo?.upToDate === false && appInfo.downloadUrl && ("), "MSIX : bouton « Installer » masqué");
+    logPass("Microsoft Store (MSIX) : 0 requête de mise à jour (IPC appelé directement compris), « Mis à jour par le Microsoft Store » en 15 langues, manifeste runFullTrust sans tâche de démarrage, données dans userData");
+  }
+
   // 4i. Window and IPC lock-down (electron/window-security.cjs, window-options.cjs)
   {
     const sec = require("../electron/window-security.cjs");
