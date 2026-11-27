@@ -291,6 +291,47 @@ VIAddVersionKey /LANG=0 "ProductVersion" "${pkg.version}"
 ; several processes); it stays checked for an update, which closes Kaona Wheel first.
 ; In silent mode (/S) this page does not exist: nothing is launched.
 Var IsUpdate
+
+; Clean stop, no process is ever killed (HANDOFFS/25 §3.3).
+; 1. Ask a running Kaona Wheel to quit by itself: it watches for this request file.
+; 2. Wait until its executables are no longer in use (an .exe that runs cannot be opened for writing).
+; 3. Still in use after 10 s (older version, or busy): ask the user to quit it; in silent mode, give up.
+!macro ProbeInUse FILE ID
+  IfFileExists "\${FILE}" 0 probe_free_\${ID}
+  ClearErrors
+  FileOpen $R0 "\${FILE}" a
+  IfErrors wac_busy
+  FileClose $R0
+  probe_free_\${ID}:
+!macroend
+
+!macro WaitAppClosed
+  IfFileExists "$APPDATA\\Kaona Wheel\\data\\*.*" 0 wac_start
+    FileOpen $R0 "$APPDATA\\Kaona Wheel\\data\\quit-request" w
+    FileWrite $R0 "setup"
+    FileClose $R0
+  wac_start:
+  StrCpy $R1 0
+  wac_probe:
+    !insertmacro ProbeInUse "$INSTDIR\\Kaona Wheel.exe" app
+    !insertmacro ProbeInUse "$INSTDIR\\resources\\app.asar.unpacked\\native\\wheel-hook.exe" hook
+    !insertmacro ProbeInUse "$INSTDIR\\resources\\app\\native\\wheel-hook.exe" oldhook
+    Goto wac_free
+  wac_busy:
+    IntOp $R1 $R1 + 1
+    IntCmp $R1 20 wac_ask 0 wac_ask
+    Sleep 500
+    Goto wac_probe
+  wac_ask:
+    IfSilent wac_giveup
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Kaona Wheel est encore ouvert. Quittez-le depuis son icône près de l'horloge (clic droit, Quitter Kaona Wheel), puis cliquez sur Réessayer.$\\r$\\n$\\r$\\nKaona Wheel is still running. Quit it from its icon next to the clock (right-click, Quit Kaona Wheel), then click Retry." IDRETRY wac_start
+  wac_giveup:
+    Delete "$APPDATA\\Kaona Wheel\\data\\quit-request"
+    SetErrorLevel 2
+    Abort "Kaona Wheel is still running."
+  wac_free:
+  Delete "$APPDATA\\Kaona Wheel\\data\\quit-request"
+!macroend
 !define MUI_FINISHPAGE_RUN "$INSTDIR\\Kaona Wheel.exe"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
@@ -334,8 +375,7 @@ Function .onVerifyInstDir
 FunctionEnd
 
 Section "Kaona Wheel" SecMain
-  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "Kaona Wheel.exe"'
-  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "wheel-hook.exe"'
+  !insertmacro WaitAppClosed
   SetOutPath "$INSTDIR"
   File /r "${unpackedDir.replace(/\\/g, "\\\\")}\\*.*"
 
@@ -396,8 +436,7 @@ Section "Kaona Wheel" SecMain
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "Kaona Wheel.exe"'
-  nsExec::ExecToLog '"$SYSDIR\\taskkill.exe" /F /IM "wheel-hook.exe"'
+  !insertmacro WaitAppClosed
   ; User data (settings, Kaona ID session, clipboard history) is kept unless the user asks.
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Supprimer aussi vos réglages, votre session Kaona ID et l'historique du presse-papiers ?$\\r$\\nAlso delete your settings, Kaona ID session and clipboard history?" /SD IDNO IDNO keepUserData
     RMDir /r "$APPDATA\\Kaona Wheel"

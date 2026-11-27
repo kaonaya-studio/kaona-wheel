@@ -28,6 +28,7 @@ const configGuard = require("./config-guard.cjs");
 const localSecrets = require("./local-secrets.cjs");
 const { createClipboardApi } = require("./clipboard-async.cjs");
 const { createClipboardStore, dropExpiredClipboardItems } = require("./clipboard-manager.cjs");
+const { watchInstallerQuitRequest } = require("./installer-quit.cjs");
 const { createLanShareService } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
@@ -6418,6 +6419,8 @@ function startHotReloadWatcher() {
 
 // ─── App Lifecycle ───────────────────────────────────────────────────────────
 app.whenReady().then(() => {
+  // The setup asks us to quit through a file instead of killing the process.
+  if (app.isPackaged) watchInstallerQuitRequest({ dataDir: getDataDir(), onQuit: () => app.quit() });
   loadPrivateIntegrations();
   currentConfig = loadConfig();
 

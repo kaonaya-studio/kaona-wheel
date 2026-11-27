@@ -772,7 +772,13 @@ async function main() {
         /Function FinishShow\s+StrCmp \$IsUpdate "" 0 \+2\s+SendMessage \$mui\.FinishPage\.Run 0x00F1 0 0/.test(nsi),
       "R2 : case « Lancer » décochée à la première installation"
     );
-    assert.ok(!/\bExec(Shell|Wait)?\s/.test(nsi.replace(/nsExec::ExecToLog '"\$SYSDIR\\\\taskkill\.exe"[^\n]*/g, "")), "R2 : l'installeur ne lance aucun programme (hors taskkill)");
+    assert.ok(!/\bExec(Shell|Wait)?\s/.test(nsi), "R2 : l'installeur ne lance aucun programme");
+    // HANDOFFS/25 §3.3: clean stop, the setup kills no process and drops no nsExec.dll.
+    assert.ok(!/taskkill|tskill|nsExec::|nsProcess|System::Call/i.test(nsi), "§3.3 : aucun taskkill ni plugin de processus dans l'installeur");
+    assert.equal((nsi.match(/^\s*!insertmacro WaitAppClosed\s*$/gm) || []).length, 2, "§3.3 : arrêt propre à l'installation et à la désinstallation");
+    assert.ok(nsi.indexOf("\n  !insertmacro WaitAppClosed") < nsi.indexOf('SetOutPath "$INSTDIR"'), "§3.3 : attente avant d'écrire les fichiers");
+    assert.ok(/IfSilent wac_giveup/.test(nsi) && /SetErrorLevel 2\s+Abort/.test(nsi), "§3.3 : en mode silencieux, abandon au lieu d'une boucle sans fin");
+    assert.ok(mainForRun.includes("watchInstallerQuitRequest({ dataDir: getDataDir(), onQuit: () => app.quit() })"), "§3.3 : l'appli écoute la demande d'arrêt de l'installeur");
     // R4: no process injection or encoded PowerShell anywhere in the shipped code.
     const shipped = [
       hookCsSrc,
@@ -1674,6 +1680,31 @@ async function main() {
     assert.equal(writes, 1, "Écriture autorisée après chargement");
 
     logPass("Gestionnaire presse-papiers (electron/clipboard-manager.cjs) : rétention 24h et garde-fou pré-chargement validés");
+  }
+
+  // 4h. Installer quit request (electron/installer-quit.cjs, HANDOFFS/25 §3.3)
+  {
+    const { watchInstallerQuitRequest, QUIT_REQUEST_FILE } = require("../electron/installer-quit.cjs");
+    const tmpQuit = fs.mkdtempSync(path.join(os.tmpdir(), "kw-quit-"));
+    const requestPath = path.join(tmpQuit, QUIT_REQUEST_FILE);
+    assert.equal(watchInstallerQuitRequest({ dataDir: tmpQuit, onQuit: () => {}, platform: "darwin" }), null, "Hors Windows : rien n'est surveillé");
+    // A request left by an earlier setup run must not quit a fresh launch.
+    fs.writeFileSync(requestPath, "setup");
+    let quits = 0;
+    const watcher = watchInstallerQuitRequest({ dataDir: tmpQuit, onQuit: () => quits++, platform: "win32" });
+    assert.ok(watcher, "Surveillance démarrée");
+    assert.ok(!fs.existsSync(requestPath), "Demande périmée effacée au démarrage");
+    fs.writeFileSync(path.join(tmpQuit, "other.json"), "{}");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(quits, 0, "Un autre fichier ne déclenche rien");
+    fs.writeFileSync(requestPath, "setup");
+    for (let i = 0; i < 40 && quits === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    fs.rmSync(requestPath, { force: true });
+    await new Promise((r) => setTimeout(r, 150));
+    watcher.close();
+    fs.rmSync(tmpQuit, { recursive: true, force: true });
+    assert.equal(quits, 1, "La demande de l'installeur déclenche un seul arrêt");
+    logPass("Arrêt propre demandé par l'installeur (electron/installer-quit.cjs) : demande périmée ignorée, un seul arrêt, aucun taskkill");
   }
 
   // 4i. Window and IPC lock-down (electron/window-security.cjs, window-options.cjs)
@@ -2611,7 +2642,8 @@ async function main() {
     if (fs.existsSync(upMotion) && fs.readFileSync(upMotion, "utf8").startsWith("/* Kaona Motion 1.1.0")) {
       for (const f of kitFiles) {
         assert.ok(
-          fs.readFileSync(path.join(kitDir, f)).equals(fs.readFileSync(path.join(upstream, f))),
+          // Line endings depend on each checkout (text=auto): compare the content only.
+          fs.readFileSync(path.join(kitDir, f), "utf8").replace(/\r\n/g, "\n") === fs.readFileSync(path.join(upstream, f), "utf8").replace(/\r\n/g, "\n"),
           `vendor/kaona-kit/1.1.0/${f} identique au kit de kaona-os (jamais modifié à la main)`
         );
       }
