@@ -2599,6 +2599,57 @@ async function main() {
     logPass("Approbations (electron/approval-store.cjs) : quarantaine, refus, accord persistant, import");
   }
 
+  // kaona-os HANDOFFS/24: Kaona Kit 1.1.0, glass selects, update screen.
+  {
+    const kitDir = path.join(root, "vendor", "kaona-kit", "1.1.0");
+    const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css"];
+    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.1.0/${f} présent`);
+    assert.ok(!fs.existsSync(path.join(root, "vendor", "kaona-kit", "1.0.0")), "Plus de copie du kit 1.0.0");
+    const upstream = path.join(root, "..", "kaona-os", "docs", "kaona-studio", "kit");
+    // Compared only while kaona-os still ships 1.1.0 (a later kit gets its own folder).
+    const upMotion = path.join(upstream, "kaona-motion.js");
+    if (fs.existsSync(upMotion) && fs.readFileSync(upMotion, "utf8").startsWith("/* Kaona Motion 1.1.0")) {
+      for (const f of kitFiles) {
+        assert.ok(
+          fs.readFileSync(path.join(kitDir, f)).equals(fs.readFileSync(path.join(upstream, f))),
+          `vendor/kaona-kit/1.1.0/${f} identique au kit de kaona-os (jamais modifié à la main)`
+        );
+      }
+    }
+    assert.ok(fs.readFileSync(path.join(kitDir, "kaona-motion.js"), "utf8").includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.1.0 : KaonaMotion.select");
+    const mainTsx = fs.readFileSync(path.join(root, "src", "main.tsx"), "utf8");
+    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.1.0/${f}`), `main.tsx charge ${f} 1.1.0`);
+    assert.ok(!mainTsx.includes("kaona-kit/1.0.0"), "main.tsx ne charge plus le kit 1.0.0");
+
+    const compDir = path.join(root, "src", "components");
+    for (const f of fs.readdirSync(compDir).filter((n) => n.endsWith(".tsx") && n !== "GlassSelect.tsx")) {
+      const src = fs.readFileSync(path.join(compDir, f), "utf8");
+      assert.ok(!/<select\b/.test(src), `${f} : <select> natif opaque, utiliser <GlassSelect> (KaonaMotion.select)`);
+    }
+    const glass = fs.readFileSync(path.join(compDir, "GlassSelect.tsx"), "utf8");
+    assert.ok(glass.includes("select.enhance(") && glass.includes("destroy()"), "GlassSelect habille le <select> et le retire au démontage");
+
+    const dash = fs.readFileSync(path.join(compDir, "StudioDashboard.tsx"), "utf8");
+    assert.ok(!/r[ée]install/i.test(dash), "Écran Mises à jour : pas de « Réinstaller »");
+    assert.ok(/appInfo\?\.upToDate === false && appInfo\.downloadUrl && \(/.test(dash), "Bouton d'installation seulement si une version plus récente existe");
+    assert.ok(dash.includes("releaseNoteBullets(appInfo.releaseNotes)"), "Notes de version en puces courtes");
+    assert.ok(dash.includes('checked={config.settings.soundHaptics !== false && !isKaonaSoundMuted()}'), "Interrupteur Sons reflète kaona:sons");
+
+    const { releaseNoteBullets, MAX_RELEASE_BULLETS } = await import("../src/core/releaseNotes.ts");
+    assert.equal(MAX_RELEASE_BULLETS, 4);
+    assert.deepEqual(
+      releaseNoteBullets("Kaona Wheel 2.5.10 : mises à jour signées Ed25519 ; installeur Windows plus discret"),
+      ["Mises à jour signées Ed25519", "Installeur Windows plus discret"]
+    );
+    assert.deepEqual(
+      releaseNoteBullets("v2.5.11 — Kit\n• a\n• b\n• c\n• d\n• e\n\nv2.5.10 — Old\n• z"),
+      ["A", "B", "C", "D"]
+    );
+    assert.deepEqual(releaseNoteBullets(""), []);
+    assert.ok(releaseNoteBullets("x".repeat(300))[0].length <= 110, "Puce coupée à 110 caractères");
+    logPass("HANDOFFS/24 : Kaona Kit 1.1.0 identique au kit de la suite, 0 <select> opaque (KaonaMotion.select), Mises à jour sans « Réinstaller », notes en 4 puces max, Sons sur kaona:sons");
+  }
+
   // 5. Live test of native/wheel-hook.exe
   await testNativeDaemon(path.join(root, "native", "wheel-hook.exe"));
   logPass("Daemon Win32 wheel-hook.exe (WH_MOUSE_LL, WH_KEYBOARD_LL, CoreAudio, WinRT SMTC, Eyedropper) opérationnel");

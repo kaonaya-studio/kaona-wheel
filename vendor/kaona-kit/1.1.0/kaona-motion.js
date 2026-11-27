@@ -1,11 +1,11 @@
-/* Kaona Motion 1.0.0 : les petites animations d'interface de la suite Kaona (avec kaona-motion.css).
+/* Kaona Motion 1.1.0 : les petites animations d'interface de la suite Kaona (avec kaona-motion.css).
    Origine : les briques du site Uppwind (uw-swap.js, uw-ring.js, uw-notify.js, auth-fields.js, desk-menu.js, desk.js,
-   26 nov. 2026), sans rien d'Uppwind dedans : aucun texte (les textes viennent de l'appli, donc de son i18n), aucune
-   couleur de marque imposee (des variables CSS), aucune dependance.
+   26 nov. 2026 ; 1.1.0 : centrage toast/barre + KaonaMotion.select en verre depoli), sans rien d'Uppwind dedans : aucun texte
+   (les textes viennent de l'appli, donc de son i18n), aucune couleur de marque imposee (des variables CSS), aucune dependance.
 
-   Installation : copier kaona-motion.js et kaona-motion.css dans vendor/kaona-kit/1.0.0/, puis
-     <link rel="stylesheet" href="vendor/kaona-kit/1.0.0/kaona-motion.css">
-     <script src="vendor/kaona-kit/1.0.0/kaona-motion.js"></script>   ou   import './vendor/kaona-kit/1.0.0/kaona-motion.js';
+   Installation : copier kaona-motion.js et kaona-motion.css dans vendor/kaona-kit/1.1.0/, puis
+     <link rel="stylesheet" href="vendor/kaona-kit/1.1.0/kaona-motion.css">
+     <script src="vendor/kaona-kit/1.1.0/kaona-motion.js"></script>   ou   import './vendor/kaona-kit/1.1.0/kaona-motion.js';
    Tout passe par globalThis.KaonaMotion :
      swap(el, texte, { html })        le titre qui change en passant par le flou (le nouveau texte est pose tout de suite)
      ring.create({ max, value, label, valueText, readOnly, onInput, onChange })
@@ -19,6 +19,8 @@
      closeShrink(el, puis) / openGrow(el)  la fenetre qui retrecit en se fermant (200 ms) / qui grandit en s'ouvrant (220 ms)
      toast({ title, text, when, icon, actions, timeout, sound, onClose }) → { id, el, close() }
      toasts.configure({ label, closeLabel }) · toasts.close(id) · toasts.closeAll() · toasts.list() · toasts.silence(b)
+     select.create({ options, value, placeholder, label, prefix, icon, align, maxHeight, className, onChange })
+     select.enhance(selectEl, opts)   habille un <select> existant en menu verre depoli synchronise
      calm()                           true quand le mouvement est coupe (voir ci-dessous)
 
    Garde-fous, partout : prefers-reduced-motion, html.kaona-calm, html.kaona-lite, html[data-perf="low"] (et un onglet
@@ -31,7 +33,7 @@
     'use strict';
     const G = globalThis;
     if (G.KaonaMotion) return;
-    const VERSION = '1.0.0';
+    const VERSION = '1.1.0';
     const D = G.document;
     if (!D || !D.documentElement) { G.KaonaMotion = { version: VERSION, calm: () => true }; return; }
     const html = D.documentElement;
@@ -596,6 +598,317 @@
         silence: (b) => { if (b != null) { T.silence = !!b; if (T.silence) toasts.closeAll(); } return T.silence; },
     };
 
+    /* ── Le menu deroulant en verre depoli (KaonaMotion.select, 1.1.0) ──────────────────────── */
+    const CHEV_SVG = '<svg class="kselect__chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4.2 6.2 3.8 3.8 3.8-3.8"/></svg>';
+    let selectUid = 0;
+
+    function normSelectOpts(list) {
+        if (!Array.isArray(list)) return [];
+        return list.map((item) => {
+            if (typeof item === 'string' || typeof item === 'number') {
+                return { value: String(item), label: String(item), sub: '', badge: '', disabled: false };
+            }
+            if (!item || typeof item !== 'object') return null;
+            return {
+                value: String(item.value == null ? '' : item.value),
+                label: String(item.label == null ? (item.value == null ? '' : item.value) : item.label),
+                sub: item.sub ? String(item.sub) : '',
+                badge: item.badge ? String(item.badge) : '',
+                disabled: !!item.disabled,
+            };
+        }).filter(Boolean);
+    }
+
+    function selectCreate(opts) {
+        const o = Object.assign({}, opts || {});
+        const uid = 'ksel-' + (++selectUid);
+        const root = D.createElement('div');
+        root.className = 'kselect' + (o.align === 'right' ? ' is-right' : '') + (o.className ? ' ' + o.className : '');
+        if (Number(o.maxHeight) > 0) root.style.setProperty('--ks-max-h', Math.round(Number(o.maxHeight)) + 'px');
+
+        const btn = D.createElement('button');
+        btn.type = 'button';
+        btn.className = 'kselect__btn';
+        btn.setAttribute('aria-haspopup', 'listbox');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-controls', uid + '-list');
+        if (o.label) btn.setAttribute('aria-label', String(o.label));
+        if (o.disabled) btn.disabled = true;
+
+        if (o.icon) {
+            const ic = D.createElement('span');
+            ic.className = 'kselect__ic';
+            ic.setAttribute('aria-hidden', 'true');
+            if (o.icon instanceof Element) ic.appendChild(o.icon);
+            else ic.innerHTML = String(o.icon);
+            btn.appendChild(ic);
+        }
+        let prefixEl = null;
+        if (o.prefix) {
+            prefixEl = D.createElement('span');
+            prefixEl.className = 'kselect__prefix';
+            prefixEl.textContent = String(o.prefix);
+            btn.appendChild(prefixEl);
+        }
+        const valEl = D.createElement('span');
+        valEl.className = 'kselect__val';
+        btn.appendChild(valEl);
+        btn.insertAdjacentHTML('beforeend', CHEV_SVG);
+
+        const menu = D.createElement('div');
+        menu.className = 'kselect__menu';
+        menu.id = uid + '-list';
+        menu.setAttribute('role', 'listbox');
+        if (o.label) menu.setAttribute('aria-label', String(o.label));
+        menu.hidden = true;
+
+        root.append(btn, menu);
+
+        let options = normSelectOpts(o.options);
+        let curVal = o.value != null ? String(o.value) : (options[0] ? options[0].value : '');
+        let isOpen = false;
+        let closeTimer = 0;
+        let optEls = [];
+        let typeBuf = '';
+        let typeTimer = 0;
+
+        function renderButton() {
+            const found = options.find((x) => x.value === curVal);
+            valEl.textContent = found ? found.label : (o.placeholder ? String(o.placeholder) : '');
+        }
+
+        function renderMenu() {
+            menu.textContent = '';
+            optEls = [];
+            options.forEach((item, idx) => {
+                const ob = D.createElement('button');
+                ob.type = 'button';
+                ob.className = 'kselect__opt';
+                ob.id = uid + '-opt-' + idx;
+                ob.setAttribute('role', 'option');
+                const selected = item.value === curVal;
+                ob.setAttribute('aria-selected', selected ? 'true' : 'false');
+                ob.dataset.value = item.value;
+                if (item.disabled) ob.disabled = true;
+
+                const main = D.createElement('span');
+                main.className = 'kselect__opt-main';
+                const lbl = D.createElement('span');
+                lbl.className = 'kselect__opt-lbl';
+                lbl.textContent = item.label;
+                main.appendChild(lbl);
+                if (item.sub) {
+                    const sub = D.createElement('span');
+                    sub.className = 'kselect__opt-sub';
+                    sub.textContent = item.sub;
+                    main.appendChild(sub);
+                }
+
+                const right = D.createElement('span');
+                right.className = 'kselect__opt-right';
+                if (item.badge) {
+                    const b = D.createElement('span');
+                    b.textContent = item.badge;
+                    right.appendChild(b);
+                }
+                if (selected) right.appendChild(check({ draw: false }));
+
+                ob.append(main, right);
+                ob.addEventListener('pointerenter', (e) => {
+                    if (e.pointerType === 'mouse' && !item.disabled && G.KaonaSons) G.KaonaSons.jouer('hover');
+                });
+                ob.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (item.disabled) return;
+                    choose(item.value, true);
+                    close(true);
+                });
+                menu.appendChild(ob);
+                optEls.push(ob);
+            });
+        }
+
+        function setValue(val, fire) {
+            const next = String(val == null ? '' : val);
+            const changed = next !== curVal;
+            curVal = next;
+            renderButton();
+            renderMenu();
+            if (fire && changed) appeler(o.onChange, curVal, options.find((x) => x.value === curVal) || null);
+        }
+
+        function choose(val, user) {
+            const next = String(val == null ? '' : val);
+            const changed = next !== curVal;
+            curVal = next;
+            renderButton();
+            renderMenu();
+            if (user && G.KaonaSons) G.KaonaSons.jouer('click');
+            if (changed) appeler(o.onChange, curVal, options.find((x) => x.value === curVal) || null);
+        }
+
+        function setOptions(nextOpts, nextVal) {
+            options = normSelectOpts(nextOpts);
+            if (nextVal !== undefined) curVal = String(nextVal == null ? '' : nextVal);
+            else if (!options.some((x) => x.value === curVal) && options[0]) curVal = options[0].value;
+            renderButton();
+            renderMenu();
+        }
+
+        function focusIdx(idx) {
+            const enabled = optEls.filter((el) => !el.disabled);
+            if (!enabled.length) return;
+            const target = enabled[((idx % enabled.length) + enabled.length) % enabled.length];
+            if (target) target.focus({ preventScroll: false });
+        }
+
+        function open() {
+            if (isOpen || btn.disabled) return;
+            clearTimeout(closeTimer);
+            isOpen = true;
+            root.classList.remove('is-up');
+            if (o.align !== 'right') root.classList.remove('is-right');
+            menu.hidden = false;
+            // Une seule lecture geometrique avant l'entree pour basculer vers le haut/gauche si besoin
+            const r = btn.getBoundingClientRect();
+            const vh = G.innerHeight || D.documentElement.clientHeight || 800;
+            const vw = G.innerWidth || D.documentElement.clientWidth || 1200;
+            const mh = Math.min(Number(o.maxHeight) || 280, menu.scrollHeight + 12 || 240);
+            if (r.bottom + mh > vh - 12 && r.top > mh) root.classList.add('is-up');
+            if (o.align !== 'right' && r.left + 210 > vw - 12) root.classList.add('is-right');
+            menu.getBoundingClientRect();
+            root.classList.add('is-open');
+            btn.setAttribute('aria-expanded', 'true');
+            if (G.KaonaSons) G.KaonaSons.jouer('click');
+            const selIdx = optEls.findIndex((el) => el.getAttribute('aria-selected') === 'true' && !el.disabled);
+            const firstIdx = optEls.findIndex((el) => !el.disabled);
+            const focusTarget = optEls[selIdx >= 0 ? selIdx : firstIdx];
+            if (focusTarget) focusTarget.focus({ preventScroll: true });
+        }
+
+        function close(restoreFocus) {
+            if (!isOpen) return;
+            isOpen = false;
+            root.classList.remove('is-open');
+            btn.setAttribute('aria-expanded', 'false');
+            clearTimeout(closeTimer);
+            closeTimer = setTimeout(() => { if (!isOpen) menu.hidden = true; }, calm() ? 0 : 160);
+            if (restoreFocus && btn.isConnected) btn.focus({ preventScroll: true });
+        }
+
+        function toggle() { if (isOpen) close(false); else open(); }
+
+        const onDocDown = (e) => { if (isOpen && !root.contains(e.target)) close(false); };
+        const onDocKey = (e) => {
+            if (!isOpen) return;
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+            else if (e.key === 'Tab') { close(false); }
+        };
+
+        btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+        btn.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                open();
+            }
+        });
+        menu.addEventListener('keydown', (e) => {
+            const enabled = optEls.filter((el) => !el.disabled);
+            if (!enabled.length) return;
+            const cur = enabled.indexOf(D.activeElement);
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                enabled[(cur + 1 + enabled.length) % enabled.length].focus();
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                enabled[(cur - 1 + enabled.length) % enabled.length].focus();
+            } else if (e.key === 'Home') {
+                e.preventDefault();
+                focusIdx(0);
+            } else if (e.key === 'End') {
+                e.preventDefault();
+                focusIdx(enabled.length - 1);
+            } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                clearTimeout(typeTimer);
+                typeBuf += e.key.toLowerCase();
+                typeTimer = setTimeout(() => { typeBuf = ''; }, 550);
+                const hit = enabled.find((el) => (el.textContent || '').trim().toLowerCase().startsWith(typeBuf));
+                if (hit) hit.focus();
+            }
+        });
+
+        D.addEventListener('pointerdown', onDocDown);
+        D.addEventListener('keydown', onDocKey);
+        renderButton();
+        renderMenu();
+
+        return {
+            el: root,
+            open,
+            close: () => close(false),
+            toggle,
+            getValue: () => curVal,
+            setValue: (v) => setValue(v, false),
+            setOptions,
+            destroy() {
+                clearTimeout(closeTimer);
+                clearTimeout(typeTimer);
+                D.removeEventListener('pointerdown', onDocDown);
+                D.removeEventListener('keydown', onDocKey);
+                root.remove();
+            },
+        };
+    }
+
+    function selectEnhance(selectEl, opts) {
+        if (!selectEl || selectEl.nodeName !== 'SELECT') return null;
+        if (selectEl._kselect) { selectEl._kselect.refresh(); return selectEl._kselect; }
+        const o = Object.assign({}, opts || {});
+        const readOpts = () => Array.from(selectEl.options || []).map((op) => ({
+            value: op.value,
+            label: op.textContent || op.label || op.value,
+            disabled: !!op.disabled,
+        }));
+        const label = o.label || selectEl.getAttribute('aria-label') || '';
+        const inst = selectCreate({
+            options: readOpts(),
+            value: selectEl.value,
+            label,
+            prefix: o.prefix,
+            icon: o.icon,
+            align: o.align,
+            maxHeight: o.maxHeight,
+            className: o.className,
+            disabled: selectEl.disabled,
+            onChange(val, item) {
+                if (selectEl.value !== val) {
+                    selectEl.value = val;
+                    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                appeler(o.onChange, val, item);
+            },
+        });
+        selectEl.classList.add('kselect-native-sr');
+        selectEl.setAttribute('aria-hidden', 'true');
+        selectEl.tabIndex = -1;
+        selectEl.insertAdjacentElement('afterend', inst.el);
+        const onNativeChange = () => { inst.setValue(selectEl.value); };
+        selectEl.addEventListener('change', onNativeChange);
+        const api = Object.assign({}, inst, {
+            refresh() { inst.setOptions(readOpts(), selectEl.value); },
+            destroy() {
+                selectEl.removeEventListener('change', onNativeChange);
+                selectEl.classList.remove('kselect-native-sr');
+                selectEl.removeAttribute('aria-hidden');
+                selectEl.removeAttribute('tabindex');
+                delete selectEl._kselect;
+                inst.destroy();
+            },
+        });
+        selectEl._kselect = api;
+        return api;
+    }
+
     G.KaonaMotion = {
         version: VERSION,
         calm,
@@ -607,5 +920,6 @@
         flip, leave,
         closeShrink, openGrow,
         toast, toasts,
+        select: { create: selectCreate, enhance: selectEnhance },
     };
 })();

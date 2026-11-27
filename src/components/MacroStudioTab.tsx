@@ -16,6 +16,7 @@ import { KaonaIcon } from "../core/icons";
 import { trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
 import { playKaonaSound, shakeElement } from "../core/kaonaKit";
+import GlassSelect from "./GlassSelect";
 
 interface MacroStudioTabProps {
   macros: MacroDefinition[];
@@ -578,18 +579,18 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
             {/* Playback & Coordinate Settings */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <select
+                <GlassSelect
                   value={selectedMacro.playbackMode}
                   onChange={(e) =>
                     updateCurrentMacro({ playbackMode: e.target.value as MacroPlaybackMode })
                   }
-                  className="w-full h-9 px-2.5 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                  className="w-full"
                 >
                   <option value="once">{tp(effLocale, "macro.playbackOnce")}</option>
                   <option value="repeat_n">{tp(effLocale, "macro.playbackRepeat")}</option>
                   <option value="while_held">{tp(effLocale, "macro.playbackHeld")}</option>
                   <option value="toggle_loop">{tp(effLocale, "macro.playbackToggle")}</option>
-                </select>
+                </GlassSelect>
               </div>
 
               {selectedMacro.playbackMode === "repeat_n" && (
@@ -608,17 +609,17 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
               )}
 
               <div>
-                <select
+                <GlassSelect
                   value={selectedMacro.coordMode}
                   onChange={(e) =>
                     updateCurrentMacro({ coordMode: e.target.value as MacroCoordMode })
                   }
-                  className="w-full h-9 px-2.5 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                  className="w-full"
                 >
                   <option value="relative_cursor">{tp(effLocale, "macro.coordCursor")}</option>
                   <option value="relative_window">{tp(effLocale, "macro.coordWindow")}</option>
                   <option value="absolute">{tp(effLocale, "macro.coordAbsolute")}</option>
-                </select>
+                </GlassSelect>
               </div>
             </div>
 
@@ -796,14 +797,14 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
 
                     {/* Inline step value editors */}
                     {step.type === "kaona_speech" && (
-                      <select
+                      <GlassSelect
                         value={step.speechMode || "handsfree"}
                         onChange={(e) => {
                           const copy = [...selectedMacro.steps];
                           copy[idx] = { ...step, speechMode: e.target.value as KaonaSpeechMode };
                           updateCurrentMacro({ steps: copy });
                         }}
-                        className="w-52 px-2 py-1 rounded bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-accent)]"
+                        className="w-52"
                       >
                         <option value="handsfree">Dictée Mains Libres</option>
                         <option value="ptt">Dictée PTT (RightCtrl)</option>
@@ -812,18 +813,18 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                         <option value="command_rewrite">Réécriture IA (Alt+:)</option>
                         <option value="quick_rephrase">Reformulation (Alt+;)</option>
                         <option value="paste_last">Coller Dernière Dictée</option>
-                      </select>
+                      </GlassSelect>
                     )}
 
                     {step.type === "system_action" && (
-                      <select
+                      <GlassSelect
                         value={step.actionId || "task_view"}
                         onChange={(e) => {
                           const copy = [...selectedMacro.steps];
                           copy[idx] = { ...step, actionId: e.target.value as SystemActionId };
                           updateCurrentMacro({ steps: copy });
                         }}
-                        className="w-52 px-2 py-1 rounded bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                        className="w-52"
                       >
                         <option value="task_view">Vue des Tâches (Win+Tab)</option>
                         <option value="cast_connect">Cast & Bluetooth (Win+K)</option>
@@ -836,18 +837,18 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                         <option value="desktop_new">Nouveau Bureau</option>
                         <option value="show_desktop">Afficher Bureau (Win+D)</option>
                         <option value="lock_pc">Verrouiller PC (Win+L)</option>
-                      </select>
+                      </GlassSelect>
                     )}
 
                     {step.type === "window_snap" && (
-                      <select
+                      <GlassSelect
                         value={step.snapMode || "left"}
                         onChange={(e) => {
                           const copy = [...selectedMacro.steps];
                           copy[idx] = { ...step, snapMode: e.target.value as SnapMode };
                           updateCurrentMacro({ steps: copy });
                         }}
-                        className="w-48 px-2 py-1 rounded bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                        className="w-48"
                       >
                         <option value="left">Moitié Gauche (50 %)</option>
                         <option value="right">Moitié Droite (50 %)</option>
@@ -858,7 +859,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                         <option value="tr">Quart Haut-Droite</option>
                         <option value="bl">Quart Bas-Gauche</option>
                         <option value="br">Quart Bas-Droite</option>
-                      </select>
+                      </GlassSelect>
                     )}
 
                     {step.type === "text" && (

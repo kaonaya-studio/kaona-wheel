@@ -1,5 +1,5 @@
 /**
- * Typed bridge for Kaona Kit 1.0.0 (vendor/kaona-kit/1.0.0/).
+ * Typed bridge for Kaona Kit 1.1.0 (vendor/kaona-kit/1.1.0/).
  * Never modifies the vendored kit files; exposes non-blocking wrappers for
  * KaonaSons and KaonaMotion with strict "0 ms" wheel guardrails.
  */
@@ -65,6 +65,24 @@ export interface KaonaMotionApi {
     list: () => unknown[];
     silence: (silent?: boolean) => boolean;
   };
+  /** 1.1.0: frosted-glass dropdown replacing opaque native <select>s. */
+  select?: {
+    enhance: (
+      selectEl: HTMLSelectElement,
+      opts?: { label?: string; align?: "left" | "right"; maxHeight?: number; className?: string }
+    ) => KaonaSelectHandle | null;
+  };
+}
+
+export interface KaonaSelectHandle {
+  el: HTMLElement;
+  open: () => void;
+  close: () => void;
+  getValue: () => string;
+  setValue: (v: string) => void;
+  /** Re-reads the native <select> options and value. */
+  refresh: () => void;
+  destroy: () => void;
 }
 
 declare global {

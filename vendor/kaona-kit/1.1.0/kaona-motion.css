@@ -1,6 +1,7 @@
-/* Kaona Motion 1.0.0 : la feuille de kaona-motion.js (origine : uw-ring.css, uw-notify.css, auth.css, menubar.css
-   d'Uppwind, 26 nov. 2026). Les couleurs passent par des variables : chaque appli pose les siennes (sur :root ou plus
-   pres). Seuls transform / opacity bougent ; un seul flou de verre par notification, jamais anime.
+/* Kaona Motion 1.1.0 : la feuille de kaona-motion.js (origine : uw-ring.css, uw-notify.css, auth.css, menubar.css
+   d'Uppwind, 26 nov. 2026 ; 1.1.0 : centrage toast/barre + KaonaMotion.select en verre depoli).
+   Les couleurs passent par des variables : chaque appli pose les siennes (sur :root ou plus pres).
+   Seuls transform / opacity bougent ; un seul flou de verre par element, jamais anime.
    Garde-fous : prefers-reduced-motion, html.kaona-calm, html.kaona-lite (pas de flou du tout), html[data-perf="low"]. */
 
 /* ── L'anneau de graduations (KaonaMotion.ring) ─────────────────────────────────────────── */
@@ -83,7 +84,7 @@
     --kt-edge: rgba(255, 255, 255, 0.14);
     position: relative;
     box-sizing: border-box;
-    padding: 12px;
+    padding: 13px 14px;
     border-radius: 18px;
     color: var(--kt-fg);
     font: 400 13px/1.32 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
@@ -119,11 +120,14 @@
 }
 html.kaona-lite .ktoast, html[data-perf="low"] .ktoast { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--kt-solid); }
 
-/* le fil du temps : un trait fin en bas qui raccourcit jusqu'au depart (une animation CSS, arretee par .is-held) */
+/* le fil du temps : un trait fin centre en bas qui raccourcit jusqu'au depart (une animation CSS, arretee par .is-held) */
+.ktoast.has-time { padding-bottom: 19px; }
 .ktoast__time {
-    position: absolute; left: 16px; right: 16px; bottom: 5px; height: 2px; border-radius: 1px;
-    background: var(--kt-dim); opacity: 0.75; transform-origin: left center; transform: scaleX(var(--kt-k, 1)); pointer-events: none;
+    position: absolute; left: 16px; right: 16px; bottom: 7px; height: 2.5px; border-radius: 999px;
+    background: color-mix(in srgb, var(--kaona-accent, #3d7bfd) 60%, var(--kt-dim));
+    opacity: 0.85; transform-origin: left center; transform: scaleX(var(--kt-k, 1)); pointer-events: none;
 }
+html[dir="rtl"] .ktoast__time { transform-origin: right center; }
 .ktoast[data-tour="a"] .ktoast__time { animation: kt-temps-a var(--kt-ms, 4000ms) linear forwards; }
 .ktoast[data-tour="b"] .ktoast__time { animation: kt-temps-b var(--kt-ms, 4000ms) linear forwards; }
 .ktoast.is-held .ktoast__time { animation-play-state: paused; }
@@ -134,16 +138,16 @@ html.kaona-lite .ktoast, html[data-perf="low"] .ktoast { -webkit-backdrop-filter
     html:not(.kaona-calm) .ktoast.has-time.is-on:not(.is-behind):not(.is-swiping):hover { translate: 0 -2px; }
 }
 
-.ktoast__main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start; }
+.ktoast__main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; align-items: center; }
 .ktoast__main.has-icon { grid-template-columns: 38px minmax(0, 1fr); }
 .ktoast__main.is-action { cursor: pointer; }
 .ktoast__ic { display: block; width: 38px; height: 38px; }
 .ktoast__ic > * { display: block; width: 100%; height: 100%; }
-.ktoast__txt { min-width: 0; padding-top: 1px; padding-right: 6px; }
-.ktoast__top { display: flex; align-items: baseline; gap: 8px; }
-.ktoast__t { flex: 1 1 auto; min-width: 0; margin: 0; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ktoast__txt { min-width: 0; padding: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.ktoast__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ktoast__t { flex: 1 1 auto; min-width: 0; margin: 0; font-weight: 600; font-size: 13px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ktoast__when { flex: none; font-size: 11.5px; color: var(--kt-dim); }
-.ktoast__s { margin: 2px 0 0; font-size: 12.5px; line-height: 1.36; opacity: 0.86; overflow-wrap: anywhere; }
+.ktoast__s { margin: 0; font-size: 12.5px; line-height: 1.38; opacity: 0.86; overflow-wrap: anywhere; }
 .ktoast__acts { display: flex; gap: 6px; margin-top: 10px; }
 .ktoast__btn {
     flex: 1 1 0; min-width: 0; min-height: 28px; padding: 0 10px; border: 0; border-radius: 9px;
@@ -171,15 +175,175 @@ html.kaona-lite .ktoast, html[data-perf="low"] .ktoast { -webkit-backdrop-filter
     .ktoast__x { top: -6px; right: -4px; }
 }
 
+/* ── Le menu deroulant en verre depoli (KaonaMotion.select, 1.1.0) ──────────────────────── */
+.kselect-native-sr {
+    position: absolute !important; width: 1px !important; height: 1px !important;
+    margin: -1px !important; padding: 0 !important; overflow: hidden !important;
+    clip: rect(0 0 0 0) !important; white-space: nowrap !important; border: 0 !important;
+    pointer-events: none !important;
+}
+.kselect {
+    --ks-fg: rgba(246, 248, 255, 0.94);
+    --ks-dim: rgba(215, 224, 240, 0.62);
+    --ks-glass: rgba(22, 26, 36, 0.62);
+    --ks-solid: rgba(26, 30, 40, 0.97);
+    --ks-btn: rgba(255, 255, 255, 0.08);
+    --ks-btn-hi: rgba(255, 255, 255, 0.14);
+    --ks-hover: rgba(255, 255, 255, 0.1);
+    --ks-edge: rgba(255, 255, 255, 0.15);
+    --ks-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 42px -12px rgba(0, 0, 0, 0.68);
+    position: relative;
+    display: inline-block;
+    font: 400 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+    color: var(--ks-fg);
+}
+@media (prefers-color-scheme: light) {
+    .kselect {
+        --ks-fg: rgba(15, 23, 42, 0.9);
+        --ks-dim: rgba(15, 23, 42, 0.54);
+        --ks-glass: rgba(248, 250, 253, 0.72);
+        --ks-solid: rgba(252, 253, 255, 0.98);
+        --ks-btn: rgba(15, 23, 42, 0.05);
+        --ks-btn-hi: rgba(15, 23, 42, 0.09);
+        --ks-hover: rgba(15, 23, 42, 0.07);
+        --ks-edge: rgba(255, 255, 255, 0.72);
+        --ks-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 42px -12px rgba(15, 23, 42, 0.24);
+    }
+}
+html[data-desk-theme="dark"] .kselect,
+html[data-theme="dark"] .kselect {
+    --ks-fg: rgba(246, 248, 255, 0.94);
+    --ks-dim: rgba(215, 224, 240, 0.62);
+    --ks-glass: rgba(22, 26, 36, 0.62);
+    --ks-solid: rgba(26, 30, 40, 0.97);
+    --ks-btn: rgba(255, 255, 255, 0.08);
+    --ks-btn-hi: rgba(255, 255, 255, 0.14);
+    --ks-hover: rgba(255, 255, 255, 0.1);
+    --ks-edge: rgba(255, 255, 255, 0.15);
+    --ks-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 42px -12px rgba(0, 0, 0, 0.68);
+}
+html[data-desk-theme="light"] .kselect,
+html[data-theme="light"] .kselect {
+    --ks-fg: rgba(15, 23, 42, 0.9);
+    --ks-dim: rgba(15, 23, 42, 0.54);
+    --ks-glass: rgba(248, 250, 253, 0.72);
+    --ks-solid: rgba(252, 253, 255, 0.98);
+    --ks-btn: rgba(15, 23, 42, 0.05);
+    --ks-btn-hi: rgba(15, 23, 42, 0.09);
+    --ks-hover: rgba(15, 23, 42, 0.07);
+    --ks-edge: rgba(255, 255, 255, 0.72);
+    --ks-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 42px -12px rgba(15, 23, 42, 0.24);
+}
+.kselect__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 11px;
+    border: 0;
+    border-radius: 12px;
+    font: inherit;
+    font-weight: 500;
+    color: var(--ks-fg);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)), var(--ks-btn);
+    -webkit-backdrop-filter: blur(18px) saturate(1.55);
+    backdrop-filter: blur(18px) saturate(1.55);
+    box-shadow: inset 0 0 0 1px var(--ks-edge), 0 1px 3px rgba(0, 0, 0, 0.14);
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+}
+.kselect__btn:hover { background-color: var(--ks-btn-hi); }
+.kselect.is-open .kselect__btn,
+.kselect__btn:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kaona-accent, #3d7bfd) 65%, var(--ks-edge)),
+                0 0 0 3px color-mix(in srgb, var(--kaona-accent, #3d7bfd) 28%, transparent);
+}
+.kselect__btn:disabled { opacity: 0.48; cursor: not-allowed; }
+.kselect__ic { flex: none; display: inline-flex; align-items: center; color: var(--ks-dim); }
+.kselect__ic svg { width: 15px; height: 15px; display: block; }
+.kselect__prefix { color: var(--ks-dim); font-weight: 400; margin-right: 4px; }
+.kselect__val { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kselect__chev { flex: none; width: 14px; height: 14px; color: var(--ks-dim); transition: transform 0.18s cubic-bezier(0.22, 0.8, 0.22, 1); }
+.kselect.is-open .kselect__chev { transform: rotate(180deg); }
+.kselect__menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: var(--kaona-select-z, 1300);
+    min-width: max(100%, 190px);
+    max-width: min(320px, calc(100vw - 24px));
+    max-height: var(--ks-max-h, 280px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 5px;
+    border-radius: 15px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)), var(--ks-glass);
+    -webkit-backdrop-filter: blur(28px) saturate(1.8);
+    backdrop-filter: blur(28px) saturate(1.8);
+    box-shadow: var(--ks-shadow);
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+    transform-origin: top center;
+    transition: opacity 0.14s ease, transform 0.18s cubic-bezier(0.22, 0.8, 0.22, 1);
+}
+.kselect__menu[hidden] { display: none; }
+.kselect.is-open .kselect__menu { opacity: 1; transform: translateY(0) scale(1); }
+.kselect.is-right .kselect__menu { left: auto; right: 0; }
+.kselect.is-up .kselect__menu { top: auto; bottom: calc(100% + 6px); transform-origin: bottom center; transform: translateY(4px) scale(0.98); }
+.kselect.is-up.is-open .kselect__menu { transform: translateY(0) scale(1); }
+.kselect__opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 32px;
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ks-fg);
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.12s ease;
+}
+.kselect__opt:hover,
+.kselect__opt.is-focused { background: var(--ks-hover); outline: none; }
+.kselect__opt[aria-selected="true"] {
+    background: color-mix(in srgb, var(--kaona-accent, #3d7bfd) 18%, transparent);
+    font-weight: 500;
+}
+.kselect__opt-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.kselect__opt-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kselect__opt-sub { font-size: 11px; color: var(--ks-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kselect__opt-right { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ks-dim); }
+.kselect__opt-right .kcheck { color: var(--kaona-accent, #3d7bfd); }
+.kselect__opt:disabled { opacity: 0.42; cursor: not-allowed; }
+html.kaona-lite .kselect__btn,
+html.kaona-lite .kselect__menu,
+html[data-perf="low"] .kselect__btn,
+html[data-perf="low"] .kselect__menu { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--ks-solid); }
+
 /* ── Sans mouvement : les resultats, pas les gestes ─────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-    .kring__k, .kaona-invalid, .kaona-valid { transition: none; }
+    .kring__k, .kaona-invalid, .kaona-valid, .kselect__btn, .kselect__chev, .kselect__menu, .kselect__opt { transition: none; }
     .ktoast, .ktoast.is-leaving { transform: none; transition: opacity 0.16s ease; }
     .ktoast__time { display: none; }
 }
 html.kaona-calm .kring__k, html.kaona-lite .kring__k, html[data-perf="low"] .kring__k,
 html.kaona-calm .kaona-invalid, html.kaona-lite .kaona-invalid, html[data-perf="low"] .kaona-invalid,
-html.kaona-calm .kaona-valid, html.kaona-lite .kaona-valid, html[data-perf="low"] .kaona-valid { transition: none; }
+html.kaona-calm .kaona-valid, html.kaona-lite .kaona-valid, html[data-perf="low"] .kaona-valid,
+html.kaona-calm .kselect__btn, html.kaona-lite .kselect__btn, html[data-perf="low"] .kselect__btn,
+html.kaona-calm .kselect__chev, html.kaona-lite .kselect__chev, html[data-perf="low"] .kselect__chev,
+html.kaona-calm .kselect__menu, html.kaona-lite .kselect__menu, html[data-perf="low"] .kselect__menu,
+html.kaona-calm .kselect__opt, html.kaona-lite .kselect__opt, html[data-perf="low"] .kselect__opt { transition: none; }
 html.kaona-calm .ktoast, html.kaona-calm .ktoast.is-leaving,
 html.kaona-lite .ktoast, html.kaona-lite .ktoast.is-leaving,
 html[data-perf="low"] .ktoast, html[data-perf="low"] .ktoast.is-leaving { transform: none; transition: opacity 0.01ms; }

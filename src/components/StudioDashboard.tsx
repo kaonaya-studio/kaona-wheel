@@ -31,7 +31,8 @@ import type {
 import { wheelBridge } from "../bridge/wheelBridge";
 import { ACTION_CATALOG, inferSliceMetadata } from "../core/actionCatalog";
 import { haptics } from "../core/haptics";
-import { playKaonaSound, setKaonaSoundMuted } from "../core/kaonaKit";
+import { isKaonaSoundMuted, playKaonaSound, setKaonaSoundMuted } from "../core/kaonaKit";
+import { releaseNoteBullets } from "../core/releaseNotes";
 import { KaonaIcon } from "../core/icons";
 import {
   applyDocumentLocale,
@@ -62,6 +63,7 @@ import { SliceActionEditor } from "./SliceActionEditor";
 import { MacroStudioTab } from "./MacroStudioTab";
 import { MiniToolsModal } from "./MiniToolsModal";
 import { OnboardingModal } from "./OnboardingModal";
+import GlassSelect from "./GlassSelect";
 
 type StudioTabId = "wheel" | "macros" | "profiles" | "tools" | "settings";
 type SettingsSubTabId =
@@ -1620,7 +1622,7 @@ export const StudioDashboard: React.FC = () => {
                   </span>
                 ) : (
                   <div className="flex items-center gap-1.5 flex-1 justify-end min-w-[200px]">
-                    <select
+                    <GlassSelect
                       value={selectValue}
                       onChange={(e) => {
                         const v = e.target.value;
@@ -1654,7 +1656,7 @@ export const StudioDashboard: React.FC = () => {
                           }
                         }
                       }}
-                      className="h-7 px-2 rounded-lg bg-[var(--k-surface)] border border-[var(--k-line)] text-[11px] text-[var(--k-fg)] max-w-[215px] flex-1 min-w-0"
+                      className="max-w-[215px] flex-1 min-w-0"
                     >
                       <option value="">{defaultOptionLabel}</option>
                       {!isGlobal && (
@@ -1683,7 +1685,7 @@ export const StudioDashboard: React.FC = () => {
                           )
                         )}
                       </optgroup>
-                    </select>
+                    </GlassSelect>
 
                     <button
                       type="button"
@@ -2051,14 +2053,14 @@ export const StudioDashboard: React.FC = () => {
                         </button>
                       ) : (
                         <>
-                          <select
+                          <GlassSelect
                             value={activeProfile.id}
                             onChange={(e) => {
                               setSelectedProfileId(e.target.value);
                               setSubWheelPath([]);
                               setSelectedSliceIdx(0);
                             }}
-                            className="h-8 px-2.5 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs font-medium text-[var(--k-fg)] max-w-[185px]"
+                            className="max-w-[185px]"
                           >
                             {config.profiles.map((p) => (
                               <option key={p.id} value={p.id}>
@@ -2066,7 +2068,7 @@ export const StudioDashboard: React.FC = () => {
                                 {p.enabled === false ? ` (${t(locale, "profiles.disabled")})` : ""}
                               </option>
                             ))}
-                          </select>
+                          </GlassSelect>
 
                           {!activeProfile.isDefault && activeProfile.id !== "global" && (
                             <button
@@ -3895,7 +3897,7 @@ export const StudioDashboard: React.FC = () => {
                         <input
                           type="checkbox"
                           data-kaona-setting="sons"
-                          checked={config.settings.soundHaptics !== false}
+                          checked={config.settings.soundHaptics !== false && !isKaonaSoundMuted()}
                           onChange={(e) => {
                             const nextVal = e.target.checked;
                             if (!nextVal) {
@@ -4795,10 +4797,10 @@ export const StudioDashboard: React.FC = () => {
                         <label className="block text-[11px] text-[var(--k-dim)] mb-1">
                           {t(locale, "settings.tapBehavior")}
                         </label>
-                        <select
+                        <GlassSelect
                           value={currentTapPresetValue}
                           onChange={(e) => handleTapPresetChange(e.target.value)}
-                          className="w-full h-9 px-3 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                          className="w-full"
                         >
                           <option value="kaona_handsfree">
                             Kaona Flow — Hands-Free (Ctrl+Shift+Alt)
@@ -4809,14 +4811,14 @@ export const StudioDashboard: React.FC = () => {
                           <option value="media_play">Media — Play / Pause</option>
                           <option value="lock_wheel">{t(locale, "settings.tapLock")}</option>
                           <option value="none">{t(locale, "settings.tapNone")}</option>
-                        </select>
+                        </GlassSelect>
                       </div>
 
                       <div>
                         <label className="block text-[11px] text-[var(--k-dim)] mb-1">
                           {t(locale, "settings.thumbWheelTitle")}
                         </label>
-                        <select
+                        <GlassSelect
                           value={config.settings.thumbWheelMode || "volume"}
                           onChange={(e) =>
                             persistNextConfig({
@@ -4827,7 +4829,7 @@ export const StudioDashboard: React.FC = () => {
                               },
                             })
                           }
-                          className="w-full h-9 px-3 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                          className="w-full"
                         >
                           <option value="volume">System Volume (CoreAudio)</option>
                           <option value="app_volume">
@@ -4840,7 +4842,7 @@ export const StudioDashboard: React.FC = () => {
                           <option value="ring_switch">Switch Ring 1 ⇄ Ring 2</option>
                           <option value="tabs">Browser / IDE Tabs (Ctrl+Tab)</option>
                           <option value="desktops">Virtual Desktops (Ctrl+Win+←/→)</option>
-                        </select>
+                        </GlassSelect>
                       </div>
                     </div>
 
@@ -5218,7 +5220,7 @@ export const StudioDashboard: React.FC = () => {
                       <label className="block text-[11px] text-[var(--k-dim)] mb-1">
                         {t(locale, "settings.closeBehavior")}
                       </label>
-                      <select
+                      <GlassSelect
                         value={config.settings.closeBehavior || "tray"}
                         onChange={(e) =>
                           persistNextConfig({
@@ -5229,11 +5231,11 @@ export const StudioDashboard: React.FC = () => {
                             },
                           })
                         }
-                        className="w-full h-9 px-3 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                        className="w-full"
                       >
                         <option value="tray">{t(locale, "settings.closeTray")}</option>
                         <option value="quit">{t(locale, "settings.closeQuit")}</option>
-                      </select>
+                      </GlassSelect>
                     </div>
 
                     {/* Clipboard Privacy Guard & Lossless Full-Resolution PNG Storage */}
@@ -5624,8 +5626,8 @@ export const StudioDashboard: React.FC = () => {
                             />
                             <span>
                               {appInfo?.upToDate === false
-                                ? `${t(locale, "settings.updateAvailable")} (v${appInfo.latestVersion})`
-                                : t(locale, "settings.upToDate")}
+                                ? `${t(locale, "settings.updateAvailable")} · v${appInfo.latestVersion}`
+                                : `${t(locale, "settings.upToDate")} · v${appInfo?.version || config.version}`}
                             </span>
                           </span>
                         </div>
@@ -5640,10 +5642,12 @@ export const StudioDashboard: React.FC = () => {
                             </span>
                           )}
                         </p>
-                        {appInfo?.releaseNotes && appInfo.upToDate === false && (
-                          <p className="text-[11px] text-[var(--k-muted)] mt-1.5 max-w-xl">
-                            {appInfo.releaseNotes}
-                          </p>
+                        {appInfo?.upToDate === false && releaseNoteBullets(appInfo.releaseNotes).length > 0 && (
+                          <ul className="mt-1.5 max-w-xl space-y-0.5 text-[11px] text-[var(--k-muted)] list-disc ps-4">
+                            {releaseNoteBullets(appInfo.releaseNotes).map((b, i) => (
+                              <li key={i}>{b}</li>
+                            ))}
+                          </ul>
                         )}
                       </div>
                     </div>
@@ -5690,7 +5694,11 @@ export const StudioDashboard: React.FC = () => {
                           try {
                             const info = await wheelBridge.checkForUpdates();
                             setAppInfo(info);
-                            showToast(`v${info.latestVersion || info.version}`);
+                            showToast(
+                              info.upToDate === false
+                                ? `${t(locale, "settings.updateAvailable")} · v${info.latestVersion}`
+                                : `${t(locale, "settings.upToDate")} · v${info.version}`
+                            );
                           } finally {
                             setCheckingUpdates(false);
                           }

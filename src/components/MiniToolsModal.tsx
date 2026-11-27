@@ -18,6 +18,7 @@ import { KaonaIcon } from "../core/icons";
 import { t, trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
 import { generateQrMatrix } from "../core/qrCodeSvg";
+import GlassSelect from "./GlassSelect";
 
 interface MiniToolsProps {
   activeTool: BuiltinToolId;
@@ -518,10 +519,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <select
+                  <GlassSelect
                     value={roadmapFolder}
                     onChange={(e) => setRoadmapFolder(e.target.value)}
-                    className="flex-1 h-9 px-2.5 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                    className="flex-1"
                     title="Folder"
                   >
                     {(roadmapSummary?.folders || [roadmapFolder]).map((f) => (
@@ -529,18 +530,18 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                         {f}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </GlassSelect>
+                  <GlassSelect
                     value={roadmapPriority}
                     onChange={(e) => setRoadmapPriority(e.target.value)}
-                    className="w-24 h-9 px-2 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] text-xs text-[var(--k-fg)]"
+                    className="w-24"
                     title="Priority"
                   >
                     <option value="">{effLocale === "fr" ? "Normale" : "Normal"}</option>
                     <option value="high">{effLocale === "fr" ? "Haute" : "High"}</option>
                     <option value="urgent">{effLocale === "fr" ? "Urgente" : "Urgent"}</option>
                     <option value="low">{effLocale === "fr" ? "Basse" : "Low"}</option>
-                  </select>
+                  </GlassSelect>
                 </div>
               </div>
 

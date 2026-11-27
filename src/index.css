@@ -269,6 +269,35 @@ html[data-theme="frost"] select option {
   color: #0f172a;
 }
 
+/* Kaona Kit 1.1.0 KaonaMotion.select (GlassSelect) : verre dépoli aux couleurs du thème Wheel.
+   Les thèmes Wheel ne sont ni « dark » ni « light » pour le kit : sans ceci, il suivrait le
+   thème du système et pourrait poser un verre clair sur un panneau sombre. */
+html .kselect.k-glass-select {
+  --ks-fg: var(--k-fg);
+  --ks-dim: var(--k-dim);
+  --ks-btn: var(--k-panel);
+  --ks-btn-hi: var(--k-panel-2);
+  --ks-hover: var(--k-panel-2);
+  --ks-edge: var(--k-line-strong);
+  --ks-glass: rgba(18, 22, 30, 0.66);
+  --ks-solid: rgba(20, 24, 32, 0.97);
+  --ks-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 18px 42px -12px rgba(0, 0, 0, 0.68);
+  --kaona-select-z: 2000;
+  font-family: var(--k-font);
+  font-size: 12px;
+  min-width: 0;
+  vertical-align: middle;
+}
+html[data-theme="frost"] .kselect.k-glass-select {
+  --ks-glass: rgba(248, 250, 253, 0.74);
+  --ks-solid: rgba(252, 253, 255, 0.98);
+  --ks-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 42px -12px rgba(15, 23, 42, 0.24);
+}
+html .kselect.k-glass-select .kselect__btn {
+  min-height: 32px;
+  border-radius: 10px;
+}
+
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
