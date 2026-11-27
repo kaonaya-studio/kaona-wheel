@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type {
   KaonaSpeechMode,
   MacroCoordMode,
@@ -13,9 +13,10 @@ import type {
 } from "../types/wheel";
 import { wheelBridge } from "../bridge/wheelBridge";
 import { KaonaIcon } from "../core/icons";
-import { trText } from "../core/i18n";
+import { t, trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
-import { playKaonaSound, shakeElement } from "../core/kaonaKit";
+import { dissolveThen, offerUndo, playKaonaSound, shakeElement } from "../core/kaonaKit";
+import { useKaonaCascade } from "../core/useKaonaKit";
 import GlassSelect from "./GlassSelect";
 
 interface MacroStudioTabProps {
@@ -150,6 +151,16 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
 
   const selectedMacro = macros.find((m) => m.id === selectedId) || macros[0] || null;
 
+  // Kaona Kit 1.2.0: the macro list arrives in cascade (s3·a2; afterwards only new macros),
+  // a deleted macro dissolves (s7·f1) and "Undo" puts it back (s6·a8). The latest props
+  // are kept in refs so an Undo 5 s later never saves a stale list.
+  const macroListRef = useRef<HTMLDivElement | null>(null);
+  useKaonaCascade(macroListRef, macros.map((m) => m.id).join("|"));
+  const macrosRef = useRef(macros);
+  macrosRef.current = macros;
+  const onSaveRef = useRef(onSaveMacros);
+  onSaveRef.current = onSaveMacros;
+
   useEffect(() => {
     const unsubs = [
       wheelBridge.onEvent<{ count: number }>("macro:recordStep", (msg) => {
@@ -237,9 +248,30 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
       return;
     }
     playKaonaSound("click");
-    const next = macros.filter((m) => m.id !== selectedMacro.id);
-    onSaveMacros(next);
-    setSelectedId(next[0]?.id || "");
+    const removed = selectedMacro;
+    const removedIndex = macros.findIndex((m) => m.id === removed.id);
+    const listItem = macroListRef.current?.querySelector(`[data-macro-id="${CSS.escape(removed.id)}"]`) ?? null;
+    dissolveThen(
+      listItem,
+      () => {
+        const next = macrosRef.current.filter((m) => m.id !== removed.id);
+        onSaveRef.current(next);
+        setSelectedId(next[0]?.id || "");
+        offerUndo({
+          text: t(effLocale, "kit.macroDeleted").replace("{name}", trText(effLocale, removed.name)),
+          actionLabel: t(effLocale, "kit.undo"),
+          onUndo: () => {
+            const now = macrosRef.current;
+            if (now.some((m) => m.id === removed.id)) return;
+            const restored = [...now];
+            restored.splice(Math.min(Math.max(removedIndex, 0), restored.length), 0, removed);
+            onSaveRef.current(restored);
+            setSelectedId(removed.id);
+          },
+        });
+      },
+      { mode: "pop" }
+    );
   };
 
   const normalizeDelays = (fixedMs: number, nextMode?: MacroCreationMode) => {
@@ -405,13 +437,15 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
           </div>
         </div>
 
-        <div className="space-y-2 max-h-[430px] overflow-y-auto pr-1">
+        <div ref={macroListRef} className="space-y-2 max-h-[430px] overflow-y-auto pr-1">
           {macros.map((m) => {
             const active = selectedMacro?.id === m.id;
             const isRunningThis = macroLive.running && macroLive.macroId === m.id;
             return (
               <button
                 key={m.id}
+                data-macro-id={m.id}
+                data-kcascade-key={m.id}
                 type="button"
                 onClick={() => setSelectedId(m.id)}
                 className={`w-full p-3 rounded-xl border text-left transition cursor-pointer ${

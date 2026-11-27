@@ -2632,26 +2632,31 @@ async function main() {
 
   // kaona-os HANDOFFS/24: Kaona Kit 1.1.0, glass selects, update screen.
   {
-    const kitDir = path.join(root, "vendor", "kaona-kit", "1.1.0");
+    // kaona-os HANDOFFS/27: Kaona Kit 1.2.0 replaces 1.1.0 (same names and signatures).
+    const kitDir = path.join(root, "vendor", "kaona-kit", "1.2.0");
     const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css"];
-    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.1.0/${f} présent`);
-    assert.ok(!fs.existsSync(path.join(root, "vendor", "kaona-kit", "1.0.0")), "Plus de copie du kit 1.0.0");
+    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.2.0/${f} présent`);
+    for (const old of ["1.0.0", "1.1.0"]) {
+      assert.ok(!fs.existsSync(path.join(root, "vendor", "kaona-kit", old)), `Plus de copie du kit ${old}`);
+    }
     const upstream = path.join(root, "..", "kaona-os", "docs", "kaona-studio", "kit");
-    // Compared only while kaona-os still ships 1.1.0 (a later kit gets its own folder).
+    // Compared only while kaona-os still ships 1.2.0 (a later kit gets its own folder).
     const upMotion = path.join(upstream, "kaona-motion.js");
-    if (fs.existsSync(upMotion) && fs.readFileSync(upMotion, "utf8").startsWith("/* Kaona Motion 1.1.0")) {
+    if (fs.existsSync(upMotion) && fs.readFileSync(upMotion, "utf8").startsWith("/* Kaona Motion 1.2.0")) {
       for (const f of kitFiles) {
         assert.ok(
-          // Line endings depend on each checkout (text=auto): compare the content only.
-          fs.readFileSync(path.join(kitDir, f), "utf8").replace(/\r\n/g, "\n") === fs.readFileSync(path.join(upstream, f), "utf8").replace(/\r\n/g, "\n"),
-          `vendor/kaona-kit/1.1.0/${f} identique au kit de kaona-os (jamais modifié à la main)`
+          // vendor/kaona-kit is -text in .gitattributes: byte-for-byte in every checkout.
+          fs.readFileSync(path.join(kitDir, f)).equals(fs.readFileSync(path.join(upstream, f))),
+          `vendor/kaona-kit/1.2.0/${f} identique au kit de kaona-os (jamais modifié à la main)`
         );
       }
     }
-    assert.ok(fs.readFileSync(path.join(kitDir, "kaona-motion.js"), "utf8").includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.1.0 : KaonaMotion.select");
+    const kitMotionSrc = fs.readFileSync(path.join(kitDir, "kaona-motion.js"), "utf8");
+    assert.ok(kitMotionSrc.startsWith("/* Kaona Motion 1.2.0") && kitMotionSrc.includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.2.0 : version et KaonaMotion.select (1.1.0) conservé");
+    assert.ok(fs.readFileSync(path.join(root, ".gitattributes"), "utf8").includes("vendor/kaona-kit/** -text"), "Kit copié sans conversion des fins de ligne");
     const mainTsx = fs.readFileSync(path.join(root, "src", "main.tsx"), "utf8");
-    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.1.0/${f}`), `main.tsx charge ${f} 1.1.0`);
-    assert.ok(!mainTsx.includes("kaona-kit/1.0.0"), "main.tsx ne charge plus le kit 1.0.0");
+    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.2.0/${f}`), `main.tsx charge ${f} 1.2.0`);
+    assert.ok(!/kaona-kit\/1\.[01]\.0/.test(mainTsx), "main.tsx ne charge plus les kits 1.0.0 / 1.1.0");
 
     const compDir = path.join(root, "src", "components");
     for (const f of fs.readdirSync(compDir).filter((n) => n.endsWith(".tsx") && n !== "GlassSelect.tsx")) {
@@ -2679,7 +2684,74 @@ async function main() {
     );
     assert.deepEqual(releaseNoteBullets(""), []);
     assert.ok(releaseNoteBullets("x".repeat(300))[0].length <= 110, "Puce coupée à 110 caractères");
-    logPass("HANDOFFS/24 : Kaona Kit 1.1.0 identique au kit de la suite, 0 <select> opaque (KaonaMotion.select), Mises à jour sans « Réinstaller », notes en 4 puces max, Sons sur kaona:sons");
+    logPass("HANDOFFS/24 : Kaona Kit 1.2.0 identique au kit de la suite, 0 <select> opaque (KaonaMotion.select), Mises à jour sans « Réinstaller », notes en 4 puces max, Sons sur kaona:sons");
+  }
+
+  // kaona-os HANDOFFS/27: Kaona Kit 1.2.0 bricks in the Studio, the wheel kept at 0 ms.
+  {
+    const comp = (f: string) => fs.readFileSync(path.join(root, "src", "components", f), "utf8");
+    const dash = comp("StudioDashboard.tsx");
+    const macroTab = comp("MacroStudioTab.tsx");
+    const editor = comp("SliceActionEditor.tsx");
+    const tools = comp("MiniToolsModal.tsx");
+    const overlay = comp("RadialOverlayWindow.tsx");
+    const toggleSrc = comp("KaonaToggle.tsx");
+    const hlSrc = comp("HighlightText.tsx");
+    const bridgeSrc = fs.readFileSync(path.join(root, "src", "core", "kaonaKit.ts"), "utf8");
+    const hooksSrc = fs.readFileSync(path.join(root, "src", "core", "useKaonaKit.ts"), "utf8");
+
+    // "0 ms": the wheel overlay uses none of the 1.2.0 bricks, and its action fires in the same tick.
+    assert.ok(!/useKaonaKit|slidePill|cascadeIn|confirmWork|dissolveThen|offerUndo|rippleTheme|likeFx|HighlightText|KaonaToggle/.test(overlay), "Roue : aucune brique 1.2.0 dans la fenêtre de la roue (ouverture et action à 0 ms)");
+    const fire = overlay.slice(overlay.indexOf("flashSectorNow(sectorEl)"), overlay.indexOf("wheelBridge.executeAction(", overlay.indexOf("flashSectorNow(sectorEl)")) + 30);
+    assert.ok(fire.length > 30 && fire.length < 1500 && !/await |setTimeout|\.then\(|requestAnimationFrame/.test(fire.replace(/Promise\.resolve\(wheelBridge\.executeAction\($/, "")), "Roue : flash sans rappel, l'action part dans le même tour (pas après une animation ni un son)");
+    assert.ok(/flashSectorNow\(sectorEl\);/.test(overlay), "Roue : KaonaMotion.flash sans rappel");
+
+    // Bricks wired in the Studio.
+    assert.equal((dash.match(/type="checkbox"/g) || []).length, 0, "Réglages : interrupteurs KaonaMotion.toggle (plus de case native)");
+    assert.ok((dash.match(/<KaonaToggle\b/g) || []).length >= 15, "Réglages : au moins 15 interrupteurs goutte");
+    assert.ok(dash.includes('setting="sons"') && dash.includes("sound={false}"), "Interrupteur Sons : pas de double son");
+    assert.ok(toggleSrc.includes("motion.toggle.create(") && toggleSrc.includes("handleRef.current?.set(checked)") && toggleSrc.includes('type="checkbox"'), "KaonaToggle : interrupteur du kit, état suivi, case de repli sans kit");
+    for (const [name, src, ref] of [["navigation", dash, "navPillRef"], ["rubriques des Réglages", dash, "settingsPillRef"], ["modes de profils", dash, "profilesPillRef"], ["mini-outils", tools, "toolPillRef"]] as const) {
+      assert.ok(src.includes(`useKaonaPill(${ref}`) && src.includes(`ref={${ref}}`), `Pastille (pill) : ${name}`);
+    }
+    assert.ok(/rippleTheme\(\s*e\.currentTarget,[\s\S]{0,900}mode: "cover", color: th\.bgPreview/.test(dash), "Thèmes : themeRipple depuis le bouton, couleur du nouveau fond");
+    const themeIds = [...dash.slice(dash.indexOf("const THEMES"), dash.indexOf("];", dash.indexOf("const THEMES"))).matchAll(/id: "([a-z]+)"/g)].map((m) => m[1]);
+    assert.equal(themeIds.length, 8, "8 thèmes Wheel");
+    assert.ok(themeIds.includes("frost"), "Thème frost compris");
+    assert.ok((dash.match(/confirmWork\(/g) || []).length >= 4 && dash.includes("bridgeOutcome"), "Export / import (config, profil) : KaonaMotion.confirm");
+    assert.ok(bridgeSrc.includes('return r && r.error ? "fail" : "cancel";') && bridgeSrc.includes("handle.reset()"), "confirm : une boîte de dialogue fermée ne secoue pas le bouton");
+    assert.ok(dash.includes('dissolveThen(card, () => deleteProfileById(prof.id), { mode: "pop" })') && /offerUndo\(\{[\s\S]{0,200}kit\.profileDeleted/.test(dash), "Profil supprimé : dissolve + undoBar");
+    assert.ok(macroTab.includes("dissolveThen(") && /offerUndo\(\{[\s\S]{0,200}kit\.macroDeleted/.test(macroTab) && macroTab.includes("onSaveRef.current(restored)"), "Macro supprimée : dissolve + undoBar, restaurée à sa place");
+    assert.ok(macroTab.includes("useKaonaCascade(macroListRef") && editor.includes("useKaonaCascade(catalogHitsRef") && editor.includes("useKaonaCascade(appsListRef"), "Listes et recherches : cascade (seuls les nouveaux)");
+    assert.ok((editor.match(/<HighlightText\b/g) || []).length >= 2, "Recherche d'actions et d'applis : highlight");
+    // Found by the headless check: an empty list of installed apps was asked again and again
+    // (the window froze as soon as the search had two characters).
+    assert.ok(editor.includes("!appsRequestedRef.current") && editor.includes("appsRequestedRef.current = true;"), "Recherche : la liste des applis n'est demandée qu'une fois (plus de boucle)");
+    assert.ok(hlSrc.includes("key={`${query}\\u0000${text}`}"), "highlight : span recréé à chaque requête (React ne touche jamais un nœud découpé)");
+    assert.ok(!/requestAnimationFrame|setInterval\(/.test(bridgeSrc + hooksSrc + toggleSrc + hlSrc), "Pont du kit : ni rAF ni minuterie");
+    const appCss = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
+    const guard = appCss.slice(appCss.indexOf("HANDOFFS/27 §3.4"));
+    assert.ok(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,120}transition: none !important;/.test(guard) &&
+        ['html.kaona-calm *', 'html.kaona-lite *', 'html[data-perf="low"] *'].every((sel) => guard.includes(sel)),
+      "Les 4 garde-fous coupent aussi les transitions de l'appli"
+    );
+
+    // 15 languages, no U+2713 / U+26A1 in the app sources.
+    for (const loc of SUPPORTED_LOCALES) {
+      for (const k of ["kit.exporting", "kit.exported", "kit.importing", "kit.imported", "kit.undo", "kit.macroDeleted", "kit.profileDeleted"] as const) {
+        const v = t(loc, k);
+        assert.ok(v && v !== k, `${k} traduit (${loc})`);
+        if (k.endsWith("Deleted")) assert.ok(v.includes("{name}"), `${k} garde {name} (${loc})`);
+      }
+      if (loc !== "en") assert.notEqual(t(loc, "kit.undo"), t("en", "kit.undo"), `kit.undo traduit en ${loc}`);
+    }
+    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+    for (const f of walk(path.join(root, "src")).filter((f) => /\.(tsx?|css)$/.test(f))) {
+      const src = fs.readFileSync(f, "utf8");
+      assert.ok(!/[✓✔✅⚡]/.test(src), `${path.relative(root, f)} : aucun caractère coche (U+2713) ni ⚡`);
+    }
+    logPass("HANDOFFS/27 : Kaona Kit 1.2.0, pill (onglets, Réglages, profils, mini-outils), toggle (Réglages), themeRipple (8 thèmes), confirm (export/import), cascade + highlight (recherches), dissolve + undoBar (macro, profil) ; roue à 0 ms ; 15 langues ; 0 U+2713 / ⚡");
   }
 
   // 5. Live test of native/wheel-hook.exe

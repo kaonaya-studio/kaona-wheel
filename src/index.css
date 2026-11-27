@@ -631,6 +631,25 @@ html[dir="rtl"] .k-winbtns {
   border-color: rgba(var(--k-accent-rgb), 0.55);
 }
 
+/* ─── Kaona Kit 1.2.0 pill (s3·a3): in a row that has the sliding pill, the pill
+   carries the accent of the active item and the item itself goes transparent. ─── */
+.kpill-host {
+  --kpill-bg: rgba(var(--k-accent-rgb), 0.14);
+  --kpill-shadow: inset 0 0 0 1px rgba(var(--k-accent-rgb), 0.34);
+  --kpill-radius: 0.75rem;
+}
+.kpill-host > .k-btn-accent:not(.kpill),
+.kpill-host > [data-kpill-active="true"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+/* The two profile mode cards: the pill takes their active look. */
+.k-pill-cards.kpill-host {
+  --kpill-bg: var(--k-panel-2);
+  --kpill-shadow: inset 0 0 0 1px var(--k-accent);
+  --kpill-radius: 1rem;
+}
 /* ─── Kaona Kit 1.0.0 Gestures for Kaona Wheel (s2·d1, s9·b5, s13·w1, s7·d4) ─── */
 
 /* s2·d1: Wheel born under pointer — 0 ms guard: visible immediately at opacity 1, fast scale bloom */
@@ -728,4 +747,27 @@ html.kaona-lite .k-key-hud,
 html[data-perf="low"] .k-key-hud {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+/* Kaona Kit 1.2.0 (HANDOFFS/27 §3.4): under the four guardrails the app's own
+   transitions stop too (Tailwind `transition`, `transition-colors`, .k-btn-accent):
+   the new state shows at once. The kit's own countdowns (undoBar, toasts) are CSS
+   animations, not transitions, and keep running while they last. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}
+html.kaona-calm *,
+html.kaona-calm *::before,
+html.kaona-calm *::after,
+html.kaona-lite *,
+html.kaona-lite *::before,
+html.kaona-lite *::after,
+html[data-perf="low"] *,
+html[data-perf="low"] *::before,
+html[data-perf="low"] *::after {
+  transition: none !important;
 }

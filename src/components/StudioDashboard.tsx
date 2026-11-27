@@ -31,7 +31,16 @@ import type {
 import { wheelBridge } from "../bridge/wheelBridge";
 import { ACTION_CATALOG, inferSliceMetadata } from "../core/actionCatalog";
 import { haptics } from "../core/haptics";
-import { isKaonaSoundMuted, playKaonaSound, setKaonaSoundMuted } from "../core/kaonaKit";
+import {
+  bridgeOutcome,
+  confirmWork,
+  dissolveThen,
+  isKaonaSoundMuted,
+  offerUndo,
+  playKaonaSound,
+  rippleTheme,
+  setKaonaSoundMuted,
+} from "../core/kaonaKit";
 import { releaseNoteBullets } from "../core/releaseNotes";
 import { KaonaIcon } from "../core/icons";
 import {
@@ -64,6 +73,8 @@ import { MacroStudioTab } from "./MacroStudioTab";
 import { MiniToolsModal } from "./MiniToolsModal";
 import { OnboardingModal } from "./OnboardingModal";
 import GlassSelect from "./GlassSelect";
+import { KaonaToggle } from "./KaonaToggle";
+import { useKaonaPill } from "../core/useKaonaKit";
 
 type StudioTabId = "wheel" | "macros" | "profiles" | "tools" | "settings";
 type SettingsSubTabId =
@@ -228,6 +239,13 @@ export const StudioDashboard: React.FC = () => {
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressState | null>(null);
   const [excludedInput, setExcludedInput] = useState("");
   const [settingsCategory, setSettingsCategory] = useState<SettingsSubTabId>("appearance");
+  // Kaona Kit 1.2.0 pill (s3·a3): the highlight slides between tabs and settings categories.
+  const navPillRef = useRef<HTMLElement | null>(null);
+  const settingsPillRef = useRef<HTMLDivElement | null>(null);
+  useKaonaPill(navPillRef, activeTab);
+  useKaonaPill(settingsPillRef, activeTab === "settings" ? settingsCategory : null);
+  const profilesPillRef = useRef<HTMLDivElement | null>(null);
+  useKaonaPill(profilesPillRef, activeTab === "profiles" ? (config?.settings?.appProfilesEnabled ? "apps" : "global") : null);
 
   // Centralized Kaonaia #Alert Bug Reporter Modal & Form state (via os.lucasmoreau.fr)
   const [bugModalOpen, setBugModalOpen] = useState(false);
@@ -648,7 +666,32 @@ export const StudioDashboard: React.FC = () => {
         manualProfileOverride: nextManualOverride,
       },
     });
-    showToast(`« ${target.name} » ${locale === "fr" ? "supprimé" : "deleted"}`);
+
+    // Kaona Kit 1.2.0 undoBar (s6·a8): "Undo" for 5 s puts the profile back where it was.
+    const prevIndex = cur.profiles.findIndex((p) => p.id === profId);
+    const prevAppProfiles = cur.settings.appProfilesEnabled;
+    const prevOverride = cur.settings.manualProfileOverride;
+    const undoOffered = offerUndo({
+      text: t(locale, "kit.profileDeleted").replace("{name}", trText(locale, target.name)),
+      actionLabel: t(locale, "kit.undo"),
+      onUndo: () => {
+        const now = configRef.current;
+        if (!now || now.profiles.some((p) => p.id === profId)) return;
+        const profiles = [...now.profiles];
+        profiles.splice(Math.min(Math.max(prevIndex, 0), profiles.length), 0, target);
+        persistNextConfig({
+          ...now,
+          profiles,
+          deletedProfileIds: (now.deletedProfileIds || []).filter((id) => id !== profId),
+          settings: {
+            ...now.settings,
+            appProfilesEnabled: onlyGlobalLeft ? prevAppProfiles : now.settings.appProfilesEnabled,
+            manualProfileOverride: prevOverride === profId ? profId : now.settings.manualProfileOverride,
+          },
+        });
+      },
+    });
+    if (!undoOffered) showToast(`« ${target.name} » ${locale === "fr" ? "supprimé" : "deleted"}`);
   };
 
   const deleteAllNonGlobalProfiles = () => {
@@ -1799,10 +1842,9 @@ export const StudioDashboard: React.FC = () => {
 
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 text-xs text-[var(--k-muted)]">
         <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
+          <KaonaToggle
             checked={bugIncludeDiag}
-            onChange={(e) => setBugIncludeDiag(e.target.checked)}
+            onChange={(on) => setBugIncludeDiag(on)}
           />
           <span>{t(locale, "bug.includeDiag")}</span>
         </label>
@@ -1880,12 +1922,13 @@ export const StudioDashboard: React.FC = () => {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1">
+        <nav ref={navPillRef} className="flex-1 space-y-1">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
+                data-kpill-key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition cursor-pointer ${
@@ -2866,8 +2909,10 @@ export const StudioDashboard: React.FC = () => {
           {activeTab === "profiles" && (
             <div className="space-y-5 max-w-5xl">
               {/* Primary 2-Mode Switcher: Same Wheel Everywhere (Global) vs Per-App Profiles */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div ref={profilesPillRef} className="k-pill-cards grid grid-cols-1 md:grid-cols-2 gap-3">
                 <button
+                  data-kpill-key="global"
+                  data-kpill-active={!appProfilesEnabled}
                   type="button"
                   onClick={() => {
                     setSelectedProfileId(globalProfile.id);
@@ -2909,6 +2954,8 @@ export const StudioDashboard: React.FC = () => {
                 </button>
 
                 <button
+                  data-kpill-key="apps"
+                  data-kpill-active={appProfilesEnabled}
                   type="button"
                   onClick={() => {
                     persistNextConfig({
@@ -2959,13 +3006,12 @@ export const StudioDashboard: React.FC = () => {
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 text-xs text-[var(--k-fg)] cursor-pointer">
-                    <input
-                      type="checkbox"
+                    <KaonaToggle
                       checked={config.settings.keepRing2Global}
-                      onChange={(e) =>
+                      onChange={(on) =>
                         persistNextConfig({
                           ...config,
-                          settings: { ...config.settings, keepRing2Global: e.target.checked },
+                          settings: { ...config.settings, keepRing2Global: on },
                         })
                       }
                     />
@@ -2981,7 +3027,8 @@ export const StudioDashboard: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
+                    onClick={(e) => {
+                      confirmWork(e.currentTarget, async () => {
                       const res = await wheelBridge.importSingleProfile();
                       if (res.ok && res.config) {
                         const nextCfg = {
@@ -2998,6 +3045,8 @@ export const StudioDashboard: React.FC = () => {
                       } else if (res.error) {
                         showToast(res.error);
                       }
+                      return res;
+                      }, { label: t(locale, "kit.importing"), doneLabel: t(locale, "kit.imported") }, bridgeOutcome);
                     }}
                     className="px-3 py-1.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs font-medium text-[var(--k-muted)] hover:text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
                   >
@@ -3336,6 +3385,7 @@ export const StudioDashboard: React.FC = () => {
                   return (
                     <div
                       key={prof.id}
+                      data-profile-card={prof.id}
                       className={`k-card p-4 space-y-3 transition ${
                         !isEnabled ? "opacity-60" : ""
                       }`}
@@ -3391,13 +3441,17 @@ export const StudioDashboard: React.FC = () => {
 
                           <button
                             type="button"
-                            onClick={async () => {
-                              const res = await wheelBridge.exportSingleProfile(prof.id);
-                              if (res.ok) {
-                                showToast(`${tp(locale, "studio.exportSingleProfile")} : ${prof.name}`);
-                              } else if (res.error) {
-                                showToast(res.error);
-                              }
+                            onClick={(e) => {
+                              // Icon-only button: no working label, the drawn check when it is done.
+                              confirmWork(e.currentTarget, async () => {
+                                const res = await wheelBridge.exportSingleProfile(prof.id);
+                                if (res.ok) {
+                                  showToast(`${tp(locale, "studio.exportSingleProfile")} : ${prof.name}`);
+                                } else if (res.error) {
+                                  showToast(res.error);
+                                }
+                                return res;
+                              }, {}, bridgeOutcome);
                             }}
                             className="p-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[var(--k-muted)] hover:text-[var(--k-accent)] cursor-pointer transition"
                             title={tp(locale, "studio.exportSingleProfile")}
@@ -3433,7 +3487,9 @@ export const StudioDashboard: React.FC = () => {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                deleteProfileById(prof.id);
+                                // Kaona Kit 1.2.0 dissolve (s7·f1): the card goes, then the profile is deleted.
+                                const card = (e.currentTarget as HTMLElement).closest("[data-profile-card]");
+                                dissolveThen(card, () => deleteProfileById(prof.id), { mode: "pop" });
                               }}
                               className="p-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-rose-500/15 border border-[var(--k-line)] hover:border-rose-400/40 text-[var(--k-dim)] hover:text-rose-400 cursor-pointer transition"
                               title={t(locale, "profiles.delete")}
@@ -3566,7 +3622,7 @@ export const StudioDashboard: React.FC = () => {
             <div className="space-y-5 max-w-5xl">
               {/* Clean Sub-Navigation Bar + Top-Right Discreet Report a Bug Button */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div ref={settingsPillRef} className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
                       { id: "appearance", label: t(locale, "settings.appearance"), icon: "Palette" },
@@ -3584,6 +3640,7 @@ export const StudioDashboard: React.FC = () => {
                     return (
                       <button
                         key={cat.id}
+                        data-kpill-key={cat.id}
                         type="button"
                         onClick={() => setSettingsCategory(cat.id)}
                         className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 border transition cursor-pointer ${
@@ -3772,13 +3829,12 @@ export const StudioDashboard: React.FC = () => {
                         </p>
                       </div>
                       <label className="flex items-center gap-2 text-xs text-[var(--k-muted)] cursor-pointer">
-                        <input
-                          type="checkbox"
+                        <KaonaToggle
                           checked={config.settings.livingCover}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
-                              settings: { ...config.settings, livingCover: e.target.checked },
+                              settings: { ...config.settings, livingCover: on },
                             })
                           }
                         />
@@ -3792,13 +3848,24 @@ export const StudioDashboard: React.FC = () => {
                         return (
                           <button
                             key={th.id}
+                            data-theme-id={th.id}
                             type="button"
-                            onClick={() =>
-                              persistNextConfig({
-                                ...config,
-                                settings: { ...config.settings, theme: th.id },
-                              })
-                            }
+                            onClick={(e) => {
+                              if (active) return;
+                              // Kaona Kit 1.2.0 themeRipple (s3·b1): the new background opens in a circle
+                              // from the button, then the theme applies (at once under a guardrail).
+                              rippleTheme(
+                                e.currentTarget,
+                                () => {
+                                  const base = configRef.current || config;
+                                  persistNextConfig({
+                                    ...base,
+                                    settings: { ...base.settings, theme: th.id },
+                                  });
+                                },
+                                { mode: "cover", color: th.bgPreview }
+                              );
+                            }}
                             className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                               active
                                 ? "bg-[var(--k-panel-2)] border-[var(--k-accent)]"
@@ -3894,12 +3961,12 @@ export const StudioDashboard: React.FC = () => {
                             {t(locale, "settings.soundHapticsDesc")}
                           </div>
                         </div>
-                        <input
-                          type="checkbox"
-                          data-kaona-setting="sons"
+                        <KaonaToggle
+                          setting="sons"
+                          sound={false}
                           checked={config.settings.soundHaptics !== false && !isKaonaSoundMuted()}
-                          onChange={(e) => {
-                            const nextVal = e.target.checked;
+                          onChange={(on) => {
+                            const nextVal = on;
                             if (!nextVal) {
                               playKaonaSound("toggle-off");
                               setKaonaSoundMuted(true);
@@ -4003,16 +4070,14 @@ export const StudioDashboard: React.FC = () => {
                               : "Subtle, dimmed & translucent album artwork inside the central Hub while playing."}
                           </div>
                         </div>
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 shrink-0"
+                        <KaonaToggle
                           checked={config.settings.albumCoverHubBg !== false}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
                               settings: {
                                 ...config.settings,
-                                albumCoverHubBg: e.target.checked,
+                                albumCoverHubBg: on,
                               },
                             })
                           }
@@ -4031,16 +4096,14 @@ export const StudioDashboard: React.FC = () => {
                               : "Trigger the wheel while dragging a file to drop it directly onto a file action."}
                           </div>
                         </div>
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 shrink-0"
+                        <KaonaToggle
                           checked={config.settings.dropToWheelEnabled !== false}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
                               settings: {
                                 ...config.settings,
-                                dropToWheelEnabled: e.target.checked,
+                                dropToWheelEnabled: on,
                               },
                             })
                           }
@@ -4063,16 +4126,14 @@ export const StudioDashboard: React.FC = () => {
                               : "Automatic contextual actions on selected text, URLs, colors, JSON, or code."}
                           </div>
                         </div>
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 shrink-0"
+                        <KaonaToggle
                           checked={config.settings.magicSelectionRingAuto !== false}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
                               settings: {
                                 ...config.settings,
-                                magicSelectionRingAuto: e.target.checked,
+                                magicSelectionRingAuto: on,
                               },
                             })
                           }
@@ -4261,15 +4322,14 @@ export const StudioDashboard: React.FC = () => {
                                 : "Automatically saves your profiles, skins, ring layout, themes, macros, and snippets whenever modified."}
                             </div>
                           </div>
-                          <input
-                            type="checkbox"
+                          <KaonaToggle
                             checked={config.settings.kaonaCloudAutoSync !== false}
-                            onChange={(e) =>
+                            onChange={(on) =>
                               persistNextConfig({
                                 ...config,
                                 settings: {
                                   ...config.settings,
-                                  kaonaCloudAutoSync: e.target.checked,
+                                  kaonaCloudAutoSync: on,
                                 },
                               })
                             }
@@ -4694,10 +4754,9 @@ export const StudioDashboard: React.FC = () => {
                     <div className="p-3.5 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="flex items-center gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
+                          <KaonaToggle
                             checked={!!config.settings.secondaryTrigger?.enabled}
-                            onChange={(e) => {
+                            onChange={(on) => {
                               const prevSec = config.settings.secondaryTrigger || {
                                 enabled: true,
                                 kind: "mouse" as const,
@@ -4716,7 +4775,7 @@ export const StudioDashboard: React.FC = () => {
                                   ...config.settings,
                                   secondaryTrigger: {
                                     ...prevSec,
-                                    enabled: e.target.checked,
+                                    enabled: on,
                                   },
                                 },
                               });
@@ -4857,15 +4916,15 @@ export const StudioDashboard: React.FC = () => {
                           `F14 + Middle Click` = Capture)
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <KaonaToggle
+                        label={t(locale, "settings.thumbChordsTitle")}
                         checked={!!config.settings.thumbChordsEnabled}
-                        onChange={(e) =>
+                        onChange={(on) =>
                           persistNextConfig({
                             ...config,
                             settings: {
                               ...config.settings,
-                              thumbChordsEnabled: e.target.checked,
+                              thumbChordsEnabled: on,
                             },
                           })
                         }
@@ -5149,10 +5208,9 @@ export const StudioDashboard: React.FC = () => {
                         <span className="text-xs font-medium text-[var(--k-fg)]">
                           {t(locale, "settings.startup")}
                         </span>
-                        <input
-                          type="checkbox"
+                        <KaonaToggle
                           checked={config.settings.launchAtStartup}
-                          onChange={(e) => wheelBridge.setLaunchAtLogin(e.target.checked)}
+                          onChange={(on) => wheelBridge.setLaunchAtLogin(on)}
                         />
                       </label>
 
@@ -5160,13 +5218,12 @@ export const StudioDashboard: React.FC = () => {
                         <span className="text-xs font-medium text-[var(--k-fg)]">
                           {t(locale, "settings.startMinimized")}
                         </span>
-                        <input
-                          type="checkbox"
+                        <KaonaToggle
                           checked={!!config.settings.startMinimized}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
-                              settings: { ...config.settings, startMinimized: e.target.checked },
+                              settings: { ...config.settings, startMinimized: on },
                             })
                           }
                         />
@@ -5181,15 +5238,14 @@ export const StudioDashboard: React.FC = () => {
                             {t(locale, "settings.pauseFullscreenDesc")}
                           </div>
                         </div>
-                        <input
-                          type="checkbox"
+                        <KaonaToggle
                           checked={config.settings.pauseInFullscreen !== false}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
                               settings: {
                                 ...config.settings,
-                                pauseInFullscreen: e.target.checked,
+                                pauseInFullscreen: on,
                               },
                             })
                           }
@@ -5200,15 +5256,14 @@ export const StudioDashboard: React.FC = () => {
                         <span className="text-xs font-medium text-[var(--k-fg)]">
                           {t(locale, "settings.openCenter")}
                         </span>
-                        <input
-                          type="checkbox"
+                        <KaonaToggle
                           checked={!!config.settings.openAtCenterOfScreen}
-                          onChange={(e) =>
+                          onChange={(on) =>
                             persistNextConfig({
                               ...config,
                               settings: {
                                 ...config.settings,
-                                openAtCenterOfScreen: e.target.checked,
+                                openAtCenterOfScreen: on,
                               },
                             })
                           }
@@ -5261,15 +5316,14 @@ export const StudioDashboard: React.FC = () => {
                               1Password, Bitwarden, KeePassXC, ConcealedType, clés PEM & API
                             </div>
                           </div>
-                          <input
-                            type="checkbox"
+                          <KaonaToggle
                             checked={config.settings.clipboardPrivacyGuard !== false}
-                            onChange={(e) =>
+                            onChange={(on) =>
                               persistNextConfig({
                                 ...config,
                                 settings: {
                                   ...config.settings,
-                                  clipboardPrivacyGuard: e.target.checked,
+                                  clipboardPrivacyGuard: on,
                                 },
                               })
                             }
@@ -5289,15 +5343,14 @@ export const StudioDashboard: React.FC = () => {
                                 : "History is encrypted on disk; unpinned items are erased after 24 h"}
                             </div>
                           </div>
-                          <input
-                            type="checkbox"
+                          <KaonaToggle
                             checked={!!config.settings.clipboardPaused}
-                            onChange={(e) =>
+                            onChange={(on) =>
                               persistNextConfig({
                                 ...config,
                                 settings: {
                                   ...config.settings,
-                                  clipboardPaused: e.target.checked,
+                                  clipboardPaused: on,
                                 },
                               })
                             }
@@ -5546,9 +5599,14 @@ export const StudioDashboard: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
-                        onClick={async () => {
-                          const res = await wheelBridge.exportConfigFile();
-                          if (res.ok) showToast("Export OK");
+                        onClick={(e) => {
+                          // Kaona Kit 1.2.0 confirm (s2·h3): working, then done / failed / back if cancelled.
+                          confirmWork(
+                            e.currentTarget,
+                            () => wheelBridge.exportConfigFile(),
+                            { label: t(locale, "kit.exporting"), doneLabel: t(locale, "kit.exported") },
+                            bridgeOutcome
+                          );
                         }}
                         className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                       >
@@ -5558,12 +5616,17 @@ export const StudioDashboard: React.FC = () => {
 
                       <button
                         type="button"
-                        onClick={async () => {
-                          const res = await wheelBridge.importConfigFile();
-                          if (res.ok && res.config) {
-                            setConfig(res.config);
-                            showToast("Import OK");
-                          }
+                        onClick={(e) => {
+                          confirmWork(
+                            e.currentTarget,
+                            async () => {
+                              const res = await wheelBridge.importConfigFile();
+                              if (res.ok && res.config) setConfig(res.config);
+                              return { ok: Boolean(res.ok && res.config), error: res.ok && !res.config ? "no config" : undefined };
+                            },
+                            { label: t(locale, "kit.importing"), doneLabel: t(locale, "kit.imported") },
+                            bridgeOutcome
+                          );
                         }}
                         className="px-3.5 py-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
                       >
