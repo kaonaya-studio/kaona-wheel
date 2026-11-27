@@ -704,8 +704,8 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
       ) : (
         /* ─── 3B. VISUAL ICON CATEGORY GRID + ACTION CARDS ─── */
         <div className="space-y-3">
-          {/* Visual Category Tiles (Monochrome Vector Icons, Zero Emoji) */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-1.5">
+          {/* Visual Category Pills (Monochrome Vector Icons, Zero Emoji, Full Labels) */}
+          <div className="flex flex-wrap gap-1.5">
             {ACTION_CATEGORIES.map((cat) => {
               const active = activeCategory === cat.id;
               const catLabel =
@@ -718,7 +718,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                   type="button"
                   onClick={() => setActiveCategory(cat.id)}
                   title={cat.id === "sub_wheel" ? tp(effLocale, "folder.subtitle") : trText(effLocale, cat.description)}
-                  className={`flex flex-col items-center justify-center gap-1.5 px-2 py-2.5 rounded-xl border text-center cursor-pointer transition ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shrink-0 whitespace-nowrap cursor-pointer transition ${
                     active
                       ? "bg-[var(--k-panel-2)] border-[var(--k-accent)] text-[var(--k-fg)]"
                       : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)] text-[var(--k-muted)]"
@@ -726,10 +726,10 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                 >
                   <KaonaIcon
                     name={cat.icon}
-                    size={16}
-                    className={active ? "text-[var(--k-accent)]" : "text-[var(--k-muted)]"}
+                    size={13.5}
+                    className={active ? "text-[var(--k-accent)] shrink-0" : "text-[var(--k-muted)] shrink-0"}
                   />
-                  <span className="text-[10.5px] font-medium leading-tight truncate w-full">
+                  <span className="text-[11px] font-medium leading-tight">
                     {catLabel}
                   </span>
                 </button>
@@ -739,12 +739,12 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
 
           {/* Selected Category Description & Visual Action Cards */}
           <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <KaonaIcon
                   name={ACTION_CATEGORIES.find((c) => c.id === activeCategory)?.icon || "Sparkles"}
                   size={14}
-                  className="text-[var(--k-accent)]"
+                  className="text-[var(--k-accent)] shrink-0"
                 />
                 <span className="text-xs font-semibold text-[var(--k-fg)]">
                   {activeCategory === "sub_wheel"
@@ -755,7 +755,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                       )}
                 </span>
               </div>
-              <span className="text-[10.5px] text-[var(--k-dim)] truncate">
+              <span className="text-[10.5px] text-[var(--k-dim)] leading-snug">
                 {activeCategory === "sub_wheel"
                   ? tp(effLocale, "folder.subtitle")
                   : trText(
@@ -933,16 +933,16 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                       <div className="w-8 h-8 rounded-lg bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-center shrink-0 mt-0.5">
                         <KaonaIcon name={item.icon} size={15} className="text-[var(--k-accent)]" />
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-semibold text-[var(--k-fg)] truncate">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                          <span className="text-xs font-semibold text-[var(--k-fg)] leading-snug">
                             {trText(effLocale, item.label)}
                           </span>
-                          <span className="text-[9.5px] font-mono text-[var(--k-dim)] shrink-0">
+                          <span className="text-[9.5px] font-mono text-[var(--k-dim)] leading-snug">
                             {item.subtitle}
                           </span>
                         </div>
-                        <p className="text-[10.5px] text-[var(--k-dim)] line-clamp-1 mt-0.5">
+                        <p className="text-[10.5px] text-[var(--k-dim)] leading-snug line-clamp-2">
                           {trText(effLocale, item.description)}
                         </p>
                       </div>

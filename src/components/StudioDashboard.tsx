@@ -1936,25 +1936,25 @@ export const StudioDashboard: React.FC = () => {
             />
           </button>
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
               onClick={() => wheelBridge.openDropShelf()}
-              className="py-2 px-2.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-medium text-[var(--k-muted)] hover:text-[var(--k-fg)] flex items-center justify-center gap-1.5 cursor-pointer transition"
+              className="flex-1 min-w-fit py-2 px-2.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-medium text-[var(--k-muted)] hover:text-[var(--k-fg)] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition"
               title={tp(locale, "shelf.title")}
             >
               <KaonaIcon name="Layers" size={12.5} className="text-[var(--k-accent)] shrink-0" />
-              <span className="truncate">{tp(locale, "shelf.title")}</span>
+              <span>{tp(locale, "shelf.title")}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setOnboardingOpen(true)}
-              className="py-2 px-2.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-medium text-[var(--k-muted)] hover:text-[var(--k-fg)] flex items-center justify-center gap-1.5 cursor-pointer transition"
+              className="flex-1 min-w-fit py-2 px-2.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-medium text-[var(--k-muted)] hover:text-[var(--k-fg)] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition"
               title={tp(locale, "onb.wizardBtn")}
             >
               <KaonaIcon name="Shield" size={12.5} className="text-[var(--k-accent)] shrink-0" />
-              <span className="truncate">{tp(locale, "onb.wizardBtn")}</span>
+              <span>{tp(locale, "onb.wizardBtn")}</span>
             </button>
           </div>
 
@@ -2165,7 +2165,7 @@ export const StudioDashboard: React.FC = () => {
                   </div>
 
                   {/* Ring Architecture Switcher (Localized across 15 languages) */}
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {WHEEL_RING_MODES.map((rm) => {
                       const active = currentRingMode === rm.id;
                       const shortLbl = getRingModeLabel(locale, rm.id);
@@ -2184,7 +2184,7 @@ export const StudioDashboard: React.FC = () => {
                               settings: { ...config.settings, wheelRingMode: rm.id },
                             });
                           }}
-                          className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                          className={`flex-1 min-w-fit px-2.5 py-1.5 rounded-lg border text-[10.5px] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition ${
                             active
                               ? "bg-[var(--k-panel-2)] border-[var(--k-accent)] text-[var(--k-fg)]"
                               : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)] text-[var(--k-muted)]"
@@ -2196,7 +2196,7 @@ export const StudioDashboard: React.FC = () => {
                             size={11.5}
                             className={active ? "text-[var(--k-accent)] shrink-0" : "text-[var(--k-dim)] shrink-0"}
                           />
-                          <span className="truncate">{shortLbl}</span>
+                          <span>{shortLbl}</span>
                         </button>
                       );
                     })}
