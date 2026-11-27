@@ -8,7 +8,7 @@ interface KaonaToggleProps {
   label?: string;
   disabled?: boolean;
   className?: string;
-  /** Kit sound (toggle-on / toggle-off, muted by the user's kaona:sons setting). */
+  /** Kit sound (toggle-on / toggle-off). Off by default: the kit never imposes a sound (HANDOFFS/27 §3.6). */
   sound?: boolean;
   /** Kept as data-kaona-setting on the switch. */
   setting?: string;
@@ -20,7 +20,7 @@ interface KaonaToggleProps {
  * no child there), so React never reconciles kit-made DOM. Without the kit, a
  * plain checkbox keeps the setting usable.
  */
-export function KaonaToggle({ checked, onChange, label, disabled = false, className, sound = true, setting }: KaonaToggleProps) {
+export function KaonaToggle({ checked, onChange, label, disabled = false, className, sound = false, setting }: KaonaToggleProps) {
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const handleRef = useRef<KaonaToggleHandle | null>(null);
   const onChangeRef = useRef(onChange);
@@ -38,7 +38,6 @@ export function KaonaToggle({ checked, onChange, label, disabled = false, classN
         label,
         disabled,
         className,
-        // The user's own "Sounds" setting (kaona:sons) mutes it; a soft click only.
         sound,
         onChange: (on) => onChangeRef.current(on),
       });
@@ -58,9 +57,10 @@ export function KaonaToggle({ checked, onChange, label, disabled = false, classN
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Every render: a change the app refused (or reverted) puts the switch back too.
   useEffect(() => {
     handleRef.current?.set(checked);
-  }, [checked]);
+  });
 
   useEffect(() => {
     const el = handleRef.current?.el;

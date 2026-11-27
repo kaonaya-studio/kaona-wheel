@@ -33,6 +33,13 @@ const PORT_CDP = +(A.cdp || 9614);
 const PORT_HTTP = +(A.http || 5614);
 const MODES = (A.modes || "normal,reduced,calm,lite,perf").split(",");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CAPTURES = A.captures ? path.resolve(A.captures) : null;
+async function capture(name) {
+  if (!CAPTURES) return;
+  fs.mkdirSync(CAPTURES, { recursive: true });
+  const r = await cdp.send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(path.join(CAPTURES, name.replace(/[^a-z0-9]+/gi, "-").toLowerCase() + ".png"), Buffer.from(r.data, "base64"));
+}
 
 function findChrome() {
   if (A.chrome) return A.chrome;
@@ -163,25 +170,30 @@ async function runGesture(g, mode, base) {
   await g.act(h);
   await sleep(60);
   const atGesture = mode === "normal" ? await runningAnims() : await movingAnims();
+  // The kit's own element must move (not only the app's colour transitions).
+  const kitAnims = g.kitTarget ? await ev(`document.getAnimations().filter((a) => a.playState === 'running' && a.effect && a.effect.target && a.effect.target.matches && a.effect.target.matches(${JSON.stringify(g.kitTarget)})).length`) : null;
   const finalErr = g.expectFinal ? await g.expectFinal(h, mode) : null;
   if (mode === "normal") {
     if (!g.noAnimExpected && atGesture === 0) problems.push(`[${mode}] ${g.name} : aucune animation au geste (le test ne prouve rien)`);
+    if (g.kitTarget && kitAnims === 0) problems.push(`[${mode}] ${g.name} : la brique du kit ne bouge pas (${g.kitTarget})`);
   } else if (atGesture > 0) {
     const which = await ev(`[...new Set(document.getAnimations().filter((a) => a.playState === 'running').map((a) => { const t = a.effect && a.effect.target; const c = t ? (typeof t.className === 'string' ? t.className : (t.className && t.className.baseVal) || t.tagName) : '?'; return (a.animationName || a.transitionProperty || 'waapi') + ' @ ' + String(c).split(' ').slice(0, 3).join(' '); }))].slice(0, 6).join(' | ')`);
     problems.push(`[${mode}] ${g.name} : ${atGesture} animation(s) de mouvement malgré le garde-fou (${which})`);
   }
   if (finalErr) problems.push(`[${mode}] ${g.name} : état final immédiat faux (${finalErr})`);
+  if (mode === "normal") await capture(`${g.name} 1 geste`);
   if (g.waitDone) await g.waitDone(h);
   const doneErr = g.afterDone ? await g.afterDone(h, mode) : null;
   if (doneErr) problems.push(`[${mode}] ${g.name} : ${doneErr}`);
   await sleep(2000);
+  if (mode === "normal") await capture(`${g.name} 2 fin`);
   const after = await runningAnims();
   if (after > 0) problems.push(`[${mode}] ${g.name} : ${after} animation(s) encore en cours 2 s après le geste`);
   await ev("window.__kraf = 0");
   await sleep(1000);
   const raf = await ev("window.__kraf");
   if (raf > 0) problems.push(`[${mode}] ${g.name} : ${raf} requestAnimationFrame dans la seconde qui suit`);
-  console.log(`  ${mode.padEnd(7)} ${g.name.padEnd(40)} au geste ${atGesture}, après 2 s ${after}, rAF ${raf}${finalErr ? " ÉTAT FAUX" : ""}`);
+  console.log(`  ${mode.padEnd(7)} ${g.name.padEnd(40)} au geste ${atGesture}${kitAnims != null ? ` (kit ${kitAnims})` : ""}, après 2 s ${after}, rAF ${raf}${finalErr ? " ÉTAT FAUX" : ""}`);
 }
 
 async function main() {

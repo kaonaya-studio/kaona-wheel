@@ -18,25 +18,49 @@ import { cascadeIn, getKaonaMotion, slidePill } from "./kaonaKit";
  */
 export function useKaonaPill(hostRef: RefObject<HTMLElement | null>, activeKey: string | number | null | undefined): void {
   const first = useRef(true);
+  const keyRef = useRef(activeKey);
+  keyRef.current = activeKey;
+  const findActive = (host: HTMLElement) =>
+    keyRef.current == null ? null : host.querySelector(`:scope > [data-kpill-key="${String(keyRef.current)}"]`);
+
+  // Every render, but only acts when the row or the active item changed: the row is
+  // often mounted later than the hook (loading screen, a tab that opens), and must
+  // then get its pill at once, so that the next click slides from it.
+  const placed = useRef<{ host: HTMLElement | null; key: unknown }>({ host: null, key: undefined });
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const active = activeKey == null ? null : host.querySelector(`:scope > [data-kpill-key="${String(activeKey)}"]`);
-    slidePill(host, active, first.current ? { instant: true } : undefined);
+    const last = placed.current;
+    if (last.host === host && last.key === activeKey) return;
+    const instant = first.current || last.host !== host;
+    placed.current = { host, key: activeKey };
+    slidePill(host, findActive(host), instant ? { instant: true } : undefined);
     first.current = false;
-  }, [hostRef, activeKey]);
+  });
 
-  // Layout changes (window resize, wrapping): move the pill without motion.
+  // Layout changes (window resize, wrapping, a row that becomes visible): move the pill
+  // without motion. One observer per host; a slide in progress is never cut short.
+  const host = hostRef.current;
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host || typeof ResizeObserver === "undefined") return;
+    const el = hostRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      const active = activeKey == null ? null : host.querySelector(`:scope > [data-kpill-key="${String(activeKey)}"]`);
-      slidePill(host, active, { instant: true });
+      // A tab switch often resizes the row too: let the slide finish, then re-place.
+      const pillEl = el.querySelector(":scope > .kpill");
+      const running = pillEl ? pillEl.getAnimations() : [];
+      if (running.length) {
+        Promise.all(running.map((a) => a.finished)).then(
+          () => slidePill(el, findActive(el), { instant: true }),
+          () => {}
+        );
+        return;
+      }
+      slidePill(el, findActive(el), { instant: true });
     });
-    ro.observe(host);
+    ro.observe(el);
     return () => ro.disconnect();
-  }, [hostRef, activeKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostRef, host]);
 }
 
 /**
