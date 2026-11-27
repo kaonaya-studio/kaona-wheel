@@ -26,7 +26,10 @@ function resolveApiBase(envValue) {
 }
 
 const DEFAULT_API_BASE = resolveApiBase(process.env.KAONA_API_URL);
-const IS_PRODUCTION_API = DEFAULT_API_BASE === PRODUCTION_API_BASE;
+// Kaona Wheel only ever uses its own Kaona ID session (userData/kaona-session.json,
+// signed in from Wheel). It never reads the session files or databases of the
+// other Kaona apps: that looked like credential theft (kaona-wheel a-lire/
+// inventaire-hook-defender.md) and let one app reuse another app's token.
 const FORBIDDEN_KEY_RE = /key|token|secret|password|passwd|session|salt|cookie/i;
 const VALID_KEY_RE = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
 const MAX_ENTRY_BYTES = 15200; // Strictly under kaona-api's 16384-byte per-key limit
@@ -297,11 +300,9 @@ function createKaonaCloudSync({
   getConfig,
   applyMergedConfig,
   onStateChanged,
-  querySqlite,
   safeStorage,
 }) {
   const userDataDir = app.getPath("userData");
-  const appDataDir = app.getPath("appData");
   const sessionFile = path.join(userDataDir, "kaona-session.json");
   const metaFile = path.join(userDataDir, "kaona-sync-meta.json");
 
@@ -453,74 +454,6 @@ function createKaonaCloudSync({
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  async function discoverSuiteSessionIfMissing() {
-    if (session && session.token) return true;
-    // A real Kaona ID token is only ever sent to the production API.
-    if (!IS_PRODUCTION_API) return false;
-
-    const candidates = [];
-    const siblingDirs = [
-      "Kaona Create",
-      "Kaona PDF",
-      "Kaona Darkroom",
-      "Kaona Video",
-      "Kaona Capture",
-      "Kaona Sample",
-      "Kaona OS",
-      "Kaona Speech",
-    ];
-
-    for (const dirName of siblingDirs) {
-      const p = path.join(appDataDir, dirName, "kaona-session.json");
-      try {
-        if (fs.existsSync(p)) {
-          const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
-          if (parsed && typeof parsed.token === "string" && parsed.user) {
-            candidates.push(parsed);
-          }
-        }
-      } catch {}
-    }
-
-    // Also check Kaona Music Tauri SQLite DB (%APPDATA%/fr.lucasmoreau.kaona/kaona.db)
-    if (candidates.length === 0 && typeof querySqlite === "function") {
-      const musicDb = path.join(appDataDir, "fr.lucasmoreau.kaona", "kaona.db");
-      if (fs.existsSync(musicDb)) {
-        try {
-          const rows = await querySqlite(
-            musicDb,
-            "SELECT value FROM settings WHERE key='kaona:session' LIMIT 1"
-          );
-          if (Array.isArray(rows) && rows[0] && rows[0].value) {
-            const parsed = JSON.parse(rows[0].value);
-            if (parsed && typeof parsed.token === "string" && parsed.user) {
-              candidates.push(parsed);
-            }
-          }
-        } catch {}
-      }
-    }
-
-    for (const cand of candidates) {
-      if (cand.expiresAt && Date.parse(cand.expiresAt) <= Date.now()) continue;
-      try {
-        // Validate candidate token against kaona-api before adopting
-        await apiRequest("GET", "/v1/me/settings", undefined, cand.token);
-        session = {
-          token: cand.token,
-          user: cand.user,
-          expiresAt: cand.expiresAt || null,
-          signedInAt: cand.signedInAt || new Date().toISOString(),
-        };
-        saveSessionFile();
-        emitState();
-        return true;
-      } catch {}
-    }
-
-    return false;
   }
 
   function deviceLabel() {
@@ -939,7 +872,6 @@ function createKaonaCloudSync({
 
   async function init() {
     await loadLocalFiles();
-    await discoverSuiteSessionIfMissing();
     emitState();
 
     if (session && session.token && syncMeta.consentAt) {

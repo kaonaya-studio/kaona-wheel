@@ -933,11 +933,11 @@ function sendToDaemon(cmdObj) {
 }
 
 // The daemons can read any SQLite file: only these fixed, read-only queries
-// (Logi Options+, Kaona Speech, Kaona Music session) are ever sent to them.
+// (the Logi Options+ and Kaona Speech imports the user starts) are ever sent to
+// them. No query may read another app's Kaona ID session.
 const ALLOWED_SQLITE_QUERIES = new Set([
   "SELECT key, value FROM settings",
   "SELECT file FROM data LIMIT 1",
-  "SELECT value FROM settings WHERE key='kaona:session' LIMIT 1",
 ]);
 
 function requestFromDaemon(cmdObj, timeoutMs = 900) {
@@ -6447,10 +6447,6 @@ app.whenReady().then(() => {
       broadcast("kaonaAccount:updated", accountState);
     },
     safeStorage,
-    querySqlite: async (dbPath, sql) => {
-      const resp = await requestFromDaemon({ cmd: "read_sqlite_query", dbPath, sql }, 2000);
-      return resp && Array.isArray(resp.rows) ? resp.rows : [];
-    },
   });
 
   registerIpcHandlers();

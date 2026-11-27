@@ -1432,7 +1432,57 @@ async function main() {
     const lanShareSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8");
     const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
     const instSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
-    assert.ok(syncSrc.includes("if (!IS_PRODUCTION_API) return false;"), "Aucune session d'une autre app envoyée à un serveur non officiel");
+    // Never another app's Kaona ID session (looked like credential theft to Defender).
+    assert.ok(
+      !/discoverSuiteSession|siblingDirs|querySqlite|getPath\("appData"\)|kaona:session/.test(syncSrc) &&
+        !mainSrc.includes("kaona:session") &&
+        !mainSrc.includes("querySqlite:"),
+      "Aucune lecture des sessions Kaona ID des autres applis (fichiers ou SQLite)"
+    );
+    {
+      // Behaviour: a fresh Wheel profile next to a signed-in sibling app stays signed out, offline.
+      const { createKaonaCloudSync } = require("../electron/kaona-sync.cjs");
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kw-sibling-"));
+      const appData = path.join(tmpRoot, "Roaming");
+      const userData = path.join(appData, "Kaona Wheel");
+      fs.mkdirSync(path.join(appData, "Kaona PDF"), { recursive: true });
+      fs.mkdirSync(userData, { recursive: true });
+      fs.writeFileSync(
+        path.join(appData, "Kaona PDF", "kaona-session.json"),
+        JSON.stringify({ token: "tok_sibling_app_0123456789", user: { id: "u1" } })
+      );
+      const realFetch = globalThis.fetch;
+      const realSetInterval = globalThis.setInterval;
+      const intervals: ReturnType<typeof setInterval>[] = [];
+      let fetches = 0;
+      // @ts-expect-error test double: no network
+      globalThis.fetch = async () => { fetches++; throw new Error("offline"); };
+      // init() starts a 5-minute sync timer: keep it, to clear it after the test.
+      // @ts-expect-error test double
+      globalThis.setInterval = (...args: Parameters<typeof setInterval>) => {
+        const id = realSetInterval(...args);
+        intervals.push(id);
+        return id;
+      };
+      try {
+        const cloud = createKaonaCloudSync({
+          app: { getPath: (k: string) => (k === "userData" ? userData : k === "appData" ? appData : tmpRoot) },
+          getConfig: () => ({ settings: {} }),
+          applyMergedConfig: () => {},
+          onStateChanged: () => {},
+          safeStorage: { isEncryptionAvailable: () => false },
+        });
+        await cloud.init();
+        assert.equal(cloud.getState().signedIn, false, "La session d'une autre appli n'est jamais reprise");
+        assert.equal(fetches, 0, "Aucune requête Kaona ID au lancement d'un profil vierge");
+        assert.ok(!fs.existsSync(path.join(userData, "kaona-session.json")), "Aucun jeton copié dans le profil de Wheel");
+      } finally {
+        globalThis.fetch = realFetch;
+        globalThis.setInterval = realSetInterval;
+        for (const id of intervals) clearInterval(id);
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
     assert.ok(syncSrc.includes("if (!syncMeta.consentAt) {"), "Pas de synchronisation sans consentement");
     assert.ok(clipboardMgrSrc.includes("localSecrets.writeSealedJsonFile(getClipboardPath()"), "Historique du presse-papiers chiffré");
     assert.ok(clipboardMgrSrc.includes("CLIPBOARD_RETENTION_MS"), "Durée de vie de l'historique");
