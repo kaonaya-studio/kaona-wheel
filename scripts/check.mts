@@ -2344,6 +2344,25 @@ async function main() {
       }
     }
 
+    // « Tuer un processus » : process.kill, jamais taskkill (le source ne lance plus taskkill.exe).
+    {
+      const { killProcess } = require("../electron/kill-process.cjs");
+      const sent: number[] = [];
+      await killProcess("500", { kill: (pid: number) => sent.push(pid) });
+      assert.deepEqual(sent, [500], "Le PID est tué directement, sans processus externe");
+      await assert.rejects(() => killProcess(4, { kill: () => sent.push(4) }), /PID invalide/);
+      await assert.rejects(() => killProcess("abc", { kill: () => sent.push(-1) }), /PID invalide/);
+      await assert.rejects(() => killProcess(501, { kill: () => { throw Object.assign(new Error("ESRCH"), { code: "ESRCH" }); } }), /ESRCH/, "Une erreur du système remonte à l'appelant");
+      assert.deepEqual(sent, [500]);
+      const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+      assert.ok(!/taskkill/i.test(mainSrc), "electron/main.cjs ne lance plus taskkill");
+      // Arrêt demandé par l'installeur : l'overlay (closable:false) ne doit pas empêcher app.quit() d'aboutir.
+      assert.match(mainSrc, /app\.on\("before-quit"[\s\S]*?destroyUnclosableWindows\(\)/, "before-quit détruit les fenêtres non fermables (overlay)");
+      assert.match(fs.readFileSync(path.join(root, "electron", "window-options.cjs"), "utf8"), /closable: false/, "L'overlay reste non fermable : le correctif de before-quit est donc nécessaire");
+      assert.match(fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8"), /writeFileSync\(nsiScriptPath, "\ufeff" \+ nsiContent/, "Le script NSIS est écrit avec un BOM UTF-8 (accents des boîtes de l'installeur)");
+      logPass("Action « tuer un processus » : process.kill(pid), plus de taskkill dans main.cjs");
+    }
+
     // System tools (D.8): only listed, still-listening PIDs may be killed.
     {
       const { refusePortKill, registerSystemIpc } = require("../electron/ipc/system-ipc.cjs");
