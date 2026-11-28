@@ -9,6 +9,18 @@ const { verifyMacUpdateArchive } = require("./mac-update-verify.cjs");
 const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
 const KAONA_UPDATER_CHECK_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/updates/check";
 
+/**
+ * True when Kaona Wheel runs from its Microsoft Store (MSIX) package.
+ * Electron sets process.windowsStore when the app has a package identity.
+ * Fallback, without native code: a packaged app always runs from the
+ * read-only ...\WindowsApps\<PackageFullName>\ folder.
+ */
+function isWindowsStoreBuild({ proc = process } = {}) {
+  if (proc.platform !== "win32") return false;
+  if (proc.windowsStore === true) return true;
+  return /[\\/]WindowsApps[\\/][^\\/]*Kaonaya\.KaonaWheel_[^\\/]+[\\/]/i.test(String(proc.execPath || ""));
+}
+
 function createUpdaterService({
   app,
   shell,
@@ -34,6 +46,10 @@ function createUpdaterService({
   platform = process.platform,
   execFileAsync = null,
   verifyMacArchive = verifyMacUpdateArchive,
+  // Microsoft Store (MSIX) build: the Store installs updates. This updater then
+  // sends no request at all (os.lucasmoreau.fr / kaona-api), even when one of its
+  // IPC handlers is called directly, and never downloads or opens an installer.
+  storeManaged = isWindowsStoreBuild(),
 }) {
   const signatureRequired = updateSignature.isSignatureCheckEnabled(updatePublicKeyHex);
   let cachedRemoteRelease = {
@@ -45,6 +61,7 @@ function createUpdaterService({
   };
 
   function httpsJsonGet(urlStr, timeoutMs = 2800, hopsLeft = 2) {
+    if (storeManaged) return Promise.resolve(null);
     return new Promise((resolve) => {
       try {
         const parsedTarget = new URL(urlStr);
@@ -109,6 +126,7 @@ function createUpdaterService({
   }
 
   async function fetchRemoteReleaseInfo() {
+    if (storeManaged) return cachedRemoteRelease;
     const platKey =
       process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
     const data =
@@ -218,11 +236,14 @@ function createUpdaterService({
       ...(cachedRemoteRelease.releaseNotes ? { releaseNotes: cachedRemoteRelease.releaseNotes } : {}),
       ...(cachedRemoteRelease.sha256 ? { sha256: cachedRemoteRelease.sha256 } : {}),
       ...(checkedNow ? { checkedAt: new Date().toISOString() } : {}),
+      // Settings show "Updated by the Microsoft Store" and no check / auto-update controls.
+      storeManaged: !!storeManaged,
     };
   }
 
   /** GET of a small text file (a .sig) from a trusted update host, redirects included. */
   function fetchSmallText(targetUrl, hopsLeft = 3) {
+    if (storeManaged) return Promise.reject(new Error("Microsoft Store build: no update download"));
     return new Promise((resolve, reject) => {
       let targetParsed;
       try {
@@ -274,6 +295,13 @@ function createUpdaterService({
   }
 
   async function downloadAndInstallUpdate() {
+    if (storeManaged) {
+      return {
+        ok: false,
+        storeManaged: true,
+        error: msgLocale("Kaona Wheel est mis à jour par le Microsoft Store.", "Kaona Wheel is updated by the Microsoft Store."),
+      };
+    }
     // The URL and the expected SHA-256 both come from the manifest this process
     // fetched itself; the window cannot supply either.
     const resolvedUrl = resolveUpdateAssetUrl(cachedRemoteRelease.downloadUrl || "");
@@ -373,6 +401,10 @@ function createUpdaterService({
 
     const downloadFileWithRedirects = (targetUrl, hopsLeft = 3) =>
       new Promise((resolve, reject) => {
+        if (storeManaged) {
+          reject(new Error("Microsoft Store build: no update download"));
+          return;
+        }
         let targetParsed;
         try {
           targetParsed = new URL(targetUrl);
@@ -548,9 +580,13 @@ function createUpdaterService({
 
     ipcMain.handle("system:checkUpdates", async () => {
       await fetchRemoteReleaseInfo();
-      return buildAppInfoPayload(true);
+      return buildAppInfoPayload(!storeManaged);
     });
 
+    ipcMain.handle("system:downloadAndInstallUpdate", () => downloadAndInstallUpdate());
+
+    // Microsoft Store build: no background check either.
+    if (storeManaged) return;
     setTimeout(async () => {
       if (getIsQuitting()) return;
       try {
@@ -560,8 +596,6 @@ function createUpdaterService({
         }
       } catch {}
     }, 12000);
-
-    ipcMain.handle("system:downloadAndInstallUpdate", () => downloadAndInstallUpdate());
   }
 
   return {
@@ -579,4 +613,5 @@ module.exports = {
   KAONA_RELEASES_ENDPOINT,
   KAONA_UPDATER_CHECK_ENDPOINT,
   createUpdaterService,
+  isWindowsStoreBuild,
 };

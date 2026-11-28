@@ -213,6 +213,7 @@ const EN_DICT = {
   "settings.upToDate": "Up to date",
   "settings.updateAvailable": "Update available",
   "settings.checkUpdates": "Check for Updates",
+  "settings.storeManaged": "Updated by the Microsoft Store",
   "settings.restartApp": "Restart Kaona Wheel",
   "settings.openUserData": "Open Config Folder",
   "settings.daemonStatus": "Native Hook Daemon",
@@ -261,6 +262,7 @@ export type TranslationKey = keyof typeof EN_DICT;
 const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, string>>> = {
   en: EN_DICT,
   fr: {
+    "settings.storeManaged": "Mis à jour par le Microsoft Store",
     "tab.wheel": "Roue & Gestes",
     "tab.profiles": "Profils Apps",
     "tab.macros": "Macros",
@@ -390,6 +392,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.omniPill": "Recherche (Espace)",
   },
   es: {
+    "settings.storeManaged": "Actualizado por Microsoft Store",
     "tab.wheel": "Rueda y Gestos",
     "tab.profiles": "Perfiles",
     "tab.macros": "Macros",
@@ -438,6 +441,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.omniPill": "Buscar (Espacio)",
   },
   de: {
+    "settings.storeManaged": "Wird über den Microsoft Store aktualisiert",
     "tab.wheel": "Rad & Gesten",
     "tab.profiles": "App-Profile",
     "tab.macros": "Makros",
@@ -486,6 +490,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.omniPill": "Suche (Leertaste)",
   },
   it: {
+    "settings.storeManaged": "Aggiornato dal Microsoft Store",
     "tab.wheel": "Ruota e Gesti",
     "tab.profiles": "Profili App",
     "tab.macros": "Macro",
@@ -517,6 +522,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "Centro = Annulla",
   },
   pt: {
+    "settings.storeManaged": "Atualizado pela Microsoft Store",
     "tab.wheel": "Roda e Gestos",
     "tab.profiles": "Perfis de Apps",
     "tab.macros": "Macros",
@@ -548,6 +554,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "Centro = Cancelar",
   },
   nl: {
+    "settings.storeManaged": "Bijgewerkt via de Microsoft Store",
     "tab.wheel": "Wiel & Gebaren",
     "tab.profiles": "App-profielen",
     "tab.macros": "Macro's",
@@ -573,6 +580,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "Midden = Annuleren",
   },
   pl: {
+    "settings.storeManaged": "Aktualizowany przez Microsoft Store",
     "tab.wheel": "Koło i Gesty",
     "tab.profiles": "Profile Aplikacji",
     "tab.macros": "Makra",
@@ -598,6 +606,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "Środek = Anuluj",
   },
   ru: {
+    "settings.storeManaged": "Обновляется через Microsoft Store",
     "tab.wheel": "Колесо и Жесты",
     "tab.profiles": "Профили",
     "tab.macros": "Макросы",
@@ -623,6 +632,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "Центр = Отмена",
   },
   ja: {
+    "settings.storeManaged": "Microsoft Store で更新されます",
     "tab.wheel": "ホイールとジェスチャー",
     "tab.profiles": "アプリ別プロファイル",
     "tab.macros": "マクロ",
@@ -648,6 +658,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "中央 = キャンセル",
   },
   zh: {
+    "settings.storeManaged": "由 Microsoft Store 更新",
     "tab.wheel": "轮盘与手势",
     "tab.profiles": "应用配置",
     "tab.macros": "宏命令",
@@ -673,6 +684,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "中心 = 取消",
   },
   ko: {
+    "settings.storeManaged": "Microsoft Store에서 업데이트됩니다",
     "tab.wheel": "휠 및 제스처",
     "tab.profiles": "앱 프로필",
     "tab.macros": "매크로",
@@ -698,6 +710,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "중앙 = 취소",
   },
   tr: {
+    "settings.storeManaged": "Microsoft Store tarafından güncellenir",
     "tab.wheel": "Çark ve Hareketler",
     "tab.profiles": "Uygulama Profilleri",
     "tab.macros": "Makrolar",
@@ -723,6 +736,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "Merkez = İptal",
   },
   ar: {
+    "settings.storeManaged": "يتم التحديث عبر Microsoft Store",
     "tab.wheel": "العجلة والإيماءات",
     "tab.profiles": "ملفات التطبيقات",
     "tab.macros": "الماكرو",
@@ -748,6 +762,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "overlay.cancelCenter": "المركز = إلغاء",
   },
   sv: {
+    "settings.storeManaged": "Uppdateras via Microsoft Store",
     "tab.wheel": "Hjul & Gester",
     "tab.profiles": "App-profiler",
     "tab.macros": "Makron",

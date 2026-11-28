@@ -223,6 +223,8 @@ export const StudioDashboard: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [appInfo, setAppInfo] = useState<AppRuntimeInfo | null>(null);
+  // Microsoft Store (MSIX) build: no update check or install here, the Store does it.
+  const isStoreBuild = appInfo?.storeManaged === true;
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressState | null>(null);
@@ -5613,6 +5615,13 @@ export const StudioDashboard: React.FC = () => {
                           <h2 className="text-base font-semibold text-[var(--k-fg)]">
                             Kaona Wheel v{appInfo?.version || config.version || "2.5.2"}
                           </h2>
+                          {isStoreBuild ? (
+                            // Microsoft Store (MSIX) build: the Store installs updates.
+                            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-mono flex items-center gap-1.5 border bg-[var(--k-panel)] border-[var(--k-line-strong)] text-[var(--k-muted)]">
+                              <KaonaIcon name="Check" size={11} />
+                              <span>{t(locale, "settings.storeManaged")}</span>
+                            </span>
+                          ) : (
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-mono flex items-center gap-1.5 border ${
                               appInfo?.upToDate === false
@@ -5630,6 +5639,7 @@ export const StudioDashboard: React.FC = () => {
                                 : `${t(locale, "settings.upToDate")} · v${appInfo?.version || config.version}`}
                             </span>
                           </span>
+                          )}
                         </div>
                         <p className="text-xs text-[var(--k-dim)] mt-1">
                           {appInfo?.buildDate || "2026-11-13"} ·{" "}
@@ -5653,7 +5663,7 @@ export const StudioDashboard: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {appInfo?.upToDate === false && appInfo.downloadUrl && (
+                      {!isStoreBuild && appInfo?.upToDate === false && appInfo.downloadUrl && (
                         <button
                           type="button"
                           disabled={downloadingUpdate}
@@ -5686,6 +5696,7 @@ export const StudioDashboard: React.FC = () => {
                         </button>
                       )}
 
+                      {!isStoreBuild && (
                       <button
                         type="button"
                         disabled={checkingUpdates}
@@ -5708,6 +5719,7 @@ export const StudioDashboard: React.FC = () => {
                         <KaonaIcon name="RefreshCw" size={13} />
                         <span>{t(locale, "settings.checkUpdates")}</span>
                       </button>
+                      )}
 
                       <button
                         type="button"

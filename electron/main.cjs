@@ -228,7 +228,11 @@ function getDataDir() {
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   } catch {
-    const dir = path.join(ROOT_DIR, "data");
+    // Never inside the install folder once packaged: it is read-only in the
+    // Microsoft Store (MSIX) package. Only `npm start` falls back to ./data.
+    const dir = app.isPackaged
+      ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Kaona Wheel", "data")
+      : path.join(ROOT_DIR, "data");
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
