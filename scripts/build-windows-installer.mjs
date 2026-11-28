@@ -380,7 +380,8 @@ Var IsUpdate
 Function .onInit
   ; An existing install (its folder is recorded before any file is copied) means an update.
   ReadRegStr $IsUpdate HKCU "Software\\Kaona Wheel" "Install_Dir"
-  !insertmacro MUI_LANGDLL_DISPLAY
+  ; No language window (no LangDLL.dll written to %TEMP%): NSIS picks the language of the
+  ; system among those below, English otherwise.
 FunctionEnd
 
 Function FinishShow

@@ -775,6 +775,7 @@ async function main() {
     assert.ok(!/\bExec(Shell|Wait)?\s/.test(nsi), "R2 : l'installeur ne lance aucun programme");
     // HANDOFFS/25 §3.3: clean stop, the setup kills no process and drops no nsExec.dll.
     assert.ok(!/taskkill|tskill|nsExec::|nsProcess|System::Call/i.test(nsi), "§3.3 : aucun taskkill ni plugin de processus dans l'installeur");
+    assert.ok(!/MUI_LANGDLL_DISPLAY|LangDLL/i.test(nsi.replace(/;[^\n\r]*/g, "")), "Installeur sans fenêtre de langue : aucun LangDLL.dll déposé dans %TEMP%");
     assert.equal((nsi.match(/^\s*!insertmacro WaitAppClosed\s*$/gm) || []).length, 2, "§3.3 : arrêt propre à l'installation et à la désinstallation");
     assert.ok(nsi.indexOf("\n  !insertmacro WaitAppClosed") < nsi.indexOf('SetOutPath "$INSTDIR"'), "§3.3 : attente avant d'écrire les fichiers");
     assert.ok(/IfSilent wac_giveup/.test(nsi) && /SetErrorLevel 2\s+Abort/.test(nsi), "§3.3 : en mode silencieux, abandon au lieu d'une boucle sans fin");
@@ -1480,6 +1481,89 @@ async function main() {
         globalThis.fetch = realFetch;
         globalThis.setInterval = realSetInterval;
         for (const id of intervals) clearInterval(id);
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
+    {
+      // Premier appel réseau automatique : pas avant 5 minutes (sauf action de l'utilisateur).
+      const { createKaonaCloudSync, AUTO_NETWORK_DELAY_MS } = require("../electron/kaona-sync.cjs");
+      const { createUpdaterService, AUTO_UPDATE_CHECK_DELAY_MS } = require("../electron/updater.cjs");
+      assert.equal(AUTO_NETWORK_DELAY_MS, 5 * 60 * 1000);
+      assert.equal(AUTO_UPDATE_CHECK_DELAY_MS, 5 * 60 * 1000);
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kw-quiet-"));
+      const userData = path.join(tmpRoot, "Kaona Wheel");
+      fs.mkdirSync(userData, { recursive: true });
+      fs.writeFileSync(
+        path.join(userData, "kaona-session.json"),
+        JSON.stringify({ token: "tok_wheel_own_session_0123456789", user: { id: "u1" }, expiresAt: new Date(Date.now() + 86400000).toISOString() })
+      );
+      fs.writeFileSync(path.join(userData, "kaona-sync-meta.json"), JSON.stringify({ consentAt: new Date().toISOString() }));
+      const realFetch = globalThis.fetch;
+      const realSetInterval = globalThis.setInterval;
+      const realSetTimeout = globalThis.setTimeout;
+      const intervals: ReturnType<typeof setInterval>[] = [];
+      const timeouts: ReturnType<typeof setTimeout>[] = [];
+      const timeoutDelays: number[] = [];
+      let fetches = 0;
+      // @ts-expect-error test double: no network
+      globalThis.fetch = async () => { fetches++; throw new Error("offline"); };
+      // @ts-expect-error test double
+      globalThis.setInterval = (...args: Parameters<typeof setInterval>) => { const id = realSetInterval(...args); intervals.push(id); return id; };
+      // @ts-expect-error test double
+      globalThis.setTimeout = (fn: any, ms?: number, ...rest: any[]) => { timeoutDelays.push(Number(ms)); const id = realSetTimeout(fn, ms, ...rest); timeouts.push(id); return id; };
+      try {
+        let clock = 1_000_000;
+        const cloud = createKaonaCloudSync({
+          app: { getPath: (k: string) => (k === "userData" ? userData : tmpRoot) },
+          getConfig: () => ({ settings: {} }),
+          applyMergedConfig: () => {},
+          onStateChanged: () => {},
+          safeStorage: { isEncryptionAvailable: () => false },
+          now: () => clock,
+        });
+        await cloud.init();
+        assert.equal(cloud.getState().signedIn, true, "Session Wheel déjà ouverte");
+        await new Promise((r) => realSetTimeout(r, 100));
+        assert.equal(fetches, 0, "Aucune requête Kaona ID au lancement d'une session déjà ouverte");
+        const early = await cloud.syncNow("periodic");
+        assert.equal(early.deferred, true, "Synchro automatique reportée pendant les 5 premières minutes");
+        assert.equal(fetches, 0);
+        assert.ok(timeoutDelays.some((d) => d >= 4.9 * 60 * 1000 && d <= 5 * 60 * 1000 + 100), "Report programmé à ~5 minutes");
+        clock += AUTO_NETWORK_DELAY_MS + 1;
+        await cloud.syncNow("periodic").catch(() => {});
+        assert.ok(fetches >= 1, "Après 5 minutes, la synchro automatique reprend son cours");
+        // Action de l'utilisateur : immédiate, même tout au début.
+        const before = fetches;
+        const cloud2 = createKaonaCloudSync({
+          app: { getPath: (k: string) => (k === "userData" ? userData : tmpRoot) },
+          getConfig: () => ({ settings: {} }), applyMergedConfig: () => {}, onStateChanged: () => {},
+          safeStorage: { isEncryptionAvailable: () => false }, now: () => 5_000_000,
+        });
+        await cloud2.init();
+        await cloud2.syncNow("manual").catch(() => {});
+        assert.ok(fetches > before, "Un clic sur « Synchroniser » n'attend pas");
+
+        // Vérification de mise à jour : la première, automatique, n'a lieu qu'après 5 minutes.
+        timeoutDelays.length = 0;
+        const handlers: Record<string, any> = {};
+        const upd = createUpdaterService({
+          app: { isPackaged: true }, shell: {}, ROOT_DIR: root, APP_BOOT_VERSION: "2.5.12", APP_STARTED_AT: "2026-11-28T00:00:00Z",
+          getDataDir: () => os.tmpdir(), getLiveState: () => ({}), getProcessElevatedSnapshot: () => false,
+          getHookProc: () => null, getDaemonReady: () => true, getIsQuitting: () => false,
+          isTrustedUpdateApiHost: () => true, isTrustedUpdateHost: () => true, resolveUpdateAssetUrl: (u: string) => u,
+          formatReleaseChangelog: () => "", readLatestAvailableVersion: () => "2.5.12",
+          compareSemver: (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }),
+          broadcast: () => {}, msgLocale: (_f: string, e: string) => e, storeManaged: false,
+        });
+        upd.registerUpdaterIpc({ handle: (n: string, fn: any) => { handlers[n] = fn; }, on: () => {} });
+        assert.ok(timeoutDelays.includes(AUTO_UPDATE_CHECK_DELAY_MS), "Vérification automatique des mises à jour programmée à 5 minutes");
+        assert.ok(!timeoutDelays.some((d) => d === 12000), "Plus de vérification 12 s après le lancement");
+      } finally {
+        globalThis.fetch = realFetch;
+        globalThis.setInterval = realSetInterval;
+        globalThis.setTimeout = realSetTimeout;
+        for (const id of intervals) clearInterval(id);
+        for (const id of timeouts) clearTimeout(id);
         fs.rmSync(tmpRoot, { recursive: true, force: true });
       }
     }
