@@ -29,6 +29,7 @@ const localSecrets = require("./local-secrets.cjs");
 const { createClipboardApi } = require("./clipboard-async.cjs");
 const { createClipboardStore, dropExpiredClipboardItems } = require("./clipboard-manager.cjs");
 const { watchInstallerQuitRequest } = require("./installer-quit.cjs");
+const { killProcess: killProcessByPid } = require("./kill-process.cjs");
 const { createLanShareService } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
@@ -98,9 +99,9 @@ const APP_STARTED_AT = new Date().toISOString();
 const APP_STARTED_AT_MS = Date.now();
 const APP_BOOT_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version || "2.5.10";
+    return JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version || "2.5.11";
   } catch {
-    return "2.5.10";
+    return "2.5.11";
   }
 })();
 
@@ -5417,15 +5418,7 @@ function registerIpcHandlers() {
     openPath: (dir) => shell.openPath(dir),
     toggleKeepAwake: (explicit) => toggleKeepAwakeState(explicit),
     listLocalPorts: () => listLocalPortsAndNetwork(),
-    killProcess: async (pid) => {
-      if (process.platform === "win32") {
-        await execFileAsync(path.join(WINDOWS_SYSTEM32, "taskkill.exe"), ["/PID", String(pid), "/F"], {
-          windowsHide: true,
-        });
-      } else {
-        process.kill(pid, "SIGTERM");
-      }
-    },
+    killProcess: (pid) => killProcessByPid(pid),
     flushDns: async () => {
       if (process.platform === "win32") {
         await execFileAsync("ipconfig.exe", ["/flushdns"], { windowsHide: true });
@@ -6573,6 +6566,15 @@ app.whenReady().then(() => {
 // session and clipboard history still being written.
 let pendingWritesFlushed = false;
 
+// Windows created with closable:false (the overlay) ignore close(), so a normal quit would hang.
+function destroyUnclosableWindows() {
+  for (const win of BrowserWindow.getAllWindows()) {
+    try {
+      if (!win.isDestroyed() && !win.isClosable()) win.destroy();
+    } catch {}
+  }
+}
+
 app.on("before-quit", (event) => {
   if (!pendingWritesFlushed && localSecrets.hasPendingWrites()) {
     event.preventDefault();
@@ -6583,6 +6585,9 @@ app.on("before-quit", (event) => {
   }
   pendingWritesFlushed = true;
   isQuitting = true;
+  // The overlay is created with closable:false, which keeps app.quit() from ever finishing
+  // (the process lingers, the installer's quit request never completes): destroy it.
+  destroyUnclosableWindows();
   closeShelfWindow();
   if (clipboardTimer) clearInterval(clipboardTimer);
   if (mediaPollTimer) clearInterval(mediaPollTimer);

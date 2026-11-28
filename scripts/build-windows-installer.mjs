@@ -473,7 +473,8 @@ ${uninstallLines}
   DeleteRegKey HKCU "Software\\Kaona Wheel"
 SectionEnd
 `;
-    fs.writeFileSync(nsiScriptPath, nsiContent, "utf8");
+    // BOM obligatoire : sans lui, NSIS lit le script en ANSI malgré « Unicode true » (accents cassés dans les boîtes).
+    fs.writeFileSync(nsiScriptPath, "﻿" + nsiContent, "utf8");
     execFileSync(makensis, ["/V2", nsiScriptPath], { stdio: "inherit" });
     console.log("✓ Installeur Windows créé avec succès :", setupExePath);
   }
