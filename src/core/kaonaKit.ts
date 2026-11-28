@@ -1,7 +1,11 @@
 /**
- * Typed bridge for Kaona Kit 1.1.0 (vendor/kaona-kit/1.1.0/).
+ * Typed bridge for Kaona Kit 1.2.0 (vendor/kaona-kit/1.2.0/, kaona-os HANDOFFS/27).
  * Never modifies the vendored kit files; exposes non-blocking wrappers for
  * KaonaSons and KaonaMotion with strict "0 ms" wheel guardrails.
+ * Every 1.2.0 brick sets its final state at once (value, aria-*, callback);
+ * the motion only starts from the old look. Without the kit, or under a
+ * guardrail (reduced motion, kaona-calm, kaona-lite, data-perf="low"), the
+ * wrappers below apply the result directly.
  */
 
 export type KaonaSoundId =
@@ -72,6 +76,75 @@ export interface KaonaMotionApi {
       opts?: { label?: string; align?: "left" | "right"; maxHeight?: number; className?: string }
     ) => KaonaSelectHandle | null;
   };
+  // ── 1.2.0 (vague 2) ──
+  pill?: (host: Element, active: Element | null, opts?: { instant?: boolean; duration?: number; className?: string }) => Element | null;
+  toggle?: {
+    create: (opts: {
+      checked?: boolean;
+      label?: string;
+      labelledBy?: string;
+      disabled?: boolean;
+      className?: string;
+      sound?: boolean | KaonaSoundId;
+      onChange?: (on: boolean) => void;
+    }) => KaonaToggleHandle;
+  };
+  themeRipple?: (
+    origin: Element | Event,
+    apply: () => void,
+    opts?: { mode?: "cover" | "wave"; color?: string; duration?: number }
+  ) => boolean;
+  confirm?: (
+    btn: HTMLElement,
+    opts?: {
+      label?: string;
+      doneLabel?: string | ((r: unknown) => string);
+      failLabel?: string;
+      work?: Promise<unknown> | ((api: KaonaConfirmHandle) => Promise<unknown> | unknown);
+      hold?: number;
+      sound?: boolean | KaonaSoundId;
+    }
+  ) => KaonaConfirmHandle | null;
+  cascade?: (
+    items: Element | Element[],
+    opts?: { key?: (el: Element) => string; stagger?: number; distance?: number; max?: number; container?: Element }
+  ) => number;
+  highlight?: ((root: Element, query: string, opts?: { min?: number; stagger?: number; max?: number }) => number) & {
+    clear: (root: Element) => void;
+  };
+  undoBar?: (opts: {
+    text: string;
+    actionLabel: string;
+    label?: string;
+    timeout?: number;
+    sound?: boolean | KaonaSoundId;
+    onUndo?: () => void;
+    onCommit?: () => void;
+  }) => { el: HTMLElement | null; undo: () => void; commit: () => void; close: () => void };
+  dissolve?: (
+    target: Element | Element[],
+    then: () => void,
+    opts?: { mode?: "pop" | "sink" | "tiles"; stagger?: number; sound?: boolean | KaonaSoundId }
+  ) => boolean;
+  like?: ((btn: HTMLElement, on: boolean, opts?: { target?: Element | null; sound?: boolean | KaonaSoundId }) => boolean) & {
+    icon: (opts?: { full?: boolean; className?: string }) => SVGSVGElement;
+  };
+}
+
+export interface KaonaToggleHandle {
+  el: HTMLButtonElement;
+  checked: () => boolean;
+  set: (on: boolean) => void;
+  toggle: () => boolean;
+  destroy: () => void;
+}
+
+export interface KaonaConfirmHandle {
+  busy: () => boolean;
+  progress: (p: number) => void;
+  done: (text?: string) => void;
+  fail: (text?: string) => void;
+  reset: () => void;
 }
 
 export interface KaonaSelectHandle {
@@ -221,4 +294,113 @@ export function isMotionCalm(): boolean {
     }
   }
   return false;
+}
+
+// ── 1.2.0 wrappers: the result always happens, with or without the kit ──────
+
+function motionCall<T>(run: (m: KaonaMotionApi) => T | undefined, fallback: () => T): T {
+  const motion = getKaonaMotion();
+  if (motion) {
+    try {
+      const r = run(motion);
+      if (r !== undefined) return r;
+    } catch {}
+  }
+  return fallback();
+}
+
+/** pill: the highlight that slides from the old item to `active` (s3·a3, s9·b5). Never blocks. */
+export function slidePill(host: Element | null | undefined, active: Element | null | undefined, opts?: { instant?: boolean; duration?: number }): void {
+  if (!host) return;
+  motionCall((m) => (m.pill ? (m.pill(host, active ?? null, opts), true) : undefined), () => true);
+}
+
+/** themeRipple: `apply` always runs (at once in "wave" mode or under a guardrail). */
+export function rippleTheme(origin: Element | Event | null | undefined, apply: () => void, opts?: { mode?: "cover" | "wave"; color?: string }): void {
+  let applied = false;
+  const once = () => {
+    if (applied) return;
+    applied = true;
+    apply();
+  };
+  if (!origin) return once();
+  motionCall((m) => (m.themeRipple ? (m.themeRipple(origin, once, opts), true) : undefined), () => (once(), true));
+}
+
+/** cascade: newly shown items arrive one after the other (s3·a2); with `key`, only new ones. */
+export function cascadeIn(items: Element | null | undefined, opts?: { key?: (el: Element) => string; stagger?: number; distance?: number }): number {
+  if (!items) return 0;
+  return motionCall((m) => (m.cascade ? m.cascade(items, opts) : undefined), () => 0);
+}
+
+export type ConfirmOutcome = "done" | "fail" | "cancel";
+
+/** Bridge results: { ok: true } done, { ok: false, error } failed, { ok: false } a dialog the user closed. */
+export function bridgeOutcome(r: { ok?: boolean; error?: unknown } | null | undefined): ConfirmOutcome {
+  if (r && r.ok) return "done";
+  return r && r.error ? "fail" : "cancel";
+}
+
+/**
+ * confirm: Save / Export / Import that confirm (s2·h3). `work` runs at once; the
+ * button shows its work, then done (green, drawn check), fail (shakes) or, when
+ * the user closed the file dialog, simply comes back. Without the kit, `work`
+ * still runs. A second click while busy is ignored (returns null).
+ */
+export function confirmWork<T>(
+  btn: HTMLElement | null | undefined,
+  work: () => Promise<T> | T,
+  labels: { label?: string; doneLabel?: string },
+  outcome: (r: T) => ConfirmOutcome = () => "done"
+): Promise<T> | null {
+  if (btn && btn.dataset.kaonaBusy === "1") return null;
+  const motion = getKaonaMotion();
+  let c: KaonaConfirmHandle | null = null;
+  if (btn && motion && motion.confirm) {
+    try {
+      c = motion.confirm(btn, { label: labels.label, sound: false });
+    } catch {
+      c = null;
+    }
+  }
+  const result = Promise.resolve().then(work);
+  if (c) {
+    const handle = c;
+    result.then(
+      (r) => {
+        const o = outcome(r);
+        if (o === "done") handle.done(labels.doneLabel);
+        else if (o === "fail") handle.fail();
+        else handle.reset();
+      },
+      () => handle.fail()
+    );
+  }
+  return result;
+}
+
+/** dissolve: the item goes away (s7·f1 pop, s15·g4 sink), then `then` removes it. `then` always runs once. */
+export function dissolveThen(el: Element | null | undefined, then: () => void, opts?: { mode?: "pop" | "sink" | "tiles" }): void {
+  let done = false;
+  const once = () => {
+    if (done) return;
+    done = true;
+    then();
+  };
+  if (!el) return once();
+  motionCall((m) => (m.dissolve ? (m.dissolve(el, once, opts), true) : undefined), () => (once(), true));
+}
+
+/** undoBar: "Undo" with its countdown (s6·a8). Returns false when the kit is missing (no undo offered). */
+export function offerUndo(opts: { text: string; actionLabel: string; onUndo: () => void; onCommit?: () => void; timeout?: number }): boolean {
+  return motionCall(
+    (m) => (m.undoBar ? (m.undoBar({ ...opts, timeout: opts.timeout ?? 5000, sound: false }), true) : undefined),
+    () => false
+  );
+}
+
+/** like: the heart for a favorite (s5·a3). Sets aria-pressed / .is-liked at once. */
+export function likeFx(btn: HTMLElement | null | undefined, on: boolean): void {
+  if (!btn) return;
+  motionCall((m) => (m.like ? (m.like(btn, on, { sound: false }), true) : undefined), () => true);
 }

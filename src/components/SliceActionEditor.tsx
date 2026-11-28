@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { safeIconSrc } from "../core/safeImage";
 import type {
   ArcSliderKind,
@@ -17,6 +17,8 @@ import { wheelBridge } from "../bridge/wheelBridge";
 import { ICON_NAMES, KaonaIcon } from "../core/icons";
 import { trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
+import { useKaonaCascade } from "../core/useKaonaKit";
+import { HighlightText } from "./HighlightText";
 import {
   ACTION_CATALOG,
   ACTION_CATEGORIES,
@@ -174,12 +176,17 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
     loadBluetooth();
   }, []);
 
+  // Asked once per editor: an empty answer (no app found, the web demo, an error)
+  // used to re-run this effect and ask again in a loop, which froze the window
+  // as soon as the search had two characters.
+  const appsRequestedRef = useRef(false);
   useEffect(() => {
     const needsApps =
       activeCategory === "apps" ||
       searchQuery.trim().length >= 2 ||
       slice.pushPast?.mode === "sub_fan";
-    if (needsApps && installedApps.length === 0 && !loadingApps) {
+    if (needsApps && installedApps.length === 0 && !loadingApps && !appsRequestedRef.current) {
+      appsRequestedRef.current = true;
       setLoadingApps(true);
       wheelBridge
         .listInstalledApps(false)
@@ -322,6 +329,13 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
         a.exeName.toLowerCase().includes(appFilter.trim().toLowerCase())
     )
     .slice(0, 24);
+
+  // Kaona Kit 1.2.0 search (s3·a2, s15·s1): results arrive one after the other
+  // (only the new ones while typing), and the marker passes over the words found.
+  const catalogHitsRef = useRef<HTMLDivElement | null>(null);
+  const appsListRef = useRef<HTMLDivElement | null>(null);
+  useKaonaCascade(catalogHitsRef, globalSearchResults ? globalSearchResults.catalogHits.map((i) => i.id).join("|") : "");
+  useKaonaCascade(appsListRef, appFilter.trim() ? filteredInstalledApps.map((a) => a.targetPath).join("|") : "");
 
   const fanCandidateItems = useMemo(() => {
     const q = fanSearch.trim().toLowerCase();
@@ -515,12 +529,13 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
           )}
 
           {globalSearchResults.catalogHits.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <div ref={catalogHitsRef} className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {globalSearchResults.catalogHits.map((item) => {
                 const selected = isActionSelected(item.action);
                 return (
                   <button
                     key={item.id}
+                    data-kcascade-key={item.id}
                     type="button"
                     onClick={() => applyCatalogItem(item)}
                     className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left cursor-pointer transition ${
@@ -534,9 +549,11 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-semibold text-[var(--k-fg)] truncate">
-                          {item.label}
-                        </span>
+                        <HighlightText
+                          className="text-xs font-semibold text-[var(--k-fg)] truncate"
+                          text={item.label}
+                          query={searchQuery}
+                        />
                         <span className="text-[9.5px] font-mono text-[var(--k-dim)] shrink-0">
                           {item.subtitle}
                         </span>
@@ -1398,7 +1415,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                       placeholder={tp(effLocale, "editor.searchInstalledApps")}
                       className="w-full h-8 px-3 rounded-lg bg-[var(--k-bg)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] focus:outline-none"
                     />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                    <div ref={appsListRef} className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
                       {loadingApps && (
                         <div className="text-xs text-[var(--k-dim)] py-2">
                           {tp(effLocale, "editor.refreshApps")}…
@@ -1407,6 +1424,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                       {filteredInstalledApps.map((a) => (
                         <button
                           key={a.targetPath}
+                          data-kcascade-key={a.targetPath}
                           type="button"
                           onClick={() =>
                             applyDirectAction(
@@ -1436,7 +1454,7 @@ export const SliceActionEditor: React.FC<SliceActionEditorProps> = ({
                           ) : (
                             <KaonaIcon name="AppWindow" size={14} className="text-[var(--k-accent)] shrink-0" />
                           )}
-                          <span className="truncate">{a.name}</span>
+                          <HighlightText className="truncate" text={a.name} query={appFilter} />
                         </button>
                       ))}
                     </div>

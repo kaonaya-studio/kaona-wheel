@@ -19,6 +19,7 @@ import { t, trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
 import { generateQrMatrix } from "../core/qrCodeSvg";
 import GlassSelect from "./GlassSelect";
+import { useKaonaPill } from "../core/useKaonaKit";
 
 interface MiniToolsProps {
   activeTool: BuiltinToolId;
@@ -192,6 +193,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
   const [roadmapStatus, setRoadmapStatus] = useState<string | null>(null);
   const [dictatingActive, setDictatingActive] = useState<boolean>(false);
   const roadmapTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // Kaona Kit 1.2.0 pill (s3·a3): the highlight slides between the tool tabs.
+  const toolPillRef = useRef<HTMLDivElement | null>(null);
+  useKaonaPill(toolPillRef, activeTool);
 
   // LocalSend & Drop Shelf state
   const [lsState, setLsState] = useState<LocalSendState | null>(null);
@@ -385,12 +389,13 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
     >
       {/* Tool Switcher Header */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--k-line)]">
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div ref={toolPillRef} className="flex items-center gap-1.5 flex-wrap">
           {toolTabs.map((tabItem) => {
             const active = activeTool === tabItem.id;
             return (
               <button
                 key={tabItem.id}
+                data-kpill-key={tabItem.id}
                 type="button"
                 onClick={() => onSelectTool?.(tabItem.id)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
