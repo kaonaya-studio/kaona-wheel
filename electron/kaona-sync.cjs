@@ -295,13 +295,21 @@ function findWithheldKeys(entries) {
   return out;
 }
 
+// No automatic network request in the first minutes after launch (startup, config push,
+// periodic sync). Only what the user triggers (button, sign-in, device pairing) goes out at once.
+const AUTO_NETWORK_DELAY_MS = 5 * 60 * 1000;
+
 function createKaonaCloudSync({
   app,
   getConfig,
   applyMergedConfig,
   onStateChanged,
   safeStorage,
+  autoNetworkDelayMs = AUTO_NETWORK_DELAY_MS,
+  now = Date.now,
 }) {
+  const autoNetworkAllowedAt = now() + autoNetworkDelayMs;
+  let deferredAutoTimer = null;
   const userDataDir = app.getPath("userData");
   const sessionFile = path.join(userDataDir, "kaona-session.json");
   const metaFile = path.join(userDataDir, "kaona-sync-meta.json");
@@ -649,6 +657,17 @@ function createKaonaCloudSync({
     // Only syncs the user asked for (button, sign-in, device pairing) run when
     // automatic sync is switched off; "auto", "startup" and "periodic" do not.
     const userInitiated = reason === "manual" || reason === "signin" || reason === "device_pair";
+    if (!userInitiated && now() < autoNetworkAllowedAt) {
+      // Too early for an automatic request: try again once the quiet period is over.
+      if (!deferredAutoTimer) {
+        deferredAutoTimer = setTimeout(() => {
+          deferredAutoTimer = null;
+          syncNow(reason).catch(() => {});
+        }, Math.max(0, autoNetworkAllowedAt - now()) + 50);
+        if (deferredAutoTimer.unref) deferredAutoTimer.unref();
+      }
+      return { ok: true, skipped: true, deferred: true, state: getState() };
+    }
     if (reason === "manual" && !syncMeta.consentAt) {
       // Pressing "Sync now" is the user agreeing to sync this device.
       syncMeta.consentAt = new Date().toISOString();
@@ -920,6 +939,7 @@ function createKaonaCloudSync({
 
 module.exports = {
   createKaonaCloudSync,
+  AUTO_NETWORK_DELAY_MS,
   resolveApiBase,
   findWithheldKeys,
   profileCloudKey,

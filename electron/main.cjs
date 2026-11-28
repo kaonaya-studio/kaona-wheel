@@ -99,9 +99,9 @@ const APP_STARTED_AT = new Date().toISOString();
 const APP_STARTED_AT_MS = Date.now();
 const APP_BOOT_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version || "2.5.11";
+    return JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")).version || "2.5.12";
   } catch {
-    return "2.5.11";
+    return "2.5.12";
   }
 })();
 

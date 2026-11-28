@@ -21,6 +21,9 @@ function isWindowsStoreBuild({ proc = process } = {}) {
   return /[\\/]WindowsApps[\\/][^\\/]*Kaonaya\.KaonaWheel_[^\\/]+[\\/]/i.test(String(proc.execPath || ""));
 }
 
+// First automatic update check: not before 5 minutes after launch (the check button is immediate).
+const AUTO_UPDATE_CHECK_DELAY_MS = 5 * 60 * 1000;
+
 function createUpdaterService({
   app,
   shell,
@@ -50,6 +53,7 @@ function createUpdaterService({
   // sends no request at all (os.lucasmoreau.fr / kaona-api), even when one of its
   // IPC handlers is called directly, and never downloads or opens an installer.
   storeManaged = isWindowsStoreBuild(),
+  autoCheckDelayMs = AUTO_UPDATE_CHECK_DELAY_MS,
 }) {
   const signatureRequired = updateSignature.isSignatureCheckEnabled(updatePublicKeyHex);
   let cachedRemoteRelease = {
@@ -595,7 +599,7 @@ function createUpdaterService({
           broadcast("update:available", buildAppInfoPayload(true));
         }
       } catch {}
-    }, 12000);
+    }, autoCheckDelayMs);
   }
 
   return {
@@ -614,4 +618,5 @@ module.exports = {
   KAONA_UPDATER_CHECK_ENDPOINT,
   createUpdaterService,
   isWindowsStoreBuild,
+  AUTO_UPDATE_CHECK_DELAY_MS,
 };
