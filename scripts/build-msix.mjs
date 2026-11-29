@@ -70,7 +70,9 @@ export function buildAppxManifest({ version, identityName, publisher } = {}) {
    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
    xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
+   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+   IgnorableNamespaces="uap5">
   <Identity Name="${xmlEscape(o.identityName)}"
     ProcessorArchitecture="x64"
     Publisher="${xmlEscape(o.publisher)}"
@@ -100,6 +102,14 @@ ${resources}
        Description="${xmlEscape(o.description)}">
         <uap:DefaultTile Wide310x150Logo="assets\\Wide310x150Logo.png" Square310x310Logo="assets\\LargeTile.png" Square71x71Logo="assets\\SmallTile.png" />
       </uap:VisualElements>
+      <!-- "Start with Windows" for the Store build. Off by default: Windows only runs it once the user
+           turns "Kaona Wheel" on in Settings > Apps > Startup (a Run registry key written by a packaged
+           app is private to the package and never read at sign-in). Nothing starts after installation. -->
+      <Extensions>
+        <uap5:Extension Category="windows.startupTask" Executable="app\\Kaona Wheel.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="KaonaWheelStartup" Enabled="false" DisplayName="Kaona Wheel" />
+        </uap5:Extension>
+      </Extensions>
     </Application>
   </Applications>
 </Package>
