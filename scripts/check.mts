@@ -1936,7 +1936,11 @@ async function main() {
     assert.ok(manifest.includes(`Version="${msixVersion(pkgVersion)}"`) && manifest.includes('ProcessorArchitecture="x64"'));
     assert.equal((manifest.match(/Capability Name=/g) || []).length, 1, "MSIX : une seule capacité");
     assert.ok(manifest.includes('<rescap:Capability Name="runFullTrust"/>'));
-    assert.ok(!/startupTask|windows\.startup|<Extensions>/i.test(manifest), "MSIX : aucune tâche de démarrage ni extension (R1 / R3)");
+    // R1 / R3 : une seule extension, la tâche de démarrage, désactivée par défaut (l'utilisateur l'active dans Paramètres Windows).
+    assert.equal((manifest.match(/<uap5:Extension /g) || []).length, 1, "MSIX : une seule extension");
+    assert.match(manifest, /Category="windows\.startupTask"/, "MSIX : tâche de démarrage déclarée");
+    assert.match(manifest, /<uap5:StartupTask [^>]*Enabled="false"/, "MSIX : tâche de démarrage désactivée par défaut");
+    assert.ok(!/<desktop:Extension|<uap:Extension|windows\.protocol|windows\.fileTypeAssociation/i.test(manifest), "MSIX : ni protocole, ni association de fichiers");
     assert.ok(manifest.includes('Executable="app\\Kaona Wheel.exe"') && manifest.includes('EntryPoint="Windows.FullTrustApplication"'));
     assert.equal(MSIX_DEFAULTS.publisherDisplayName, "Kaonaya");
     const overridden = buildAppxManifest({ version: pkgVersion, identityName: "12345Kaonaya.KaonaWheel", publisher: "CN=ABCD-1234" });
