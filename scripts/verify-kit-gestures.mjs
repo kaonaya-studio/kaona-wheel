@@ -28,58 +28,7 @@ const openSettings = async (h, category) => {
 const TEMPLATE_BTN = `[...document.querySelectorAll('button')].find((b) => b.className.includes('justify-between px-2.5 py-2 rounded-lg'))`;
 const yes = (ok, why) => (ok ? null : why);
 
-// Kit 1.3.0 "Interface sounds" (Settings > Appearance): each gesture starts from all sounds on.
-const SOUNDS = ".k-sounds";
-const soundsReset = async (h) => {
-  await openSettings(h, "appearance");
-  await h.ev(`(() => { const S = window.KaonaSons; S.couper(false); for (const g of S.groupes()) S.couperGroupe(g.id, false); return true; })()`);
-  await h.sleep(150);
-};
-const soundRow = (id) => `${SOUNDS} .ksons__ligne[data-groupe="${id}"] .ktoggle`;
-const SOUND_MAIN = `${SOUNDS} .ksons__ligne--general .ktoggle`;
-const offTypes = `JSON.parse(localStorage.getItem('kaona:sons:off') || '[]')`;
-
 export const GESTURES = [
-  {
-    name: "sons : couper le type Hover",
-    kitTarget: ".ktoggle, .ktoggle__knob",
-    prepare: soundsReset,
-    act: (h) => h.click(soundRow("hover")),
-    expectFinal: async (h) =>
-      yes(
-        await h.ev(`${offTypes}.join(',') === 'hover' && window.KaonaSons.groupeCoupe('hover') && !window.KaonaSons.groupeCoupe('click') && window.KaonaSons.jouer('hover') === false && document.querySelector(${JSON.stringify(soundRow("hover"))}).getAttribute('aria-checked') === 'false'`),
-        "Hover pas coupé seul (clé, API ou interrupteur)"
-      ),
-  },
-  {
-    name: "sons : tout couper (la liste se cache)",
-    kitTarget: ".ktoggle, .ktoggle__knob",
-    prepare: async (h) => {
-      await soundsReset(h);
-      await h.click(soundRow("hover"));
-      await h.sleep(2200);
-    },
-    act: (h) => h.click(SOUND_MAIN),
-    expectFinal: async (h) =>
-      yes(await h.ev(`localStorage.getItem('kaona:sons') === 'off' && document.querySelector('${SOUNDS} .ksons__types').hidden === true`), "kaona:sons pas à off ou liste visible"),
-  },
-  {
-    name: "sons : tout rallumer (les types d'avant)",
-    kitTarget: ".ktoggle, .ktoggle__knob",
-    prepare: async (h) => {
-      await soundsReset(h);
-      await h.click(soundRow("hover"));
-      await h.sleep(300);
-      await h.click(SOUND_MAIN);
-      await h.sleep(2200);
-    },
-    act: (h) => h.click(SOUND_MAIN),
-    expectFinal: async (h) =>
-      yes(
-        await h.ev(`localStorage.getItem('kaona:sons') !== 'off' && document.querySelector('${SOUNDS} .ksons__types').hidden === false && ${offTypes}.join(',') === 'hover' && document.querySelector(${JSON.stringify(soundRow("hover"))}).getAttribute('aria-checked') === 'false' && document.querySelector(${JSON.stringify(soundRow("click"))}).getAttribute('aria-checked') === 'true'`),
-        "général pas rallumé, liste cachée ou types d'avant perdus"
-      ),
-  },
   {
     name: "pill : onglet Macros",
     kitTarget: ".kpill",

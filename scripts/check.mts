@@ -2925,32 +2925,31 @@ async function main() {
 
   // kaona-os HANDOFFS/24: Kaona Kit 1.1.0, glass selects, update screen.
   {
-    // kaona-studio HANDOFFS/35: Kaona Kit 1.3.0 replaces 1.2.0 (same names and signatures; sounds by type).
-    const kitDir = path.join(root, "vendor", "kaona-kit", "1.3.0");
-    const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css", "kaona-sons-reglages.js"];
-    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.3.0/${f} présent`);
-    for (const old of ["1.0.0", "1.1.0", "1.2.0"]) {
+    // kaona-os HANDOFFS/27: Kaona Kit 1.2.0 replaces 1.1.0 (same names and signatures).
+    const kitDir = path.join(root, "vendor", "kaona-kit", "1.2.0");
+    const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css"];
+    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.2.0/${f} présent`);
+    for (const old of ["1.0.0", "1.1.0"]) {
       assert.ok(!fs.existsSync(path.join(root, "vendor", "kaona-kit", old)), `Plus de copie du kit ${old}`);
     }
-    const upstream = path.join(root, "..", "kaona-studio", "docs", "kaona-studio", "kit");
-    // Compared only while the kaona-studio checkout ships 1.3.0 (a later kit gets its own folder).
-    // That checkout may be CRLF: compare with line endings normalised.
+    const upstream = path.join(root, "..", "kaona-os", "docs", "kaona-studio", "kit");
+    // Compared only while kaona-os still ships 1.2.0 (a later kit gets its own folder).
     const upMotion = path.join(upstream, "kaona-motion.js");
-    const lf = (p: string) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
-    if (fs.existsSync(upMotion) && lf(upMotion).startsWith("/* Kaona Motion 1.3.0")) {
+    if (fs.existsSync(upMotion) && fs.readFileSync(upMotion, "utf8").startsWith("/* Kaona Motion 1.2.0")) {
       for (const f of kitFiles) {
-        assert.ok(lf(path.join(kitDir, f)) === lf(path.join(upstream, f)), `vendor/kaona-kit/1.3.0/${f} identique au kit de kaona-studio (jamais modifié à la main)`);
+        assert.ok(
+          // vendor/kaona-kit is -text in .gitattributes: byte-for-byte in every checkout.
+          fs.readFileSync(path.join(kitDir, f)).equals(fs.readFileSync(path.join(upstream, f))),
+          `vendor/kaona-kit/1.2.0/${f} identique au kit de kaona-os (jamais modifié à la main)`
+        );
       }
     }
     const kitMotionSrc = fs.readFileSync(path.join(kitDir, "kaona-motion.js"), "utf8");
-    assert.ok(kitMotionSrc.startsWith("/* Kaona Motion 1.3.0") && kitMotionSrc.includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.3.0 : version et KaonaMotion.select (1.1.0) conservé");
-    assert.ok(fs.readFileSync(path.join(kitDir, "kaona-sons.js"), "utf8").startsWith("/* Kaona Sons 1.1.0"), "KaonaSons 1.1.0 (les types de sons)");
+    assert.ok(kitMotionSrc.startsWith("/* Kaona Motion 1.2.0") && kitMotionSrc.includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.2.0 : version et KaonaMotion.select (1.1.0) conservé");
     assert.ok(fs.readFileSync(path.join(root, ".gitattributes"), "utf8").includes("vendor/kaona-kit/** -text"), "Kit copié sans conversion des fins de ligne");
     const mainTsx = fs.readFileSync(path.join(root, "src", "main.tsx"), "utf8");
-    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.3.0/${f}`), `main.tsx charge ${f} 1.3.0`);
-    assert.ok(!/kaona-kit\/1\.[012]\.0/.test(mainTsx), "main.tsx ne charge plus les kits 1.0.0 à 1.2.0");
-    const order = ["kaona-sons.js", "kaona-motion.js", "kaona-sons-reglages.js"].map((f) => mainTsx.indexOf(`1.3.0/${f}`));
-    assert.ok(order[0] < order[1] && order[1] < order[2], "main.tsx : kaona-sons.js, kaona-motion.js puis kaona-sons-reglages.js");
+    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.2.0/${f}`), `main.tsx charge ${f} 1.2.0`);
+    assert.ok(!/kaona-kit\/1\.[01]\.0/.test(mainTsx), "main.tsx ne charge plus les kits 1.0.0 / 1.1.0");
 
     const compDir = path.join(root, "src", "components");
     for (const f of fs.readdirSync(compDir).filter((n) => n.endsWith(".tsx") && n !== "GlassSelect.tsx")) {
@@ -2964,7 +2963,7 @@ async function main() {
     assert.ok(!/r[ée]install/i.test(dash), "Écran Mises à jour : pas de « Réinstaller »");
     assert.ok(/appInfo\?\.upToDate === false && appInfo\.downloadUrl && \(/.test(dash), "Bouton d'installation seulement si une version plus récente existe");
     assert.ok(dash.includes("releaseNoteBullets(appInfo.releaseNotes)"), "Notes de version en puces courtes");
-    assert.ok(dash.includes("<KaonaSoundSettings") && dash.includes("soundHaptics: on"), "Sons : le bloc du kit, et settings.soundHaptics suit l'interrupteur général");
+    assert.ok(dash.includes('checked={config.settings.soundHaptics !== false && !isKaonaSoundMuted()}'), "Interrupteur Sons reflète kaona:sons");
 
     const { releaseNoteBullets, MAX_RELEASE_BULLETS } = await import("../src/core/releaseNotes.ts");
     assert.equal(MAX_RELEASE_BULLETS, 4);
@@ -3003,7 +3002,7 @@ async function main() {
     // Bricks wired in the Studio.
     assert.equal((dash.match(/type="checkbox"/g) || []).length, 0, "Réglages : interrupteurs KaonaMotion.toggle (plus de case native)");
     assert.ok((dash.match(/<KaonaToggle\b/g) || []).length >= 15, "Réglages : au moins 15 interrupteurs goutte");
-    assert.ok(!/<KaonaToggle\b[^>]*\bsound=\{?(true|")/.test(dash), "Interrupteurs des Réglages : sans son du kit par défaut (pas de double son)");
+    assert.ok(dash.includes('setting="sons"') && dash.includes("sound={false}"), "Interrupteur Sons : pas de double son");
     assert.ok(toggleSrc.includes("motion.toggle.create(") && toggleSrc.includes("handleRef.current?.set(checked)") && toggleSrc.includes('type="checkbox"'), "KaonaToggle : interrupteur du kit, état suivi, case de repli sans kit");
     for (const [name, src, ref] of [["navigation", dash, "navPillRef"], ["rubriques des Réglages", dash, "settingsPillRef"], ["modes de profils", dash, "profilesPillRef"], ["mini-outils", tools, "toolPillRef"]] as const) {
       assert.ok(src.includes(`useKaonaPill(${ref}`) && src.includes(`ref={${ref}}`), `Pastille (pill) : ${name}`);
@@ -3046,99 +3045,6 @@ async function main() {
       assert.ok(!/[✓✔✅⚡]/.test(src), `${path.relative(root, f)} : aucun caractère coche (U+2713) ni ⚡`);
     }
     logPass("HANDOFFS/27 : Kaona Kit 1.2.0, pill (onglets, Réglages, profils, mini-outils), toggle (Réglages), themeRipple (8 thèmes), confirm (export/import), cascade + highlight (recherches), dissolve + undoBar (macro, profil) ; roue à 0 ms ; 15 langues ; 0 U+2713 / ⚡");
-  }
-
-  // kaona-studio HANDOFFS/35: Kaona Kit 1.3.0, interface sounds set type by type.
-  {
-    const comp = (f: string) => fs.readFileSync(path.join(root, "src", "components", f), "utf8");
-    const soundsSrc = comp("KaonaSoundSettings.tsx");
-    const overlay = comp("RadialOverlayWindow.tsx");
-    const macroTab = comp("MacroStudioTab.tsx");
-    const hapticsSrc = fs.readFileSync(path.join(root, "src", "core", "haptics.ts"), "utf8");
-    const bridgeSrc = fs.readFileSync(path.join(root, "src", "core", "kaonaKit.ts"), "utf8");
-
-    // The kit's own filter, for real: kaona-sons.js 1.1.0 run in a sandbox with a fake localStorage.
-    const vm = await import("node:vm");
-    const store = new Map<string, string>();
-    const sandbox: Record<string, unknown> = {
-      localStorage: { getItem: (k: string) => (store.has(k) ? store.get(k)! : null), setItem: (k: string, v: string) => store.set(k, String(v)), removeItem: (k: string) => store.delete(k) },
-      addEventListener: () => {},
-      dispatchEvent: () => true,
-    };
-    sandbox.globalThis = sandbox;
-    vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(root, "vendor", "kaona-kit", "1.3.0", "kaona-sons.js"), "utf8"), sandbox);
-    const S = sandbox.KaonaSons as {
-      version: string;
-      groupes: () => Array<{ id: string; sons: string[] }>;
-      couperGroupe: (id: string, c?: boolean) => boolean;
-      groupeCoupe: (id: string) => boolean;
-      groupeDe: (id: string) => string | null;
-      couper: (c?: boolean) => boolean;
-    };
-    assert.equal(S.version, "1.1.0");
-    // (Arrays from the sandbox realm: compared as text.)
-    assert.equal(S.groupes().map((g) => g.id).join(","), "hover,click,toggles,notify,feedback,windows", "Les six types, dans l'ordre de la fiche 35");
-    assert.equal(S.groupeDe("hover"), "hover", "Le son du secteur (hover) est du type « Hover »");
-    for (const [son, type] of [["click", "click"], ["toggle-on", "toggles"], ["toggle-off", "toggles"], ["error", "feedback"], ["done", "feedback"], ["open", "windows"], ["close", "windows"]]) {
-      assert.equal(S.groupeDe(son), type, `${son} : type ${type}`);
-    }
-    S.couperGroupe("hover", true);
-    assert.equal(store.get("kaona:sons:off"), '["hover"]', "Type coupé rangé dans kaona:sons:off (la clé de Flow)");
-    assert.ok(S.groupeCoupe("hover") && !S.groupeCoupe("click"), "Couper « Hover » laisse « Clicks »");
-    S.couper(true);
-    assert.equal(store.get("kaona:sons"), "off");
-    S.couper(false);
-    assert.ok(S.groupeCoupe("hover"), "Tout rallumer : les types retrouvent leur état d'avant");
-
-    // Settings: the kit's ready-made block, the six types (a desktop app with a mouse), 15 languages.
-    assert.ok(soundsSrc.includes("sons.reglages(host") && soundsSrc.includes("groupes: KAONA_SOUND_GROUPS") && soundsSrc.includes("block?.destroy()"), "Réglages : KaonaSons.reglages, les six types, retiré au démontage");
-    assert.ok(bridgeSrc.includes('export const KAONA_SOUND_GROUPS: KaonaSoundGroup[] = ["hover", "click", "toggles", "notify", "feedback", "windows"]'), "Types de sons de la fiche 35");
-    const FICHE_35: Record<string, string> = {
-      "settings.sounds.title": "Interface sounds",
-      "settings.sounds.desc": "Short sounds for clicks, switches, notifications and windows.",
-      "settings.sounds.types": "Sound types",
-      "settings.sounds.group.hover": "Hover (mouse over)",
-      "settings.sounds.group.click": "Clicks",
-      "settings.sounds.group.toggles": "Switches on / off",
-      "settings.sounds.group.notify": "Notifications and messages",
-      "settings.sounds.group.feedback": "Done, copy, cancel, error",
-      "settings.sounds.group.windows": "Windows, drops, capture",
-    };
-    for (const [k, en] of Object.entries(FICHE_35)) {
-      assert.equal(t("en", k as Parameters<typeof t>[1]), en, `${k} : texte anglais de la fiche 35`);
-      for (const loc of SUPPORTED_LOCALES) {
-        const v = t(loc, k as Parameters<typeof t>[1]);
-        assert.ok(v && v !== k, `${k} traduit (${loc})`);
-        if (loc !== "en" && k !== "settings.sounds.group.click") assert.notEqual(v, en, `${k} traduit en ${loc}`);
-      }
-    }
-    assert.equal(t("fr", "settings.sounds.title"), "Sons d'interface");
-    for (const loc of SUPPORTED_LOCALES) assert.ok(tp(loc, "macro.recordAdded") !== "macro.recordAdded", `macro.recordAdded traduit (${loc})`);
-
-    // Sounds: all through KaonaSons.jouer (the kit filters by type), no filter of the app's own.
-    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-    for (const f of walk(path.join(root, "src")).filter((f) => /\.tsx?$/.test(f))) {
-      const src = fs.readFileSync(f, "utf8");
-      assert.ok(!/KaonaSons\.jouer\s*=|__groupFilter|new Audio\(|AudioContext\(/.test(src), `${path.relative(root, f)} : aucun filtre maison ni son hors du kit`);
-    }
-    // The hover sound is the pointer passing over a sector or blooming a ring, never a key.
-    assert.ok(/public sliceTick[\s\S]{0,120}playKaonaSound\("hover"\)/.test(hapticsSrc) && /public panel\(open: boolean\)[\s\S]{0,120}"open" : "close"/.test(hapticsSrc), "Roue : hover au passage d'un secteur ; open / close pour une sous-roue ou la recherche");
-    const keyHandler = overlay.slice(overlay.indexOf('wheelBridge.onEvent<{ key: string }>("overlay:wheelKey"'), overlay.indexOf('if (key === "OmniSearch")'));
-    assert.ok(keyHandler.length > 100 && !/sliceTick|pushPastBloom/.test(keyHandler), "Roue : aucune touche ne joue le son de survol");
-    const fnBody = (name: string) => overlay.slice(overlay.indexOf(`const ${name} = useCallback(`), overlay.indexOf("[", overlay.indexOf("}", overlay.indexOf(`const ${name} = useCallback(`) + 40) + 1));
-    for (const fn of ["popSubWheel", "toggleWheelEditMode", "openOmniSearch"]) {
-      assert.ok(!/sliceTick|pushPastBloom/.test(fnBody(fn)), `Roue : ${fn} (aussi au clavier) ne joue pas le son de survol`);
-    }
-    assert.ok(overlay.includes("No sound on a thumb-wheel volume step"), "Molette du pouce sur le volume : aucun son");
-
-    // Map of gestures (P1): Macro Studio recording confirms once its steps are saved.
-    assert.ok(macroTab.includes('confirmWork(recordBtnRef.current, () => recordedSteps, { doneLabel: tp(effLocale, "macro.recordAdded") })') && macroTab.includes("ref={recordBtnRef}"), "Enregistreur de macros : confirm (s2·h3) une fois les étapes enregistrées");
-
-    // The app's own looping animations stop under the four guardrails too.
-    const appCss = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
-    assert.ok(['html.kaona-calm :is(.animate-pulse, .animate-spin)', 'html.kaona-lite :is(.animate-pulse, .animate-spin)', 'html[data-perf="low"] :is(.animate-pulse, .animate-spin)'].every((s) => appCss.includes(s)) && /prefers-reduced-motion: reduce\)\s*\{\s*\.animate-pulse,\s*\.animate-spin\s*\{\s*animation: none !important;/.test(appCss), "Garde-fous : animate-pulse et animate-spin coupés");
-    logPass("HANDOFFS/35 : Kaona Kit 1.3.0, « Interface sounds » + 6 types (KaonaSons.reglages, kaona:sons:off), hover au passage d'un secteur seulement, aucun filtre maison, confirm de l'enregistreur de macros, 15 langues");
   }
 
   // 5. Live test of native/wheel-hook.exe

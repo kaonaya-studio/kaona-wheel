@@ -35,9 +35,11 @@ import {
   bridgeOutcome,
   confirmWork,
   dissolveThen,
+  isKaonaSoundMuted,
   offerUndo,
   playKaonaSound,
   rippleTheme,
+  setKaonaSoundMuted,
 } from "../core/kaonaKit";
 import { releaseNoteBullets } from "../core/releaseNotes";
 import { KaonaIcon } from "../core/icons";
@@ -72,7 +74,6 @@ import { MiniToolsModal } from "./MiniToolsModal";
 import { OnboardingModal } from "./OnboardingModal";
 import GlassSelect from "./GlassSelect";
 import { KaonaToggle } from "./KaonaToggle";
-import { KaonaSoundSettings } from "./KaonaSoundSettings";
 import { useKaonaPill } from "../core/useKaonaKit";
 
 type StudioTabId = "wheel" | "macros" | "profiles" | "tools" | "settings";
@@ -3955,27 +3956,33 @@ export const StudioDashboard: React.FC = () => {
                     </div>
 
                     <div className="k-card p-5 space-y-3.5">
-                      {/* Kaona Kit 1.3.0 (HANDOFFS/35): "Interface sounds", then one switch per sound type. */}
-                      <KaonaSoundSettings
-                        labels={{
-                          title: t(locale, "settings.sounds.title"),
-                          desc: t(locale, "settings.sounds.desc"),
-                          types: t(locale, "settings.sounds.types"),
-                          groups: {
-                            hover: t(locale, "settings.sounds.group.hover"),
-                            click: t(locale, "settings.sounds.group.click"),
-                            toggles: t(locale, "settings.sounds.group.toggles"),
-                            notify: t(locale, "settings.sounds.group.notify"),
-                            feedback: t(locale, "settings.sounds.group.feedback"),
-                            windows: t(locale, "settings.sounds.group.windows"),
-                          },
-                        }}
-                        onMasterChange={(on) => {
-                          const cur = configRef.current;
-                          if (!cur || (cur.settings.soundHaptics !== false) === on) return;
-                          persistNextConfig({ ...cur, settings: { ...cur.settings, soundHaptics: on } });
-                        }}
-                      />
+                      <label className="flex items-center justify-between text-xs font-medium text-[var(--k-fg)] cursor-pointer">
+                        <div>
+                          <div>{t(locale, "settings.soundHaptics")}</div>
+                          <div className="text-[10.5px] font-normal text-[var(--k-dim)]">
+                            {t(locale, "settings.soundHapticsDesc")}
+                          </div>
+                        </div>
+                        <KaonaToggle
+                          setting="sons"
+                          sound={false}
+                          checked={config.settings.soundHaptics !== false && !isKaonaSoundMuted()}
+                          onChange={(on) => {
+                            const nextVal = on;
+                            if (!nextVal) {
+                              playKaonaSound("toggle-off");
+                              setKaonaSoundMuted(true);
+                            } else {
+                              setKaonaSoundMuted(false);
+                              playKaonaSound("toggle-on");
+                            }
+                            persistNextConfig({
+                              ...config,
+                              settings: { ...config.settings, soundHaptics: nextVal },
+                            });
+                          }}
+                        />
+                      </label>
 
                       <div className="space-y-1">
                         <div className="flex justify-between text-[11px] text-[var(--k-dim)]">

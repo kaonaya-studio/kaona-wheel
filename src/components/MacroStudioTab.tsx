@@ -15,7 +15,7 @@ import { wheelBridge } from "../bridge/wheelBridge";
 import { KaonaIcon } from "../core/icons";
 import { t, trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
-import { confirmWork, dissolveThen, offerUndo, playKaonaSound, shakeElement } from "../core/kaonaKit";
+import { dissolveThen, offerUndo, playKaonaSound, shakeElement } from "../core/kaonaKit";
 import { useKaonaCascade } from "../core/useKaonaKit";
 import GlassSelect from "./GlassSelect";
 
@@ -148,15 +148,6 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
   const [recordMoves, setRecordMoves] = useState(false);
   const [liveRecCount, setLiveRecCount] = useState(0);
   const [dragStepIdx, setDragStepIdx] = useState<number | null>(null);
-  // Kaona Kit confirm (s2·h3): once a live recording is saved, the Record button confirms
-  // (green, drawn check, "Steps added"), then comes back. No sound: Stop already played toggle-off.
-  const recordBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [recordedSteps, setRecordedSteps] = useState(0);
-  useEffect(() => {
-    if (!recordedSteps || isRecording) return;
-    confirmWork(recordBtnRef.current, () => recordedSteps, { doneLabel: tp(effLocale, "macro.recordAdded") });
-    setRecordedSteps(0);
-  }, [recordedSteps, isRecording, effLocale]);
 
   const selectedMacro = macros.find((m) => m.id === selectedId) || macros[0] || null;
 
@@ -195,7 +186,6 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
           m.id === selectedMacro.id ? { ...m, steps: [...m.steps, ...normalized] } : m
         );
         onSaveMacros(next);
-        if (normalized.length > 0) setRecordedSteps(normalized.length);
       }),
     ];
     return () => unsubs.forEach((u) => u());
@@ -690,9 +680,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
 
               {!isRecording ? (
                 <button
-                  ref={recordBtnRef}
                   type="button"
-                  data-macro-record="1"
                   onClick={() => {
                     playKaonaSound("toggle-on");
                     setLiveRecCount(0);

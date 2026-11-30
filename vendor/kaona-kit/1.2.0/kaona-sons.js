@@ -1,13 +1,13 @@
-/* Kaona Sons 1.1.0 : les sons d'interface de la suite Kaona (1.1.0, 30 nov. 2026 : les types de sons, voir plus bas).
+/* Kaona Sons 1.0.0 : les sons d'interface de la suite Kaona.
    Origine : la bibliotheque des sons du site Uppwind (public/js/uw-sons.js, 26 nov. 2026), reprise telle quelle pour
    les huit produits Kaona. Memes recettes, memes niveaux ; seuls les noms changent (ids anglais, ids francais en alias).
 
    Tous les sons sont fabriques dans le navigateur (Web Audio) : aucun fichier a charger, aucun droit a demander.
    Ils sont courts, doux et secs. Pour iOS / Android natifs : les memes sons en WAV 48 kHz (render-sons.mjs, sons-natifs/).
 
-   Installation : copier ce fichier dans le depot (vendor/kaona-kit/1.3.0/kaona-sons.js), puis
-     <script src="vendor/kaona-kit/1.3.0/kaona-sons.js"></script>      (script classique)
-     ou   import './vendor/kaona-kit/1.3.0/kaona-sons.js';               (module, Vite, Electron : effet de bord)
+   Installation : copier ce fichier dans le depot (vendor/kaona-kit/1.0.0/kaona-sons.js), puis
+     <script src="vendor/kaona-kit/1.0.0/kaona-sons.js"></script>      (script classique)
+     ou   import './vendor/kaona-kit/1.0.0/kaona-sons.js';               (module, Vite, Electron : effet de bord)
    Usage :
      KaonaSons.jouer('click')                         le son, au volume general → true s'il part
      KaonaSons.jouer('notify', { volume: 0.6, pan: -0.2 })
@@ -18,21 +18,6 @@
      KaonaSons.ecouter(document)                      branche data-kaona-son="click" (au clic) et
                                                       data-kaona-survol="hover" (au survol souris) ; rend « arreter »
      KaonaSons.etat()                                 'aucun' | 'running' | 'suspended' (le contexte audio)
-   1.1.0, les types (d'apres Kaona Flow, apps/desktop/src/kaonaKit.ts, KAONA_SOUND_GROUPS) :
-     KaonaSons.groupes()                              [{ id, sons: ['toggle-on', ...], coupe }] : les six types, dans l'ordre
-                                                      hover, click, toggles, notify, feedback, windows ; chaque son est dans un type
-     KaonaSons.groupeCoupe('hover')                   true si ce type est coupe
-     KaonaSons.couperGroupe('hover', true)            coupe (ou rend, false) un type → son nouvel etat ; retenu dans
-                                                      localStorage 'kaona:sons:off' = '["hover"]' (la cle de Flow) ;
-                                                      sans second argument, comme couper() : dit seulement l'etat
-     KaonaSons.groupeDe('toggle-on')                  'toggles' (le type d'un son, ids francais compris) ; null si inconnu
-     KaonaSons.jouerBrut('toggle-on')                 comme jouer(), sans le filtre des types (l'interrupteur general compte
-                                                      toujours) : les sons propres a une appli, reglables a part (la dictee de Flow)
-     jouer() ne joue pas un son dont le type est coupe (→ false) : ecouter(), les toasts et les briques de KaonaMotion
-     passent par lui, ils suivent donc les types sans rien changer. couperGroupe() accepte aussi des ids propres a
-     l'appli (Flow : 'dict-start'...) : ils sont gardes dans la meme liste, jamais effaces, et ne filtrent rien ici.
-     Un changement (couper, couperGroupe, ou un autre onglet) envoie l'evenement 'kaona-sons' sur globalThis
-     (detail : { coupe, groupes }) : un bloc de reglages ouvert se remet a jour (kaona-sons-reglages.js).
 
    Ids : hover (grain), click (grain-double-lent), notify (perle-feutree), message (cloche), chime (carillon),
          done (valide), cancel (annule), error (refus), copy (copie), toggle-on (allume), toggle-off (eteint),
@@ -48,7 +33,7 @@
     'use strict';
     const G = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this);
     if (G.KaonaSons) return;
-    const VERSION = '1.1.0';
+    const VERSION = '1.0.0';
     let pret = 0, ctx = null, sortie = null, bruitBuf = null, cible = null, dodo = 0, vol = 0.8, coupe = false;
     let decalage = null;   // rendu hors ligne : decalage fixe dans le bruit (sinon au hasard, 0 a 0,6 s)
     const derniers = new Map();
@@ -209,81 +194,10 @@
     const norm = (id) => String(id == null ? '' : id).trim().toLowerCase().replace(/[éèêë]/g, 'e').replace(/[àâ]/g, 'a').replace(/\s+/g, '-');
     const trouver = (id) => PAR_ID.get(norm(id)) || null;
 
-    /* ── Les types (1.1.0) : les memes que Kaona Flow, la meme cle, pour que ses reglages restent valables ──────── */
-    const GROUPES = [
-        { id: 'hover', sons: ['hover'] },
-        { id: 'click', sons: ['click'] },
-        { id: 'toggles', sons: ['toggle-on', 'toggle-off'] },
-        { id: 'notify', sons: ['notify', 'message', 'chime'] },
-        { id: 'feedback', sons: ['done', 'copy', 'cancel', 'error'] },
-        { id: 'windows', sons: ['open', 'close', 'drop', 'shutter'] },
-    ];
-    const GROUPE_DU_SON = new Map();
-    GROUPES.forEach((g) => g.sons.forEach((s) => GROUPE_DU_SON.set(s, g.id)));
-    const CLE_TYPES = 'kaona:sons:off';
-    /* La liste des types coupes est relue dans localStorage a chaque son (une lecture de quelques octets) : une autre
-       fenetre, ou un ancien code d'appli qui ecrit la cle lui-meme (Flow avant 1.3.0), est suivi tout de suite. Le texte
-       lu est garde avec sa liste : on ne refait le JSON.parse que s'il a change. Sans stockage : la liste en memoire. */
-    let typesTexte = null, typesListe = [], typesMemoire = null;
-    function typesCoupes() {
-        if (typesMemoire) return typesMemoire;
-        let brut = null;
-        try { brut = G.localStorage ? G.localStorage.getItem(CLE_TYPES) : null; } catch (e) { return typesListe; }
-        if (brut === typesTexte) return typesListe;
-        typesTexte = brut;
-        let l = [];
-        try { const x = JSON.parse(brut || '[]'); if (Array.isArray(x)) l = x.filter((v) => typeof v === 'string'); } catch (e) { /* liste abimee : rien de coupe */ }
-        typesListe = l;
-        return l;
-    }
-    function ecrireTypes(l) {
-        typesListe = l.slice();
-        try {
-            if (!G.localStorage) throw new Error('pas de stockage');
-            if (l.length) G.localStorage.setItem(CLE_TYPES, JSON.stringify(l)); else G.localStorage.removeItem(CLE_TYPES);
-            typesTexte = l.length ? JSON.stringify(l) : null;
-            typesMemoire = null;
-        } catch (e) { typesMemoire = typesListe; }
-    }
-    const groupeDe = (id) => { const s = trouver(id); return s ? GROUPE_DU_SON.get(s.id) || null : null; };
-    const groupeCoupe = (id) => typesCoupes().includes(String(id));
-    function couperGroupe(id, b) {
-        id = String(id == null ? '' : id).trim();
-        if (!id) return false;
-        if (b === undefined) return groupeCoupe(id);   // sans argument : dit seulement l'etat (comme couper())
-        const l = typesCoupes().filter((x) => x !== id);
-        if (b) l.push(id);
-        ecrireTypes(l);
-        prevenir();
-        return groupeCoupe(id);
-    }
-    // l'evenement 'kaona-sons' : un bloc de reglages ouvert se remet a jour (rien si la page n'a pas d'evenements)
-    function prevenir() {
-        try {
-            if (typeof G.dispatchEvent === 'function' && typeof G.CustomEvent === 'function') {
-                G.dispatchEvent(new G.CustomEvent('kaona-sons', { detail: { coupe, groupes: typesCoupes().slice() } }));
-            }
-        } catch (e) { /* rien */ }
-    }
-    // un autre onglet ou une autre fenetre de la meme appli change l'interrupteur general ou un type
-    try {
-        if (typeof G.addEventListener === 'function') {
-            G.addEventListener('storage', (e) => {
-                if (e.key !== 'kaona:sons' && e.key !== CLE_TYPES && e.key !== null) return;
-                try { coupe = !!(G.localStorage && G.localStorage.getItem('kaona:sons') === 'off'); } catch (x) { /* rien */ }
-                prevenir();
-            });
-        }
-    } catch (e) { /* rien */ }
-
-    // jouer : le son, sauf si tout est coupe ou si son type l'est (1.1.0) ; jouerBrut : sans le filtre des types
-    function jouer(id, o) { return lancer(id, o, true); }
-    function jouerBrut(id, o) { return lancer(id, o, false); }
-    function lancer(id, o, filtrer) {
+    function jouer(id, o) {
         o = o || {};
         const s = trouver(id);
         if (!s || coupe) return false;
-        if (filtrer) { const l = typesCoupes(); if (l.length && l.includes(GROUPE_DU_SON.get(s.id))) return false; }
         const maintenant = (typeof performance !== 'undefined' ? performance.now() : Date.now());
         if (s.survol) {
             if (maintenant - (derniers.get('survol') || -1e9) < 45) return false;
@@ -361,28 +275,17 @@
     G.KaonaSons = {
         version: VERSION,
         jouer,
-        liste: () => SONS.map((s) => ({ id: s.id, fr: s.fr, famille: s.famille, nom: s.nom, pour: s.pour, survol: !!s.survol, groupe: GROUPE_DU_SON.get(s.id) })),
+        liste: () => SONS.map((s) => ({ id: s.id, fr: s.fr, famille: s.famille, nom: s.nom, pour: s.pour, survol: !!s.survol })),
         volume: (v) => { if (typeof v === 'number') { vol = Math.max(0, Math.min(1, v)); if (sortie) sortie.gain.value = vol; } return vol; },
         couper: (b) => {
             if (b === undefined) return coupe;   // sans argument : dit seulement l'etat
             coupe = !!b;
             try { if (G.localStorage) { if (coupe) G.localStorage.setItem('kaona:sons', 'off'); else G.localStorage.removeItem('kaona:sons'); } } catch (e) { /* rien */ }
-            prevenir();
             return coupe;
         },
         session: (t) => { session = t === 'playback' ? 'playback' : t === 'ambient' ? 'ambient' : ''; appliquerSession(); return session; },
         ecouter,
         etat: () => (ctx ? ctx.state : 'aucun'),
-        // 1.1.0 : les types
-        groupes: () => { const l = typesCoupes(); return GROUPES.map((g) => ({ id: g.id, sons: g.sons.slice(), coupe: l.includes(g.id) })); },
-        groupeCoupe,
-        couperGroupe,
-        groupeDe,
-        jouerBrut,
-        /* Kaona Flow avant 1.3.0 (kaonaKit.ts, installSoundGroupFilter) pose son propre filtre sur jouer() sauf si ce
-           drapeau existe : le kit filtre deja, et Flow ecraserait sinon jouerBrut par le jouer filtre (sa dictee suivrait
-           alors les types). Avec le drapeau, son ancien code ne fait rien et ses sons de dictee passent par jouerBrut. */
-        __groupFilter: true,
         // pour render-sons.mjs et les essais : les recettes, et les briques composees sur un bruit / ton donnes
         _recettes: () => SONS.map((s) => ({ id: s.id, fr: s.fr, niveau: s.niveau || 1, survol: !!s.survol, j: s.j })),
         _briques: composer,

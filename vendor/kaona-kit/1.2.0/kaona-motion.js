@@ -1,16 +1,12 @@
-/* Kaona Motion 1.3.0 : les petites animations d'interface de la suite Kaona (avec kaona-motion.css).
+/* Kaona Motion 1.2.0 : les petites animations d'interface de la suite Kaona (avec kaona-motion.css).
    Origine : les briques du site Uppwind (uw-swap.js, uw-ring.js, uw-notify.js, auth-fields.js, desk-menu.js, desk.js,
    26 nov. 2026 ; 1.1.0 : centrage toast/barre + KaonaMotion.select en verre depoli ; 1.2.0, 27 nov. : la vague 2, d'apres
    la bibliotheque des effets d'Uppwind, voir plus bas), sans rien d'Uppwind dedans : aucun texte (les textes viennent de
    l'appli, donc de son i18n), aucune couleur de marque imposee (des variables CSS), aucune dependance.
 
-   1.3.0, 30 nov. 2026 : aucune brique nouvelle ici (les memes noms, les memes signatures que 1.2.0) ; le kit gagne les
-   types de sons (kaona-sons.js 1.1.0) et le bloc de reglages des sons (kaona-sons-reglages.js, sa mise en page dans
-   kaona-motion.css). Les briques qui sonnent passent par KaonaSons.jouer : elles suivent les types coupes.
-
-   Installation : copier kaona-motion.js et kaona-motion.css dans vendor/kaona-kit/1.3.0/, puis
-     <link rel="stylesheet" href="vendor/kaona-kit/1.3.0/kaona-motion.css">
-     <script src="vendor/kaona-kit/1.3.0/kaona-motion.js"></script>   ou   import './vendor/kaona-kit/1.3.0/kaona-motion.js';
+   Installation : copier kaona-motion.js et kaona-motion.css dans vendor/kaona-kit/1.2.0/, puis
+     <link rel="stylesheet" href="vendor/kaona-kit/1.2.0/kaona-motion.css">
+     <script src="vendor/kaona-kit/1.2.0/kaona-motion.js"></script>   ou   import './vendor/kaona-kit/1.2.0/kaona-motion.js';
    Tout passe par globalThis.KaonaMotion :
      swap(el, texte, { html })        le titre qui change en passant par le flou (le nouveau texte est pose tout de suite)
      ring.create({ max, value, label, valueText, readOnly, onInput, onChange })
@@ -55,7 +51,7 @@
     'use strict';
     const G = globalThis;
     if (G.KaonaMotion) return;
-    const VERSION = '1.3.0';
+    const VERSION = '1.2.0';
     const D = G.document;
     if (!D || !D.documentElement) { G.KaonaMotion = { version: VERSION, calm: () => true }; return; }
     const html = D.documentElement;

@@ -406,7 +406,7 @@ export const RadialOverlayWindow: React.FC = () => {
         setIsLocked(true);
         wheelBridge.setOverlayInteractive(true, wheelEditModeRef.current);
       }
-      haptics.panel(true);
+      haptics.pushPastBloom();
     },
     [clearDwellTimer]
   );
@@ -429,7 +429,7 @@ export const RadialOverlayWindow: React.FC = () => {
     relOffsetRef.current = { dx: 0, dy: 0 };
     setRelOffset({ dx: 0, dy: 0 });
     hitRef.current = null;
-    haptics.panel(false);
+    haptics.sliceTick(0, 1);
     return true;
   }, [clearDwellTimer]);
 
@@ -452,7 +452,7 @@ export const RadialOverlayWindow: React.FC = () => {
         setDragSource(null);
         setDragTargetIdx(null);
       }
-      haptics.toggle(next);
+      haptics.pushPastBloom();
       wheelBridge.setOverlayInteractive(true, next);
     },
     [clearDwellTimer]
@@ -638,7 +638,7 @@ export const RadialOverlayWindow: React.FC = () => {
     setOmniOpen(true);
     setOmniQuery("");
     setOmniSelectedIdx(0);
-    haptics.panel(true);
+    haptics.pushPastBloom();
     wheelBridge.setOverlayInteractive(true, true);
     setTimeout(() => omniInputRef.current?.focus(), 25);
   }, [clearDwellTimer]);
@@ -1692,7 +1692,7 @@ export const RadialOverlayWindow: React.FC = () => {
         const nextVol = Math.max(0, Math.min(100, audioRef.current.volume + step));
         setAudio((prev) => ({ ...prev, volume: nextVol }));
         wheelBridge.setSystemVolume(nextVol);
-        // No sound on a thumb-wheel volume step (Kaona Kit: never a sound on scrolling or on the volume).
+        haptics.sliceTick(0, 1);
       }),
 
       // Keyboard Shortcuts inside Wheel (Space / '/' OmniSearch, E EditWheel, Backspace Parent, 1-9, Arrows, Tab, Enter, Escape)
