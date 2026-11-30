@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Kaona Kit 1.2.0 in Kaona Wheel: headless Chrome check of the built app (dist/),
+// Kaona Kit 1.3.0 in Kaona Wheel: headless Chrome check of the built app (dist/),
 // modelled on kaona-os docs/kaona-studio/kit/verifier-motion.mjs (HANDOFFS/27 §5).
 //
 //   npm run build && node scripts/verify-kit-motion.mjs [--chrome=path] [--cdp=9614] [--http=5614]
@@ -238,7 +238,7 @@ async function main() {
       await load(base, "normal");
       return ev("window.KaonaMotion && window.KaonaMotion.version");
     })();
-    if (version !== "1.2.0") problems.push(`KaonaMotion.version = ${version} (1.2.0 attendu)`);
+    if (version !== "1.3.0") problems.push(`KaonaMotion.version = ${version} (1.3.0 attendu)`);
     console.log(`KaonaMotion ${version} chargé ; ${GESTURES.length} gestes × ${MODES.length} modes`);
     const only = A.only ? A.only.split(",") : null;
     const chosen = only ? GESTURES.filter((g) => only.some((o) => g.name.includes(o))) : GESTURES;
@@ -265,7 +265,7 @@ async function main() {
     for (const p of problems) console.log("  - " + p);
     process.exit(1);
   }
-  console.log("\n✓ Kit 1.2.0 : 0 erreur console / CSP, 0 animation et 0 rAF 2 s après chaque geste, garde-fous respectés");
+  console.log("\n✓ Kit 1.3.0 : 0 erreur console / CSP, 0 animation et 0 rAF 2 s après chaque geste, garde-fous respectés");
 }
 
 main().catch((e) => {

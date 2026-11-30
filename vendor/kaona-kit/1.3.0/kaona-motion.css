@@ -1,6 +1,7 @@
-/* Kaona Motion 1.2.0 : la feuille de kaona-motion.js (origine : uw-ring.css, uw-notify.css, auth.css, menubar.css
+/* Kaona Motion 1.3.0 : la feuille de kaona-motion.js (origine : uw-ring.css, uw-notify.css, auth.css, menubar.css
    d'Uppwind, 26 nov. 2026 ; 1.1.0 : centrage toast/barre + KaonaMotion.select en verre depoli ; 1.2.0, 27 nov. : la
-   vague 2 : like, flyTo, playPause, volume, hud, pill, toggle, themeRipple, confirm, highlight, undoBar).
+   vague 2 : like, flyTo, playPause, volume, hud, pill, toggle, themeRipple, confirm, highlight, undoBar ; 1.3.0, 30 nov. :
+   la mise en page du bloc de reglages des sons, kaona-sons-reglages.js, .ksons*, sans aucune animation).
    Les couleurs passent par des variables : chaque appli pose les siennes (sur :root ou plus pres).
    Seuls transform / opacity bougent ; un seul flou de verre par element, jamais anime.
    Garde-fous : prefers-reduced-motion, html.kaona-calm, html.kaona-lite (pas de flou du tout), html[data-perf="low"]. */
@@ -613,3 +614,18 @@ html.kaona-calm .ktoast, html.kaona-calm .ktoast.is-leaving,
 html.kaona-lite .ktoast, html.kaona-lite .ktoast.is-leaving,
 html[data-perf="low"] .ktoast, html[data-perf="low"] .ktoast.is-leaving { transform: none; transition: opacity 0.01ms; }
 html.kaona-calm .ktoast__time, html.kaona-lite .ktoast__time, html[data-perf="low"] .ktoast__time { display: none; }
+
+/* ── 1.3.0 : le bloc de reglages des sons (KaonaSons.reglages, kaona-sons-reglages.js) ─────────────────────────────
+   Une mise en page seulement : rien ne bouge (les interrupteurs sont ceux de toggle). Les couleurs du texte sont
+   celles de l'appli (currentColor) ; --ksons-dim pour la phrase et les sous-titres, --ksons-gap pour l'espacement. */
+.ksons { display: flex; flex-direction: column; gap: var(--ksons-gap, 10px); }
+.ksons__ligne { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.ksons__texte { display: flex; flex-direction: column; gap: 2px; min-width: 0; cursor: pointer; }
+.ksons__titre { overflow-wrap: anywhere; }
+.ksons__ligne--general .ksons__titre { font-weight: 600; }
+.ksons__desc, .ksons__soustitre { color: var(--ksons-dim, color-mix(in srgb, currentColor 62%, transparent)); font-size: 0.86em; }
+.ksons__soustitre { margin-top: 4px; font-size: 0.74em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.ksons__types { display: flex; flex-direction: column; gap: var(--ksons-gap, 10px); padding-inline-start: var(--ksons-indent, 14px); }
+.ksons__types[hidden] { display: none; }
+.ksons__ligne > input[type="checkbox"] { flex: none; }
+.ksons__ligne > .ktoggle { flex: none; }
