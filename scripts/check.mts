@@ -2925,31 +2925,32 @@ async function main() {
 
   // kaona-os HANDOFFS/24: Kaona Kit 1.1.0, glass selects, update screen.
   {
-    // kaona-os HANDOFFS/27: Kaona Kit 1.2.0 replaces 1.1.0 (same names and signatures).
-    const kitDir = path.join(root, "vendor", "kaona-kit", "1.2.0");
-    const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css"];
-    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.2.0/${f} présent`);
-    for (const old of ["1.0.0", "1.1.0"]) {
+    // kaona-studio HANDOFFS/35: Kaona Kit 1.3.0 replaces 1.2.0 (same names and signatures; sounds by type).
+    const kitDir = path.join(root, "vendor", "kaona-kit", "1.3.0");
+    const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css", "kaona-sons-reglages.js"];
+    for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.3.0/${f} présent`);
+    for (const old of ["1.0.0", "1.1.0", "1.2.0"]) {
       assert.ok(!fs.existsSync(path.join(root, "vendor", "kaona-kit", old)), `Plus de copie du kit ${old}`);
     }
-    const upstream = path.join(root, "..", "kaona-os", "docs", "kaona-studio", "kit");
-    // Compared only while kaona-os still ships 1.2.0 (a later kit gets its own folder).
+    const upstream = path.join(root, "..", "kaona-studio", "docs", "kaona-studio", "kit");
+    // Compared only while the kaona-studio checkout ships 1.3.0 (a later kit gets its own folder).
+    // That checkout may be CRLF: compare with line endings normalised.
     const upMotion = path.join(upstream, "kaona-motion.js");
-    if (fs.existsSync(upMotion) && fs.readFileSync(upMotion, "utf8").startsWith("/* Kaona Motion 1.2.0")) {
+    const lf = (p: string) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    if (fs.existsSync(upMotion) && lf(upMotion).startsWith("/* Kaona Motion 1.3.0")) {
       for (const f of kitFiles) {
-        assert.ok(
-          // vendor/kaona-kit is -text in .gitattributes: byte-for-byte in every checkout.
-          fs.readFileSync(path.join(kitDir, f)).equals(fs.readFileSync(path.join(upstream, f))),
-          `vendor/kaona-kit/1.2.0/${f} identique au kit de kaona-os (jamais modifié à la main)`
-        );
+        assert.ok(lf(path.join(kitDir, f)) === lf(path.join(upstream, f)), `vendor/kaona-kit/1.3.0/${f} identique au kit de kaona-studio (jamais modifié à la main)`);
       }
     }
     const kitMotionSrc = fs.readFileSync(path.join(kitDir, "kaona-motion.js"), "utf8");
-    assert.ok(kitMotionSrc.startsWith("/* Kaona Motion 1.2.0") && kitMotionSrc.includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.2.0 : version et KaonaMotion.select (1.1.0) conservé");
+    assert.ok(kitMotionSrc.startsWith("/* Kaona Motion 1.3.0") && kitMotionSrc.includes("select: { create: selectCreate, enhance: selectEnhance }"), "Kit 1.3.0 : version et KaonaMotion.select (1.1.0) conservé");
+    assert.ok(fs.readFileSync(path.join(kitDir, "kaona-sons.js"), "utf8").startsWith("/* Kaona Sons 1.1.0"), "KaonaSons 1.1.0 (les types de sons)");
     assert.ok(fs.readFileSync(path.join(root, ".gitattributes"), "utf8").includes("vendor/kaona-kit/** -text"), "Kit copié sans conversion des fins de ligne");
     const mainTsx = fs.readFileSync(path.join(root, "src", "main.tsx"), "utf8");
-    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.2.0/${f}`), `main.tsx charge ${f} 1.2.0`);
-    assert.ok(!/kaona-kit\/1\.[01]\.0/.test(mainTsx), "main.tsx ne charge plus les kits 1.0.0 / 1.1.0");
+    for (const f of kitFiles) assert.ok(mainTsx.includes(`vendor/kaona-kit/1.3.0/${f}`), `main.tsx charge ${f} 1.3.0`);
+    assert.ok(!/kaona-kit\/1\.[012]\.0/.test(mainTsx), "main.tsx ne charge plus les kits 1.0.0 à 1.2.0");
+    const order = ["kaona-sons.js", "kaona-motion.js", "kaona-sons-reglages.js"].map((f) => mainTsx.indexOf(`1.3.0/${f}`));
+    assert.ok(order[0] < order[1] && order[1] < order[2], "main.tsx : kaona-sons.js, kaona-motion.js puis kaona-sons-reglages.js");
 
     const compDir = path.join(root, "src", "components");
     for (const f of fs.readdirSync(compDir).filter((n) => n.endsWith(".tsx") && n !== "GlassSelect.tsx")) {
