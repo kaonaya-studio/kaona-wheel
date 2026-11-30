@@ -1,5 +1,7 @@
 /**
- * Typed bridge for Kaona Kit 1.2.0 (vendor/kaona-kit/1.2.0/, kaona-os HANDOFFS/27).
+ * Typed bridge for Kaona Kit 1.3.0 (vendor/kaona-kit/1.3.0/, kaona-studio HANDOFFS/27 and 35).
+ * 1.3.0: KaonaSons 1.1.0 filters every sound by its type (hover, click, toggles, notify,
+ * feedback, windows) inside jouer(); the app adds no filter of its own.
  * Never modifies the vendored kit files; exposes non-blocking wrappers for
  * KaonaSons and KaonaMotion with strict "0 ms" wheel guardrails.
  * Every 1.2.0 brick sets its final state at once (value, aria-*, callback);
@@ -32,7 +34,30 @@ export interface KaonaSonsApi {
   couper: (muted?: boolean) => boolean;
   etat: () => "aucun" | "running" | "suspended";
   ecouter: (root?: Document | Element) => () => void;
+  // ── 1.1.0 (kit 1.3.0): sound types ──
+  groupes?: () => Array<{ id: KaonaSoundGroup; sons: KaonaSoundId[]; coupe: boolean }>;
+  groupeCoupe?: (id: KaonaSoundGroup | string) => boolean;
+  couperGroupe?: (id: KaonaSoundGroup | string, coupe?: boolean) => boolean;
+  groupeDe?: (id: KaonaSoundId | string) => KaonaSoundGroup | null;
+  jouerBrut?: (id: KaonaSoundId | string, opts?: { volume?: number; pan?: number }) => boolean;
+  reglages?: (
+    host: Element,
+    opts: {
+      labels: {
+        title: string;
+        desc?: string;
+        types?: string;
+        groups?: Partial<Record<KaonaSoundGroup, string>>;
+      };
+      groupes?: KaonaSoundGroup[];
+      onChange?: (state: { coupe: boolean; groupes: string[] }) => void;
+    }
+  ) => { el: HTMLElement; refresh: () => void; destroy: () => void } | null;
 }
+
+/** The six sound types of the suite (kit 1.3.0, HANDOFFS/35 §2), in display order. */
+export type KaonaSoundGroup = "hover" | "click" | "toggles" | "notify" | "feedback" | "windows";
+export const KAONA_SOUND_GROUPS: KaonaSoundGroup[] = ["hover", "click", "toggles", "notify", "feedback", "windows"];
 
 export interface KaonaMotionApi {
   version?: string;

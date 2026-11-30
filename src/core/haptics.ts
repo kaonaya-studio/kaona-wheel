@@ -6,9 +6,11 @@ import {
 } from "./kaonaKit";
 
 /**
- * Kaona Wheel Sound Feedback Facade (backed by Kaona Kit 1.0.0 `KaonaSons`).
+ * Kaona Wheel Sound Feedback Facade (backed by Kaona Kit 1.3.0 `KaonaSons` 1.1.0).
  * Non-blocking: `KaonaSons.jouer()` never delays wheel actions or IPC dispatch.
- * Respects `localStorage['kaona:sons']` via `KaonaSons.couper()`.
+ * Respects `localStorage['kaona:sons']` via `KaonaSons.couper()`, and each sound type
+ * (`kaona:sons:off`): the kit filters inside `jouer()`, so `hover` (a sector passed under
+ * the pointer) follows "Hover", `click` follows "Clicks", and so on.
  */
 class WheelSoundEngine {
   private _enabled = true;
@@ -51,6 +53,12 @@ class WheelSoundEngine {
   public pushPastBloom(): void {
     if (!this.enabled) return;
     playKaonaSound("hover");
+  }
+
+  /** A panel of the wheel opens or closes (sub-wheel, search): "Windows" type, never the hover sound. */
+  public panel(open: boolean): void {
+    if (!this.enabled) return;
+    playKaonaSound(open ? "open" : "close");
   }
 
   public confirmFire(): void {
