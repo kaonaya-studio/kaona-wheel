@@ -20,6 +20,34 @@ function clipboardApi() {
 // (see capture-bridge.cjs). KAONA_CAPTURE_PORT still overrides the port.
 const { createCaptureBridgeClient } = require("./capture-bridge.cjs");
 const captureBridge = createCaptureBridgeClient({ portOverride: Number(process.env.KAONA_CAPTURE_PORT) || 0 });
+const fileOpenGuard = require("./file-open-guard.cjs");
+
+// Administrator mode: main.cjs injects its guard; it resolves true (and tells
+// the user) when this process is elevated, so nothing it would start runs as
+// Administrator. Fails closed if the guard itself fails.
+let launchGuard = async () => false;
+function setLaunchGuard(fn) {
+  launchGuard = typeof fn === "function" ? fn : async () => false;
+}
+async function launchRefusedWhenElevated() {
+  try {
+    return !!(await launchGuard());
+  } catch {
+    return true;
+  }
+}
+
+/** Folders recent-file slices may point into (see file-open-guard.cjs). */
+function getRecentFileRoots() {
+  const knownDirs = {};
+  const app = typeof electronMod === "object" && electronMod ? electronMod.app : null;
+  for (const key of ["pictures", "videos", "desktop", "downloads"]) {
+    try {
+      if (app && typeof app.getPath === "function") knownDirs[key] = app.getPath(key);
+    } catch {}
+  }
+  return fileOpenGuard.recentFileRoots({ knownDirs });
+}
 
 let cachedRecentCaptures = [];
 let lastRecentRefreshAt = 0;
@@ -165,6 +193,12 @@ async function triggerKaonaCapture(mode, helpers) {
     return { ok: true, via: "http_bridge", mode };
   }
 
+  // Bridge unavailable: what follows starts Kaona Capture (its program or its
+  // protocol handler), which an elevated Wheel would start as Administrator.
+  if (await launchRefusedWhenElevated()) {
+    return { ok: false, blocked: true, reason: "elevated", mode };
+  }
+
   // 2. Fallback: Spawn Kaona Capture binary with matching CLI flag
   const flagMap = {
     photo: "--capture",
@@ -204,12 +238,15 @@ function refreshRecentCapturesAsync() {
       const results = [];
       const seenPaths = new Set();
 
-      // 1. Query live Kaona Capture library first
+      // 1. Query live Kaona Capture library first. Its paths are only kept for
+      // a media file inside Capture's folders (file-open-guard.cjs).
+      const captureRoots = getRecentFileRoots().captures;
       const lib = await httpJsonRequest("GET", "/api/library?limit=6", null, 280);
       if (lib && Array.isArray(lib.items)) {
-        for (const it of lib.items) {
-          const fp = it.filePath || it.path;
-          if (fp && fs.existsSync(fp) && !seenPaths.has(fp)) {
+        for (const it of lib.items.slice(0, 12)) {
+          if (!it || typeof it !== "object") continue;
+          const fp = fileOpenGuard.vetCaptureLibraryPath(it.filePath || it.path, captureRoots);
+          if (fp && !seenPaths.has(fp)) {
             seenPaths.add(fp);
             results.push({
               path: fp,
@@ -1364,18 +1401,35 @@ async function executeSelectionAction(action, helpers) {
   const isRemoteNoteOp =
     op === "remote_note_1" || op === "remote_note_2" || String(op).startsWith("roadmap_note_");
 
-  if (op === "copy_recent_file" && action.filePath && fs.existsSync(action.filePath)) {
-    const ext = path.extname(action.filePath).toLowerCase();
-    if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
-      const img = nativeImage.createFromPath(action.filePath);
+  if (op === "copy_recent_file") {
+    // The path may come from the window: checked again here, before any disk
+    // access (no network path, only the recent-captures and downloads folders).
+    const fileShell = helpers.shell || shell;
+    const roots = Array.isArray(helpers.recentFileRoots)
+      ? helpers.recentFileRoots
+      : (() => {
+          const r = getRecentFileRoots();
+          return [...r.captures, ...r.downloads];
+        })();
+    const realPath = fileOpenGuard.resolveAllowedFile(action.filePath, roots);
+    if (!realPath) return { ok: false, error: "file_not_allowed" };
+    const plan = fileOpenGuard.planRecentFileClick(realPath);
+    if (plan === "copy_image") {
+      const img = nativeImage.createFromPath(realPath);
       if (img && !img.isEmpty()) {
         await clipboardApi().writeImage(img);
         sendToDaemon({ cmd: "paste_to_target", hwnd: (lastForeground && lastForeground.hwnd) || 0 });
         return { ok: true };
       }
     }
-    await shell.openPath(action.filePath);
-    return { ok: true };
+    if (plan === "copy_image" || plan === "open") {
+      if (await launchRefusedWhenElevated()) return { ok: false, blocked: true, reason: "elevated" };
+      await fileShell.openPath(realPath);
+      return { ok: true };
+    }
+    // Programs, scripts, shortcuts, archives...: shown in their folder, never run.
+    fileShell.showItemInFolder(realPath);
+    return { ok: true, revealed: true };
   }
 
   let txt = typeof action.rawText === "string" && action.rawText.trim() ? action.rawText.trim() : "";
@@ -1603,6 +1657,7 @@ function executeJogStep(kind, dir, sendToDaemon) {
 
 module.exports = {
   setExtraCapturePaths,
+  setLaunchGuard,
   resolveDeepLTargetLang,
   triggerKaonaCapture,
   refreshRecentCapturesAsync,

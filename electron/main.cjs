@@ -30,7 +30,7 @@ const { createClipboardApi } = require("./clipboard-async.cjs");
 const { createClipboardStore, dropExpiredClipboardItems } = require("./clipboard-manager.cjs");
 const { watchInstallerQuitRequest } = require("./installer-quit.cjs");
 const { killProcess: killProcessByPid } = require("./kill-process.cjs");
-const { createLanShareService } = require("./lan-share.cjs");
+const { createLanShareService, pickLanIpv4 } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
 const { createAppPageMatcher, installNavigationGuards, installIpcSenderGuard } = require("./window-security.cjs");
@@ -44,6 +44,7 @@ const { registerShelfIpc } = require("./ipc/shelf-ipc.cjs");
 const { registerConfigIpc } = require("./ipc/config-ipc.cjs");
 const { registerSystemIpc } = require("./ipc/system-ipc.cjs");
 const { isTrustedUpdateDownloadUrl } = require("./update-signature.cjs");
+const { createLaunchGuard, verifyDaemonIntegrity, NATIVE_INTEGRITY_FILE } = require("./elevation-guard.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -55,6 +56,7 @@ const { inspectLogiOptionsAndKaonaSpeech } = require("./logi-importer.cjs");
 const { createKaonaCloudSync } = require("./kaona-sync.cjs");
 const {
   setExtraCapturePaths,
+  setLaunchGuard,
   resolveDeepLTargetLang,
   triggerKaonaCapture,
   refreshRecentCapturesAsync,
@@ -366,6 +368,17 @@ function isProcessElevated() {
   }
   return processElevatedPromise;
 }
+
+// One guard for every function that starts a program or opens a file with its
+// default program (launchTarget, Kaona apps, Kaona Capture, Kaona Player, git,
+// files dropped on the wheel, recent files): refused while elevated.
+const launchGuard = createLaunchGuard({
+  isElevated: () => isProcessElevated(),
+  notify: (label) => broadcast("toast:notify", { label, icon: "Shield" }),
+  msgLocale: (fr, en) => msgLocale(fr, en),
+});
+const refuseLaunchWhenElevated = launchGuard.refuseLaunchWhenElevated;
+setLaunchGuard(refuseLaunchWhenElevated);
 
 function maybeWarnUipiBlockedInput() {
   if (
@@ -1071,11 +1084,14 @@ function syncDaemonConfig() {
   });
 }
 
+let daemonStartInFlight = false;
+
 function startNativeDaemon() {
   if (isQuitting) return;
   if (hookProc && !hookProc.killed && hookProc.exitCode === null) {
     return;
   }
+  if (daemonStartInFlight) return;
 
   const daemonSpec = resolveNativeDaemonCommand();
   if (!daemonSpec) {
@@ -1089,6 +1105,42 @@ function startNativeDaemon() {
     return;
   }
 
+  if (process.platform !== "win32") {
+    spawnNativeDaemon(daemonSpec);
+    return;
+  }
+
+  // Elevated: the daemon would run as Administrator, from a folder the standard
+  // account can write to. It must match the SHA-256 recorded in app.asar at build.
+  daemonStartInFlight = true;
+  isProcessElevated()
+    .catch(() => true)
+    .then((elevated) => {
+      daemonStartInFlight = false;
+      if (isQuitting || (hookProc && !hookProc.killed && hookProc.exitCode === null)) return;
+      const integrity = verifyDaemonIntegrity({
+        exePath: daemonSpec.bin,
+        manifestPath: path.join(__dirname, NATIVE_INTEGRITY_FILE),
+        elevated,
+        packaged: app.isPackaged,
+      });
+      if (!integrity.ok) {
+        // No retry loop: the file will not fix itself. Restarting Wheel normally works.
+        console.error("[Kaona Wheel] wheel-hook.exe not started in Administrator mode:", integrity.reason);
+        broadcast("toast:notify", {
+          label: msgLocale(
+            "Mode Administrateur : le module natif a été modifié, il n'est pas lancé. Réinstallez Kaona Wheel ou relancez-le normalement.",
+            "Administrator mode: the native module was modified and is not started. Reinstall Kaona Wheel or restart it normally."
+          ),
+          icon: "Shield",
+        });
+        return;
+      }
+      spawnNativeDaemon(daemonSpec);
+    });
+}
+
+function spawnNativeDaemon(daemonSpec) {
   try {
     hookStdoutBuffer = "";
     daemonReady = false;
@@ -2743,14 +2795,7 @@ async function launchTarget(action) {
 
     // Elevated (Administrator mode): everything this process starts would run
     // as Administrator too. Only folders and web links stay allowed.
-    if (!["folder", "special_folder", "url"].includes(kind) && (await isProcessElevated())) {
-      broadcast("toast:notify", {
-        label: msgLocale(
-          "Mode Administrateur : les commandes et programmes ne sont pas lancés. Relancez Kaona Wheel normalement pour les utiliser.",
-          "Administrator mode: commands and programs are not launched. Restart Kaona Wheel normally to use them."
-        ),
-        icon: "Shield",
-      });
+    if (!["folder", "special_folder", "url"].includes(kind) && (await refuseLaunchWhenElevated())) {
       return { ok: false, blocked: true, reason: "elevated" };
     }
 
@@ -3381,6 +3426,9 @@ function getKaonaEcosystemCatalog() {
 }
 
 async function launchKaonaEcosystemApp(appId) {
+  // Kaona apps run from %LOCALAPPDATA%\Programs (or a path from
+  // private-integrations.json): never started by an elevated Wheel.
+  if (await refuseLaunchWhenElevated()) return { ok: false, blocked: true, reason: "elevated" };
   if (appId === "kaona-video-veille-lg") {
     const catalog = getKaonaEcosystemCatalog();
     const vid = catalog.find((c) => c.id === "kaona-video");
@@ -3562,6 +3610,8 @@ async function executeDesktopScene(sceneId) {
 
 async function executeFileQuickAction(operation) {
   if (operation === "url_open_kaona_video") {
+    // Starts Kaona Player (or its fallback): refused as a whole while elevated.
+    if (await refuseLaunchWhenElevated()) return { ok: false, blocked: true, reason: "elevated" };
     const rawUrl = await probeSelectedTextPreservingClipboard();
     const catalog = getKaonaEcosystemCatalog();
     const vid = catalog.find((c) => c.id === "kaona-video");
@@ -3579,6 +3629,8 @@ async function executeFileQuickAction(operation) {
   }
 
   if (operation === "git_copy_status") {
+    // "git" is looked up in PATH, which the standard account controls.
+    if (await refuseLaunchWhenElevated()) return { ok: false, blocked: true, reason: "elevated" };
     try {
       const cwdCandidates = [
         liveState.lastForeground.exePath ? path.dirname(liveState.lastForeground.exePath) : "",
@@ -3792,6 +3844,8 @@ async function executeDropFileAction(action) {
       return { ok: true };
 
     case "open_kaona_app": {
+      // Starts a Kaona app, or the dropped file's default program.
+      if (await refuseLaunchWhenElevated()) return { ok: false, blocked: true, reason: "elevated" };
       const targetKey = action.targetAppId ? `kaona-${action.targetAppId}` : "kaona-darkroom";
       const catalog = getKaonaEcosystemCatalog();
       const entry = catalog.find(
@@ -5774,16 +5828,10 @@ function toggleKeepAwakeState(explicit) {
   return liveState.keepAwake;
 }
 
+// The LAN address, not a VPN (Tailscale) or virtual adapter one: lan-share.cjs.
 function getLocalLanIp() {
   try {
-    const nets = os.networkInterfaces();
-    for (const name of Object.keys(nets)) {
-      for (const net of nets[name] || []) {
-        if (net.family === "IPv4" && !net.internal && !net.address.startsWith("169.254.")) {
-          return net.address;
-        }
-      }
-    }
+    return pickLanIpv4(os.networkInterfaces());
   } catch {}
   return "127.0.0.1";
 }

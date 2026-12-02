@@ -106,6 +106,17 @@ function stampExeWithIcon(exePath, version, origFilename = "Kaona Wheel.exe") {
   );
 }
 
+/** Writes electron/native-integrity.json ({ "wheel-hook.exe": "<sha256>" }) into the staged app. */
+export function writeNativeIntegrity(stageElectronDir, hookExePath) {
+  const sha256 = crypto.createHash("sha256").update(fs.readFileSync(hookExePath)).digest("hex");
+  fs.writeFileSync(
+    path.join(stageElectronDir, "native-integrity.json"),
+    JSON.stringify({ "wheel-hook.exe": sha256 }, null, 2) + "\n",
+    "utf8"
+  );
+  return sha256;
+}
+
 /**
  * Builds the ready-to-run Windows app folder (Electron runtime renamed to
  * Kaona Wheel.exe, resources/app.asar + app.asar.unpacked, icon and version
@@ -195,6 +206,11 @@ export async function stageWindowsApp(appDir = unpackedDir, { forStore = false }
     stampExeWithIcon(stageHookExe, pkg.version, "wheel-hook.exe");
     if (!forStore) stampExeWithIcon(path.join(root, "native", "wheel-hook.exe"), pkg.version, "wheel-hook.exe");
   } catch {}
+
+  // SHA-256 of the daemon as shipped (after rcedit), written inside app.asar
+  // (electron/ is packed, native/ is not): an elevated Wheel refuses to start a
+  // wheel-hook.exe that no longer matches (electron/elevation-guard.cjs).
+  writeNativeIntegrity(path.join(asarStageDir, "electron"), stageHookExe);
 
   // Pack resources/app.asar + resources/app.asar.unpacked (native/ & build/)
   packAsar({
