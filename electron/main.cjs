@@ -119,6 +119,8 @@ let isQuitting = false;
 let hookProc = null;
 let daemonReady = false;
 let hookStdoutBuffer = "";
+// True while the elevation check that precedes a daemon start is pending.
+let daemonStartInFlight = false;
 let pendingRequests = new Map();
 let daemonWatchdogTimer = null;
 
@@ -1083,8 +1085,6 @@ function syncDaemonConfig() {
     secondaryWin: !!st.win,
   });
 }
-
-let daemonStartInFlight = false;
 
 function startNativeDaemon() {
   if (isQuitting) return;
