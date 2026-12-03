@@ -55,7 +55,8 @@ node "$ROOT/scripts/pack-asar.mjs" "$APP_STAGE" "$INSTALL_DIR/resources/app.asar
 rm -rf "$APP_STAGE"
 
 # Electron fuses (no Node.js mode, app.asar only). Electron has no asar
-# integrity check on Linux: see scripts/apply-fuses.mjs.
+# integrity check on Linux (macOS and Windows only): see scripts/apply-fuses.mjs.
+# app.asar is protected by its root-owned install folder instead.
 node "$ROOT/scripts/apply-fuses.mjs" linux "$INSTALL_DIR/kaona-wheel-bin"
 
 # Launcher wrapper /usr/bin/kaona-wheel

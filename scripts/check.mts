@@ -1978,7 +1978,7 @@ async function main() {
       "MSIX : bouton « Vérifier les mises à jour » masqué"
     );
     assert.ok(dashSrc.includes("{!isStoreBuild && appInfo?.upToDate === false && appInfo.downloadUrl && ("), "MSIX : bouton « Installer » masqué");
-    logPass("Microsoft Store (MSIX) : 0 requête de mise à jour (IPC appelé directement compris), « Mis à jour par le Microsoft Store » en 15 langues, manifeste runFullTrust sans tâche de démarrage, données dans userData");
+    logPass("Microsoft Store (MSIX) : 0 requête de mise à jour (IPC appelé directement compris), « Mis à jour par le Microsoft Store » en 15 langues, manifeste runFullTrust avec une seule tâche de démarrage, désactivée par défaut, données dans userData");
   }
 
   // 4i. Window and IPC lock-down (electron/window-security.cjs, window-options.cjs)
