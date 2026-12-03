@@ -824,9 +824,13 @@ func macKeyCode(for name: String) -> CGKeyCode? {
         "F16": 106, "F17": 64, "F18": 79, "F19": 80, "F20": 90,
         "LEFT": 123, "ARROWLEFT": 123, "RIGHT": 124, "ARROWRIGHT": 124,
         "DOWN": 125, "ARROWDOWN": 125, "UP": 126, "ARROWUP": 126,
-        "PLUS": 24, "MINUS": 27
+        "PLUS": 24, "MINUS": 27, "'": 39
     ]
-    return map[name.uppercased()]
+    let upper = name.uppercased()
+    if let code = map[upper] { return code }
+    // A captured key without a name is saved as "Key<code>" (see macKeyName).
+    if upper.hasPrefix("KEY"), let code = UInt16(upper.dropFirst(3)) { return CGKeyCode(code) }
+    return nil
 }
 
 func sendMacChord(_ keys: [String]) {
@@ -1072,7 +1076,8 @@ func macKeyName(for kc: Int64) -> String {
         0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V",
         11: "B", 12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 31: "O", 32: "U",
         34: "I", 35: "P", 37: "L", 38: "J", 40: "K", 45: "N", 46: "M",
-        18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0"
+        18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0",
+        24: "=", 27: "-", 30: "]", 33: "[", 39: "'", 41: ";", 42: "\\", 43: ",", 44: "/", 47: "."
     ]
     return reverseKeyMap[kc] ?? "Key\(kc)"
 }

@@ -2896,33 +2896,6 @@ export const RadialOverlayWindow: React.FC = () => {
               );
             })()}
 
-          {/* s9·b5: Translucent Glass Pill Following Pointer / Active Sector */}
-          {!wheelEditMode && hit && hit.zone !== "hub" && hit.sliceIndex >= 0 && (() => {
-            const pillR = hit.activeRing === 2 && hasRing2 ? (radii.ring2Inner + radii.ring2Outer) * 0.5 : (radii.ring1Inner + radii.ring1Outer) * 0.5;
-            const pillCount = hit.activeRing === 2 && hasRing2 ? effRings.ring2.length : effRings.ring1.length;
-            const pillAngle = sliceCenterAngleDeg(hit.sliceIndex, Math.max(1, pillCount));
-            const pillPt = polarToCartesian(svgHalf, svgHalf, pillR, pillAngle);
-            return (
-              <g
-                data-kaona-gesture="s9-b5"
-                className="k-wheel-follow-pill"
-                style={{ transform: `translate3d(${pillPt.x}px, ${pillPt.y}px, 0)` }}
-              >
-                <rect
-                  x={-34 * scale}
-                  y={-20 * scale}
-                  width={68 * scale}
-                  height={40 * scale}
-                  rx={12 * scale}
-                  fill="var(--k-wheel-slice-hover)"
-                  stroke="var(--k-accent)"
-                  strokeOpacity={0.35}
-                  strokeWidth={1}
-                />
-              </g>
-            );
-          })()}
-
           {/* Direction Pointer Ray from Hub Edge to Cursor */}
           {!wheelEditMode && hit && hit.zone !== "hub" && (
             <line

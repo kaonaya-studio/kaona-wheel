@@ -35,6 +35,7 @@ const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
 const { createAppPageMatcher, installNavigationGuards, installIpcSenderGuard } = require("./window-security.cjs");
 const windowOptions = require("./window-options.cjs");
+const { createFallbackShortcuts } = require("./fallback-shortcuts.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
 const { registerAudioIpc } = require("./ipc/audio-ipc.cjs");
 const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
@@ -1057,6 +1058,8 @@ function resolveEffectiveMouseButtonAction(fgInfo, buttonName) {
 function syncDaemonConfig() {
   if (!currentConfig) return;
   const s = currentConfig.settings;
+  // No native daemon: the shortcuts registered by Electron follow the new triggers.
+  if (fallbackShortcutsActive) fallbackShortcuts.apply(s);
   const t = s.trigger || {};
   const st = s.secondaryTrigger || {};
   sendToDaemon({
@@ -1231,6 +1234,9 @@ function handleDaemonEvent(msg) {
   switch (msg.ev) {
     case "ready":
       daemonReady = true;
+      // The daemon handles the triggers: free anything Electron had registered.
+      fallbackShortcutsActive = false;
+      fallbackShortcuts.release();
       if (typeof msg.isAdmin === "boolean") {
         liveState.isAdmin = msg.isAdmin;
       }
@@ -1675,13 +1681,20 @@ function handleDaemonEvent(msg) {
   }
 }
 
+// Used only when there is no native hook daemon: see fallback-shortcuts.cjs.
+let fallbackShortcutsActive = false;
+const fallbackShortcuts = createFallbackShortcuts({
+  globalShortcut,
+  onTrigger: () => {
+    const dip = screen.getCursorScreenPoint();
+    openOverlayAtDipPoint(dip.x, dip.y, performance.now(), true);
+  },
+});
+
 function setupMacOsFallbackShortcuts() {
-  try {
-    globalShortcut.register("Alt+Space", () => {
-      const dip = screen.getCursorScreenPoint();
-      openOverlayAtDipPoint(dip.x, dip.y, performance.now(), true);
-    });
-  } catch {}
+  if (!currentConfig) return;
+  fallbackShortcutsActive = true;
+  fallbackShortcuts.apply(currentConfig.settings);
 }
 
 // ─── Overlay Positioning & State Transitions ─────────────────────────────────

@@ -312,6 +312,14 @@ html .kselect.k-glass-select .kselect__btn {
   background: var(--k-line-strong);
   border-radius: 999px;
 }
+/* macOS: the thumb shows only while its area scrolls (src/core/smartScrollbars.ts).
+   No scrollbar-color / scrollbar-width here: they would switch these rules off. */
+html[data-platform="darwin"] ::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+html[data-platform="darwin"] .is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--k-line-strong);
+}
 
 .app-drag-region {
   -webkit-app-region: drag;
@@ -664,7 +672,7 @@ html[dir="rtl"] .k-winbtns {
   font-size: 10.5px;
 }
 
-/* ─── Kaona Kit 1.0.0 Gestures for Kaona Wheel (s2·d1, s9·b5, s13·w1, s7·d4) ─── */
+/* ─── Kaona Kit 1.0.0 Gestures for Kaona Wheel (s2·d1, s13·w1, s7·d4) ─── */
 
 /* s2·d1: Wheel born under pointer — 0 ms guard: visible immediately at opacity 1, fast scale bloom */
 @keyframes k-wheel-bloom {
@@ -681,12 +689,6 @@ html[dir="rtl"] .k-winbtns {
 .animate-wheel-bloom {
   transform-origin: center;
   animation: k-wheel-bloom 115ms cubic-bezier(0.22, 0.8, 0.22, 1) both;
-}
-
-/* s9·b5: Translucent glass pill following pointer / active sector */
-.k-wheel-follow-pill {
-  transition: transform 110ms cubic-bezier(0.22, 0.8, 0.22, 1), opacity 95ms ease;
-  pointer-events: none;
 }
 
 /* s13·w1: KaonaMotion.flash() support on SVG wheel sectors (non-blocking 0 ms) */
@@ -737,9 +739,6 @@ g.kaona-flash.kaona-flash-off > rect {
   .k-key-hud {
     animation: none !important;
   }
-  .k-wheel-follow-pill {
-    transition: none !important;
-  }
 }
 
 html.kaona-calm .animate-wheel-bloom,
@@ -749,12 +748,6 @@ html.kaona-calm .k-key-hud,
 html.kaona-lite .k-key-hud,
 html[data-perf="low"] .k-key-hud {
   animation: none !important;
-}
-
-html.kaona-calm .k-wheel-follow-pill,
-html.kaona-lite .k-wheel-follow-pill,
-html[data-perf="low"] .k-wheel-follow-pill {
-  transition: none !important;
 }
 
 html.kaona-lite .k-key-hud,

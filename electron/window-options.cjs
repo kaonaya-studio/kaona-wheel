@@ -49,6 +49,8 @@ function overlayWindowOptions(bounds, preloadPath) {
     closable: false,
     hasShadow: false,
     skipTaskbar: true,
+    // macOS: no ghost window of the overlay in Mission Control / Exposé.
+    hiddenInMissionControl: true,
     focusable: false,
     alwaysOnTop: true,
     show: false,
@@ -58,16 +60,14 @@ function overlayWindowOptions(bounds, preloadPath) {
   };
 }
 
-/** Studio (settings) window: native traffic lights on macOS, frameless elsewhere. */
-function studioWindowOptions({ platform = process.platform, iconPath, preloadPath }) {
+/** Studio (settings) window: frameless everywhere, the app draws its own window buttons. */
+function studioWindowOptions({ iconPath, preloadPath }) {
   return {
     width: 1300,
     height: 840,
     minWidth: 1060,
     minHeight: 680,
-    ...(platform === "darwin"
-      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
-      : { frame: false }),
+    frame: false,
     minimizable: true,
     maximizable: true,
     backgroundColor: "#0b0c10",
