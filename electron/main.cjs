@@ -41,7 +41,8 @@ const {
   denyWebPermissions,
 } = require("./window-security.cjs");
 const windowOptions = require("./window-options.cjs");
-const { createFallbackShortcuts } = require("./fallback-shortcuts.cjs");
+const { createFallbackShortcuts, wantedAccelerators, UNIVERSAL_ACCELERATOR } = require("./fallback-shortcuts.cjs");
+const { createHookDeferral } = require("./hook-deferral.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
 const { registerAudioIpc } = require("./ipc/audio-ipc.cjs");
 const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
@@ -65,7 +66,7 @@ const KAONA_OS_ORIGIN = "https://os.lucasmoreau.fr";
 const KAONA_BUG_REPORT_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/bug-report";
 const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
 const KAONA_UPDATER_CHECK_ENDPOINT = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check";
-const { inspectLogiOptionsAndKaonaSpeech } = require("./logi-importer.cjs");
+const { inspectLogiOptionsAndKaonaSpeech, KAONA_SPEECH_SHORTCUTS_SQL } = require("./logi-importer.cjs");
 const { createKaonaCloudSync } = require("./kaona-sync.cjs");
 const {
   setExtraCapturePaths,
@@ -132,6 +133,8 @@ let tray = null;
 let isQuitting = false;
 let hookProc = null;
 let daemonReady = false;
+// Set in app.whenReady once the configuration is loaded (see hook-deferral.cjs).
+let hookDeferral = null;
 let hookStdoutBuffer = "";
 // True while the elevation check that precedes a daemon start is pending.
 let daemonStartInFlight = false;
@@ -969,12 +972,10 @@ function sendToDaemon(cmdObj) {
 }
 
 // The daemons can read any SQLite file: only these fixed, read-only queries
-// (the Logi Options+ and Kaona Speech imports the user starts) are ever sent to
-// them. No query may read another app's Kaona ID session.
-const ALLOWED_SQLITE_QUERIES = new Set([
-  "SELECT key, value FROM settings",
-  "SELECT file FROM data LIMIT 1",
-]);
+// (the Logi Options+ and Kaona Speech reads the Studio asks for) are ever sent
+// to them. No query may read another app's Kaona ID session, and Kaona Speech
+// is asked for its eight shortcut keys only.
+const ALLOWED_SQLITE_QUERIES = new Set([KAONA_SPEECH_SHORTCUTS_SQL, "SELECT file FROM data LIMIT 1"]);
 
 function requestFromDaemon(cmdObj, timeoutMs = 900) {
   if (cmdObj && cmdObj.cmd === "read_sqlite_query" && !ALLOWED_SQLITE_QUERIES.has(String(cmdObj.sql || ""))) {
@@ -1073,6 +1074,8 @@ function resolveEffectiveMouseButtonAction(fgInfo, buttonName) {
 function syncDaemonConfig() {
   if (!currentConfig) return;
   const s = currentConfig.settings;
+  // Welcome screen done, or a mouse trigger chosen: the daemon is needed now.
+  if (hookDeferral && hookDeferral.update(s)) startNativeDaemon();
   // No native daemon: the shortcuts registered by Electron follow the new triggers.
   if (fallbackShortcutsActive) fallbackShortcuts.apply(s);
   const t = s.trigger || {};
@@ -1110,6 +1113,12 @@ function startNativeDaemon() {
     return;
   }
   if (daemonStartInFlight || daemonRefusal.isFinal()) return;
+  // First run: no global hook before the user does something (hook-deferral.cjs).
+  // The watchdog, the restarts and second-instance all come through here.
+  if (hookDeferral && hookDeferral.isDeferred()) {
+    enableFallbackShortcuts();
+    return;
+  }
 
   const daemonSpec = resolveNativeDaemonCommand();
   if (!daemonSpec) {
@@ -1119,7 +1128,7 @@ function startNativeDaemon() {
       }, 1500);
       return;
     }
-    setupMacOsFallbackShortcuts();
+    enableFallbackShortcuts();
     return;
   }
 
@@ -1278,13 +1287,8 @@ function handleDaemonEvent(msg) {
       sendToDaemon({ cmd: "get_media" });
       refreshRecentCapturesAsync();
       refreshRecentDownloadsAsync();
-      // Delay passive Logi Options+ inspection by 2.5s so LogiOptionsPlus agent finishes
-      // switching foreground app profiles before we read settings.db with FileShare.ReadWrite
-      setTimeout(() => {
-        if (!isQuitting) {
-          safeInspectLogi(false).catch(() => {});
-        }
-      }, 2500);
+      // Logi Options+ and Kaona Speech databases are read only when the Studio
+      // asks (logi:inspect, logi:applySync), never on their own at daemon start.
       break;
 
     case "trigger_down": {
@@ -1716,13 +1720,57 @@ const fallbackShortcuts = createFallbackShortcuts({
   onTrigger: () => {
     const dip = screen.getCursorScreenPoint();
     openOverlayAtDipPoint(dip.x, dip.y, performance.now(), true);
+    // First press of a first run: the daemon takes over from now on.
+    releaseNativeHook();
   },
 });
 
-function setupMacOsFallbackShortcuts() {
+function enableFallbackShortcuts() {
   if (!currentConfig) return;
   fallbackShortcutsActive = true;
-  fallbackShortcuts.apply(currentConfig.settings);
+  const registered = fallbackShortcuts.apply(currentConfig.settings);
+  // Deferred daemon but the user's shortcut is taken by another app (Alt+Space:
+  // PowerToys Run, Gemini…): the daemon's hook goes first, so start it now
+  // rather than leave the wheel reachable through F14 only.
+  const missing = wantedAccelerators(currentConfig.settings).filter(
+    (acc) => acc !== UNIVERSAL_ACCELERATOR && !registered.includes(acc)
+  );
+  if (missing.length > 0 && hookDeferral && hookDeferral.isDeferred()) {
+    setImmediate(releaseNativeHook);
+  }
+}
+
+/** Ends the first-run deferral and starts the daemon (no-op afterwards). */
+function releaseNativeHook() {
+  if (hookDeferral && hookDeferral.release()) startNativeDaemon();
+}
+
+/** Resolves true once the daemon answers, false after timeoutMs. */
+function waitForDaemonReady(timeoutMs = 3000) {
+  if (daemonReady) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (daemonReady || isQuitting || Date.now() - startedAt >= timeoutMs) {
+        clearInterval(timer);
+        resolve(daemonReady);
+      }
+    }, 50);
+  });
+}
+
+/**
+ * For commands the user starts from the Studio (trigger capture, macro
+ * recording, F14 Logi binding): ends a first-run deferral, then sends once the
+ * daemon is ready instead of losing the command.
+ */
+function sendToDaemonForUser(cmdObj) {
+  if (daemonReady) return sendToDaemon(cmdObj);
+  releaseNativeHook();
+  waitForDaemonReady().then((ready) => {
+    if (ready) sendToDaemon(cmdObj);
+  });
+  return true;
 }
 
 // ─── Overlay Positioning & State Transitions ─────────────────────────────────
@@ -5217,7 +5265,14 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  ipcMain.handle("wheel:executeAction", (_e, action, context) => executeWheelAction(action, context));
+  ipcMain.handle("wheel:executeAction", async (_e, action, context) => {
+    // An action tried from the Studio during a first run: start the daemon first.
+    if (hookDeferral && hookDeferral.isDeferred()) {
+      releaseNativeHook();
+      await waitForDaemonReady();
+    }
+    return executeWheelAction(action, context);
+  });
 
   ipcMain.on("wheel:jogStep", (_e, payload) => {
     if (!payload) return;
@@ -5289,11 +5344,18 @@ function registerIpcHandlers() {
   ipcMain.handle("color:pick", (_e, format, coords) => performColorPick(format, coords));
 
   macroIpc = registerMacroIpc(ipcMain, {
-    sendToDaemon,
+    // Every command here comes from the user: ends a first-run deferral.
+    sendToDaemon: sendToDaemonForUser,
     broadcast,
     msgLocale: (fr, en) => msgLocale(fr, en),
     ensureMacroApproved: (macro) => ensureSensitiveApproved(configGuard.describeMacro(macro)),
-    runMacro: (macro) => runMacroNative(macro),
+    runMacro: async (macro) => {
+      if (hookDeferral && hookDeferral.isDeferred()) {
+        releaseNativeHook();
+        await waitForDaemonReady();
+      }
+      return runMacroNative(macro);
+    },
     abortJsMacro: () => {
       jsMacroAbort = true;
     },
@@ -5307,7 +5369,7 @@ function registerIpcHandlers() {
   ipcMain.handle("logi:emitBindKey", (_e, payload) => {
     const key = (payload && payload.key) || "F14";
     const seconds = (payload && payload.seconds) || 3;
-    sendToDaemon({ cmd: "emit_bind_key", key, seconds });
+    sendToDaemonForUser({ cmd: "emit_bind_key", key, seconds });
     return { ok: true, key, seconds };
   });
 
@@ -5544,6 +5606,7 @@ function registerIpcHandlers() {
     },
     isDaemonReady: () => daemonReady,
     startDaemon: async () => {
+      releaseNativeHook();
       startNativeDaemon();
       await sleepMs(350);
     },
@@ -6511,6 +6574,7 @@ app.whenReady().then(() => {
   if (app.isPackaged) watchInstallerQuitRequest({ dataDir: getDataDir(), onQuit: () => app.quit() });
   loadPrivateIntegrations();
   currentConfig = loadConfig();
+  hookDeferral = createHookDeferral({ settings: currentConfig.settings, platform: process.platform });
 
   kaonaCloudSync = createKaonaCloudSync({
     app,

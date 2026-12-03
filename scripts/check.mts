@@ -2175,28 +2175,169 @@ async function main() {
     });
     const cfg = { trigger: { kind: "key", key: "Space", alt: true }, secondaryTrigger: { enabled: false, kind: "key", key: "F14" } };
     shortcuts.apply(cfg);
-    assert.deepEqual([...live], ["Alt+Space"]);
+    assert.deepEqual([...live], ["Alt+Space", "F14"], "Alt+Space par défaut, et F14 seul comme dans les trois démons");
     shortcuts.apply({ ...cfg });
-    assert.equal(registrations, 1, "Raccourci inchangé : pas de réenregistrement");
+    assert.equal(registrations, 2, "Raccourci inchangé : pas de réenregistrement");
     shortcuts.apply({ ...cfg, trigger: { kind: "key", key: "K", ctrl: true, alt: true } });
-    assert.deepEqual([...live], ["Control+Alt+K"], "L'ancien raccourci est libéré, le nouveau actif");
+    assert.deepEqual([...live], ["Control+Alt+K", "F14"], "L'ancien raccourci est libéré, le nouveau actif");
     shortcuts.apply({ ...cfg, secondaryTrigger: { enabled: true, kind: "key", key: "F9" } });
-    assert.deepEqual([...live].sort(), ["Alt+Space", "F9"]);
+    assert.deepEqual([...live].sort(), ["Alt+Space", "F14", "F9"]);
     shortcuts.apply({ ...cfg, paused: true });
     assert.equal(live.size, 0, "Pause : aucun raccourci retenu");
     const mouse = { kind: "mouse", mouseButton: "Mouse5" };
     shortcuts.apply({ ...cfg, trigger: mouse });
-    assert.deepEqual([...live], ["Alt+Space"], "Déclencheur à la souris sans démon : Alt+Space reste actif");
+    assert.deepEqual([...live], ["Alt+Space", "F14"], "Déclencheur à la souris sans démon : Alt+Space reste actif");
     shortcuts.apply({ trigger: mouse, secondaryTrigger: { enabled: true, kind: "key", key: "F9" } });
-    assert.deepEqual([...live], ["F9"], "Un second déclencheur au clavier suffit : pas de repli");
+    assert.deepEqual([...live], ["F9", "F14"], "Un second déclencheur au clavier suffit : pas de repli");
     shortcuts.apply({ ...cfg, trigger: { kind: "key", key: "Key10" } });
-    assert.deepEqual([...live], ["Alt+Space"], "Touche inconnue d'Electron : Alt+Space");
+    assert.deepEqual([...live], ["Alt+Space", "F14"], "Touche inconnue d'Electron : Alt+Space");
     shortcuts.apply({ ...cfg, trigger: mouse, paused: true });
     assert.equal(live.size, 0, "Pause : pas de repli non plus");
     shortcuts.apply(cfg);
     shortcuts.release();
     assert.equal(live.size, 0);
     logPass("Raccourcis de repli (electron/fallback-shortcuts.cjs) : appliqués à chaud, ancien libéré");
+  }
+
+  // 4i-ter. Rattrapage 03/12: default shortcut, no hook before a user action on a
+  // first run (HANDOFFS/19 R3, HANDOFFS/25), build parity, small P2 of the 02/12 audit.
+  {
+    const req = createRequire(import.meta.url);
+    const { needsNativeHook, createHookDeferral } = req("../electron/hook-deferral.cjs");
+    const { wantedAccelerators } = req("../electron/fallback-shortcuts.cjs");
+    const ds = req("../electron/default-config.cjs").DEFAULT_CONFIG.settings;
+
+    // 1. Default shortcut: Alt+Space on every keyboard, F14 still recognized everywhere.
+    assert.deepEqual(
+      { kind: ds.trigger.kind, key: ds.trigger.key, vk: ds.trigger.vk, alt: ds.trigger.alt, ctrl: ds.trigger.ctrl, win: ds.trigger.win, label: ds.trigger.label },
+      { kind: "key", key: "Space", vk: 32, alt: true, ctrl: false, win: false, label: "Alt + Space" },
+      "1re installation : Alt + Espace comme raccourci principal"
+    );
+    assert.equal(ds.secondaryTrigger.enabled, false, "Pas de second déclencheur à configurer");
+    assert.equal(ds.onboardingCompleted, false);
+    assert.deepEqual(wantedAccelerators(ds), ["Alt+Space", "F14"], "Sans démon : Alt+Space et F14");
+    assert.ok(hookCsSrc.includes("bool isUniversalThumbF14 = (vk == 0x7D);"), "Windows : F14 seul ouvre la roue");
+    assert.ok(fs.readFileSync(path.join(root, "native", "wheel-hook-macos.swift"), "utf8").includes("let isUniversalF14 = (kc == 107)"), "macOS : F14 seul ouvre la roue");
+    assert.ok(fs.readFileSync(path.join(root, "native", "wheel-hook-linux.py"), "utf8").includes("is_universal_f14 = code == KEY_F14"), "Linux : F14 seul ouvre la roue");
+
+    // 2. First run: the daemon waits for a user action (Windows and macOS).
+    assert.equal(needsNativeHook(ds), false, "Configuration de 1re installation : pas besoin du démon tout de suite");
+    assert.equal(needsNativeHook({ ...ds, onboardingCompleted: true }), true, "Accueil terminé : démon au démarrage, comme avant");
+    assert.equal(needsNativeHook({ ...ds, trigger: { kind: "mouse", mouseButton: "Mouse5" } }), true, "Bouton de souris : démon");
+    assert.equal(needsNativeHook({ ...ds, secondaryTrigger: { enabled: true, kind: "mouse", mouseButton: "Mouse4" } }), true);
+    assert.equal(needsNativeHook({ ...ds, secondaryTrigger: { enabled: true, kind: "key", key: "F9" } }), false);
+    assert.equal(needsNativeHook({ ...ds, trigger: { kind: "key", key: "Key10" } }), true, "Touche inconnue d'Electron : démon");
+    assert.equal(needsNativeHook({ ...ds, thumbChordsEnabled: true }), true);
+    assert.equal(needsNativeHook(null), true);
+    assert.equal(createHookDeferral({ settings: ds, platform: "darwin" }).isDeferred(), true);
+    assert.equal(createHookDeferral({ settings: ds, platform: "linux" }).isDeferred(), false, "Linux (Wayland sans globalShortcut) : inchangé");
+    const deferral = createHookDeferral({ settings: ds, platform: "win32" });
+    assert.equal(deferral.isDeferred(), true);
+    assert.equal(deferral.update({ ...ds }), false, "Même configuration : toujours en attente");
+    assert.equal(deferral.update({ ...ds, onboardingCompleted: true }), true, "Accueil terminé : le démon démarre");
+    assert.equal(deferral.isDeferred(), false);
+    assert.equal(deferral.release(), false, "Une seule fois");
+    assert.equal(deferral.update({ ...ds }), false, "Jamais remis en attente");
+    const pressed = createHookDeferral({ settings: ds, platform: "win32" });
+    assert.equal(pressed.release(), true);
+    assert.equal(pressed.release(), false);
+
+    // Wiring in main.cjs: one latch in startNativeDaemon, which the watchdog,
+    // the restarts, wake-up and second-instance all go through.
+    const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const startFn = mainSrc.slice(mainSrc.indexOf("function startNativeDaemon()"), mainSrc.indexOf("function notifyDaemonRefused()"));
+    assert.ok(startFn.includes("if (hookDeferral && hookDeferral.isDeferred()) {") && startFn.indexOf("hookDeferral.isDeferred()") < startFn.indexOf("resolveNativeDaemonCommand()"), "Verrou avant toute résolution ou lancement du démon");
+    assert.ok(!/spawn\(daemonSpec|spawnNativeDaemon\(/.test(mainSrc.slice(0, mainSrc.indexOf("function startNativeDaemon()"))), "Aucun lancement du démon en dehors de startNativeDaemon");
+    const spawnCalls = (src: string) => (src.match(/(?<!function )spawnNativeDaemon\(daemonSpec\)/g) || []).length;
+    assert.ok(spawnCalls(startFn) === 2 && spawnCalls(mainSrc) === 2, "Les deux lancements sont dans startNativeDaemon, après le verrou");
+    const boot = mainSrc.slice(mainSrc.indexOf("app.whenReady().then("));
+    assert.ok(boot.indexOf("currentConfig = loadConfig();") < boot.indexOf("hookDeferral = createHookDeferral({ settings: currentConfig.settings, platform: process.platform });") && boot.indexOf("hookDeferral = createHookDeferral(") < boot.indexOf("startNativeDaemon();"), "Verrou posé avant le premier démarrage");
+    const syncFn = mainSrc.slice(mainSrc.indexOf("function syncDaemonConfig()"), mainSrc.indexOf("function startNativeDaemon()"));
+    assert.ok(syncFn.includes("if (hookDeferral && hookDeferral.update(s)) startNativeDaemon();"), "Configuration enregistrée (accueil, souris) : le démon démarre");
+    const fallbackBlock = mainSrc.slice(mainSrc.indexOf("const fallbackShortcuts = createFallbackShortcuts({"), mainSrc.indexOf("function enableFallbackShortcuts()"));
+    assert.ok(fallbackBlock.includes("releaseNativeHook();"), "1re pression : le démon prend le relais");
+    assert.ok(mainSrc.includes("(acc) => acc !== UNIVERSAL_ACCELERATOR && !registered.includes(acc)") && mainSrc.includes("if (missing.length > 0 && hookDeferral && hookDeferral.isDeferred()) {"), "Raccourci pris par une autre appli (PowerToys, Gemini) : le démon démarre quand même");
+    assert.ok(mainSrc.includes("sendToDaemon: sendToDaemonForUser,") && mainSrc.includes('sendToDaemonForUser({ cmd: "emit_bind_key", key, seconds });'), "Capture de touche, macros et F14 Logi : le démon démarre et reçoit la commande");
+    const execIpc = mainSrc.slice(mainSrc.indexOf('ipcMain.handle("wheel:executeAction"'), mainSrc.indexOf('ipcMain.handle("wheel:executeAction"') + 400);
+    assert.ok(execIpc.includes("releaseNativeHook();") && execIpc.includes("await waitForDaemonReady();"), "Action essayée depuis le Studio : démon prêt d'abord");
+    assert.ok(/startDaemon: async \(\) => \{\s+releaseNativeHook\(\);/.test(mainSrc), "Demande de permission : le démon démarre");
+
+    // P2-5: Kaona Speech and Logi Options+ are read only when the Studio asks.
+    const readyCase = mainSrc.slice(mainSrc.indexOf('case "ready":'), mainSrc.indexOf('case "trigger_down":'));
+    assert.ok(readyCase.length > 100 && !readyCase.includes("safeInspectLogi"), "P2-5 : aucune lecture des bases Logi / Kaona Speech au démarrage du démon");
+    const { KAONA_SPEECH_SHORTCUTS_SQL, KAONA_SPEECH_SHORTCUT_KEYS } = req("../electron/logi-importer.cjs");
+    assert.equal(KAONA_SPEECH_SHORTCUT_KEYS.length, 8);
+    assert.ok(KAONA_SPEECH_SHORTCUTS_SQL.startsWith("SELECT key, value FROM settings WHERE key IN ('shortcut_ptt', "), "P2-5 : les 8 clés de raccourcis seulement");
+    assert.ok(mainSrc.includes('const ALLOWED_SQLITE_QUERIES = new Set([KAONA_SPEECH_SHORTCUTS_SQL, "SELECT file FROM data LIMIT 1"]);') && !mainSrc.includes('"SELECT key, value FROM settings"'), "P2-5 : la table entière n'est plus autorisée");
+
+    // P2-4: Cloud Sync values bounded.
+    const { dropFutureEntries, MAX_REMOTE_CLOCK_SKEW_MS } = req("../electron/kaona-sync.cjs");
+    const now = 1_800_000_000_000;
+    const kept = dropFutureEntries(
+      {
+        ok: { v: 1, at: now - 5 },
+        skew: { v: 2, at: now + 60_000 },
+        future: { v: 3, at: now + MAX_REMOTE_CLOCK_SKEW_MS + 1 },
+        huge: { v: 4, at: Number.MAX_SAFE_INTEGER },
+        nan: { v: 5, at: Number.NaN },
+        neg: { v: 6, at: -1 },
+        none: { v: 7 },
+        bad: null,
+      },
+      now
+    );
+    assert.deepEqual(Object.keys(kept).sort(), ["ok", "skew"], "P2-4 : horodatage dans le futur (au-delà de 24 h) refusé");
+    const guardMod = req("../electron/config-guard.cjs");
+    assert.deepEqual(guardMod.sanitizeImportedSettings({ wheelScale: 40, soundVolume: -3 }), { wheelScale: 2, soundVolume: 0 }, "P2-4 : échelle et volume bornés");
+    assert.deepEqual(guardMod.sanitizeImportedSettings({ wheelScale: 1.1, soundVolume: 0.5 }), { wheelScale: 1.1, soundVolume: 0.5 });
+    const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
+    assert.ok(syncSrc.includes("{ wheelScale: clean.wheelScale }") && syncSrc.includes("{ soundVolume: clean.soundVolume }") && !syncSrc.includes("wheelScale: p.wheelScale"), "P2-4 : le cloud passe par les mêmes bornes");
+    assert.ok(syncSrc.includes("dropFutureEntries((remoteRes && remoteRes.values) || {}, Date.now())"), "P2-4 : filtre appliqué à la lecture distante");
+    assert.ok(syncSrc.includes("(pr) => pr && (pr.isDefault || pr.id === \"global\" || !currentCfg.deletedProfileIds.includes(pr.id))"), "P2-4 : profil par défaut protégé dans les deux branches de suppression");
+    assert.ok(!syncSrc.slice(syncSrc.indexOf("devicePairing: activeDevicePairing"), syncSrc.indexOf("devicePairing: activeDevicePairing") + 300).includes("pollToken"), "P2-4 : pollToken absent de l'état envoyé à la fenêtre");
+
+    // P2-7: no web permission, DevTools closed in the installed app.
+    const { denyWebPermissions, installNavigationGuards } = req("../electron/window-security.cjs");
+    let requestHandler: Function | null = null;
+    let checkHandler: Function | null = null;
+    let deviceHandler: Function | null = null;
+    denyWebPermissions({
+      setPermissionRequestHandler: (fn: Function) => (requestHandler = fn),
+      setPermissionCheckHandler: (fn: Function) => (checkHandler = fn),
+      setDevicePermissionHandler: (fn: Function) => (deviceHandler = fn),
+    });
+    for (const perm of ["media", "geolocation", "notifications", "midiSysex", "hid", "clipboard-read", "fullscreen", "openExternal"]) {
+      let granted: boolean | null = null;
+      requestHandler!(null, perm, (ok: boolean) => (granted = ok));
+      assert.equal(granted, false, `P2-7 : permission « ${perm} » refusée`);
+      assert.equal(checkHandler!(null, perm), false);
+    }
+    let writeOk: boolean | null = null;
+    requestHandler!(null, "clipboard-sanitized-write", (ok: boolean) => (writeOk = ok));
+    assert.equal(writeOk, true, "Écriture dans le presse-papiers conservée");
+    assert.equal(deviceHandler!(), false);
+    const devtoolsRun = (allowDevTools: boolean) => {
+      let onCreated: Function | null = null;
+      installNavigationGuards({ on: (_ev: string, fn: Function) => (onCreated = fn) }, () => true, { allowDevTools });
+      const listeners: Record<string, Function> = {};
+      let closed = 0;
+      onCreated!({}, { on: (ev: string, fn: Function) => (listeners[ev] = fn), setWindowOpenHandler: () => {}, closeDevTools: () => (closed += 1) });
+      if (listeners["devtools-opened"]) listeners["devtools-opened"]();
+      return closed;
+    };
+    assert.equal(devtoolsRun(false), 1, "P2-7 : DevTools refermés dans l'appli installée");
+    assert.equal(devtoolsRun(true), 0, "Développement : DevTools disponibles");
+
+    // Build parity: --no-kill leaves the running and the installed app alone.
+    const buildWin = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
+    assert.ok(buildWin.includes('const noSync = noKill || process.argv.includes("--no-sync");'), "--no-kill implique --no-sync");
+    const syncAt = buildWin.indexOf("fs.cpSync(unpackedDir, installedRootDir");
+    assert.ok(syncAt > 0 && buildWin.lastIndexOf("if (noSync) {", syncAt) > 0 && buildWin.lastIndexOf("} else {", syncAt) > buildWin.lastIndexOf("if (noSync) {", syncAt), "Copie vers l'appli installée seulement sans --no-kill / --no-sync");
+    // Linux: Electron has no asar integrity check there (macOS and Windows only).
+    const fusesLinux = fs.readFileSync(path.join(root, "scripts", "apply-fuses.mjs"), "utf8");
+    assert.ok(fusesLinux.includes('const integrity = mode === "macos";') && fusesLinux.includes("Linux: not compatible."), "Linux : intégrité app.asar non prise en charge par Electron, documenté");
+
+    logPass("Rattrapage 03/12 : Alt+Espace par défaut et F14 partout, démon attendu au 1er lancement (R3), build --no-kill, P2-4/5/7 de l'audit");
   }
 
   // 4j. IPC by domain (electron/ipc/*.cjs)

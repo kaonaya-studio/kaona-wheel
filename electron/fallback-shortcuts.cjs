@@ -48,18 +48,22 @@ function toAccelerator(trigger) {
 
 // Kept when the configuration holds no usable key trigger.
 const DEFAULT_ACCELERATOR = "Alt+Space";
+// Like the three native daemons, F14 alone always opens the wheel (thumb button
+// of Logitech mice, bound to F14 in Logi Options+).
+const UNIVERSAL_ACCELERATOR = "F14";
 
 /**
  * Accelerators to register (none while the wheel is paused). Mouse buttons need
  * the native daemon: with no usable key trigger, Alt+Space stays, so the
- * keyboard can always open the wheel.
+ * keyboard can always open the wheel. F14 is added in every case.
  */
 function wantedAccelerators(settings) {
   if (!settings || settings.paused) return [];
   const secondary = settings.secondaryTrigger;
   const list = [toAccelerator(settings.trigger), secondary && secondary.enabled ? toAccelerator(secondary) : null];
-  const wanted = [...new Set(list.filter(Boolean))];
-  return wanted.length ? wanted : [DEFAULT_ACCELERATOR];
+  const configured = list.filter(Boolean);
+  const wanted = configured.length ? configured : [DEFAULT_ACCELERATOR];
+  return [...new Set([...wanted, UNIVERSAL_ACCELERATOR])];
 }
 
 /**
@@ -98,4 +102,4 @@ function createFallbackShortcuts({ globalShortcut, onTrigger }) {
   return { apply, release };
 }
 
-module.exports = { toAccelerator, wantedAccelerators, createFallbackShortcuts };
+module.exports = { toAccelerator, wantedAccelerators, createFallbackShortcuts, DEFAULT_ACCELERATOR, UNIVERSAL_ACCELERATOR };
