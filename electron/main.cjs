@@ -1238,6 +1238,9 @@ function spawnNativeDaemon(daemonSpec) {
 let logiInspectPromise = null;
 let lastLogiInspectAt = 0;
 
+let logiSyncComplete = false;
+let logiInspectAgainOnReady = false;
+
 async function safeInspectLogi(force = false) {
   const now = Date.now();
   if (!force && liveState.logiSync && now - lastLogiInspectAt < 10000) {
@@ -1248,10 +1251,15 @@ async function safeInspectLogi(force = false) {
   }
   const priv = loadPrivateIntegrations();
   const extraKaonaFlowDbPaths = Array.isArray(priv.extraKaonaFlowDbPaths) ? priv.extraKaonaFlowDbPaths : [];
+  const withDaemon = daemonReady;
   logiInspectPromise = inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, { extraKaonaFlowDbPaths })
     .then((sync) => {
       lastLogiInspectAt = Date.now();
       liveState.logiSync = sync;
+      // Asked before the daemon could read the databases: read again once it is
+      // ready (see the "ready" event), and only then.
+      logiSyncComplete = withDaemon;
+      logiInspectAgainOnReady = !withDaemon;
       broadcast("logi:updated", sync);
       return sync;
     })
@@ -1259,6 +1267,17 @@ async function safeInspectLogi(force = false) {
       logiInspectPromise = null;
     });
   return logiInspectPromise;
+}
+
+// Kaona Speech's own shortcuts, read the first time a Kaona Speech action needs
+// them (the databases are never read on their own at startup).
+async function kaonaSpeechShortcutsOnDemand() {
+  if (!liveState.logiSync || !logiSyncComplete) {
+    try {
+      await safeInspectLogi(true);
+    } catch {}
+  }
+  return liveState.logiSync && liveState.logiSync.kaonaSpeechShortcuts;
 }
 
 function handleDaemonEvent(msg) {
@@ -1279,6 +1298,11 @@ function handleDaemonEvent(msg) {
       }
       loadPrivateIntegrations();
       syncDaemonConfig();
+      // Started while the wheel is open (first press of a first run, or a
+      // restart): tell the daemon, so Escape and the wheel keys work at once.
+      if (liveState.overlayOpen) {
+        sendToDaemon({ cmd: "wheel_state", open: true, locked: !!liveState.overlayLocked, typingInTool: false });
+      }
       sendToDaemon({ cmd: "get_audio" });
       sendToDaemon({ cmd: "list_audio_devices" });
       sendToDaemon({ cmd: "list_audio_sessions" });
@@ -1288,7 +1312,15 @@ function handleDaemonEvent(msg) {
       refreshRecentCapturesAsync();
       refreshRecentDownloadsAsync();
       // Logi Options+ and Kaona Speech databases are read only when the Studio
-      // asks (logi:inspect, logi:applySync), never on their own at daemon start.
+      // or a Kaona Speech action asks, never on their own at daemon start. A
+      // request made before the daemon was ready is completed now, 2.5 s later
+      // so that the Logi Options+ agent has finished switching profiles.
+      if (logiInspectAgainOnReady) {
+        logiInspectAgainOnReady = false;
+        setTimeout(() => {
+          if (!isQuitting) safeInspectLogi(true).catch(() => {});
+        }, 2500);
+      }
       break;
 
     case "trigger_down": {
@@ -1740,9 +1772,19 @@ function enableFallbackShortcuts() {
   }
 }
 
+let hookReleasedAt = 0;
+
 /** Ends the first-run deferral and starts the daemon (no-op afterwards). */
 function releaseNativeHook() {
-  if (hookDeferral && hookDeferral.release()) startNativeDaemon();
+  if (hookDeferral && hookDeferral.release()) {
+    hookReleasedAt = Date.now();
+    startNativeDaemon();
+  }
+}
+
+/** Deferral just ended and the daemon is not ready yet (first seconds only). */
+function isDaemonStartPending() {
+  return Boolean(hookDeferral && (hookDeferral.isDeferred() || (hookReleasedAt && !daemonReady && Date.now() - hookReleasedAt < 10000)));
 }
 
 /** Resolves true once the daemon answers, false after timeoutMs. */
@@ -2601,7 +2643,7 @@ async function executeWheelAction(action, context = {}) {
     }
 
     case "kaona_speech": {
-      const ks = (liveState.logiSync && liveState.logiSync.kaonaSpeechShortcuts) || {};
+      const ks = (await kaonaSpeechShortcutsOnDemand()) || {};
       const modeMap = {
         handsfree: ks.handsfree || "Ctrl+Shift+Alt",
         ptt: ks.ptt || "RightCtrl",
@@ -5266,8 +5308,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("wheel:executeAction", async (_e, action, context) => {
-    // An action tried from the Studio during a first run: start the daemon first.
-    if (hookDeferral && hookDeferral.isDeferred()) {
+    // First run: an action chosen before the daemon is up (tried from the
+    // Studio, or picked right after the first press) waits for it.
+    if (isDaemonStartPending()) {
       releaseNativeHook();
       await waitForDaemonReady();
     }
@@ -5350,7 +5393,7 @@ function registerIpcHandlers() {
     msgLocale: (fr, en) => msgLocale(fr, en),
     ensureMacroApproved: (macro) => ensureSensitiveApproved(configGuard.describeMacro(macro)),
     runMacro: async (macro) => {
-      if (hookDeferral && hookDeferral.isDeferred()) {
+      if (isDaemonStartPending()) {
         releaseNativeHook();
         await waitForDaemonReady();
       }
@@ -5592,6 +5635,11 @@ function registerIpcHandlers() {
     },
     queryPermissions: () => queryOsPermissionsStatus(),
     requestMacPermission: async (kind) => {
+      // The user asks for a permission: a first-run deferral ends here too.
+      if (isDaemonStartPending()) {
+        releaseNativeHook();
+        await waitForDaemonReady(2000);
+      }
       if (kind === "screen") {
         await requestFromDaemon({ cmd: "request_permission", kind: "screen" }, 800);
         shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").catch(() => {});
@@ -5759,9 +5807,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("roadmap:triggerDictation", async () => {
-    const rawChord =
-      (liveState.logiSync && liveState.logiSync.kaonaSpeechShortcuts && liveState.logiSync.kaonaSpeechShortcuts.handsfree) ||
-      "Ctrl+Shift+Alt";
+    const ks = await kaonaSpeechShortcutsOnDemand();
+    const rawChord = (ks && ks.handsfree) || "Ctrl+Shift+Alt";
     const keys = String(rawChord)
       .split("+")
       .map((k) => k.trim())

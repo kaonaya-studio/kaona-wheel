@@ -2258,13 +2258,17 @@ async function main() {
     assert.ok(fallbackBlock.includes("releaseNativeHook();"), "1re pression : le démon prend le relais");
     assert.ok(mainSrc.includes("(acc) => acc !== UNIVERSAL_ACCELERATOR && !registered.includes(acc)") && mainSrc.includes("if (missing.length > 0 && hookDeferral && hookDeferral.isDeferred()) {"), "Raccourci pris par une autre appli (PowerToys, Gemini) : le démon démarre quand même");
     assert.ok(mainSrc.includes("sendToDaemon: sendToDaemonForUser,") && mainSrc.includes('sendToDaemonForUser({ cmd: "emit_bind_key", key, seconds });'), "Capture de touche, macros et F14 Logi : le démon démarre et reçoit la commande");
-    const execIpc = mainSrc.slice(mainSrc.indexOf('ipcMain.handle("wheel:executeAction"'), mainSrc.indexOf('ipcMain.handle("wheel:executeAction"') + 400);
-    assert.ok(execIpc.includes("releaseNativeHook();") && execIpc.includes("await waitForDaemonReady();"), "Action essayée depuis le Studio : démon prêt d'abord");
     assert.ok(/startDaemon: async \(\) => \{\s+releaseNativeHook\(\);/.test(mainSrc), "Demande de permission : le démon démarre");
 
     // P2-5: Kaona Speech and Logi Options+ are read only when the Studio asks.
     const readyCase = mainSrc.slice(mainSrc.indexOf('case "ready":'), mainSrc.indexOf('case "trigger_down":'));
-    assert.ok(readyCase.length > 100 && !readyCase.includes("safeInspectLogi"), "P2-5 : aucune lecture des bases Logi / Kaona Speech au démarrage du démon");
+    assert.ok(readyCase.length > 100 && readyCase.split("safeInspectLogi(").length === 2 && /if \(logiInspectAgainOnReady\) \{\s+logiInspectAgainOnReady = false;/.test(readyCase), "P2-5 : au démarrage du démon, lecture des bases Logi / Kaona Speech seulement si elle avait été demandée avant");
+    assert.ok(/logiSyncComplete = withDaemon;\s+logiInspectAgainOnReady = !withDaemon;/.test(mainSrc), "P2-5 : relecture seulement d'une demande faite sans démon");
+    assert.ok(mainSrc.includes("const ks = (await kaonaSpeechShortcutsOnDemand()) || {};") && mainSrc.includes("const ks = await kaonaSpeechShortcutsOnDemand();"), "P2-5 : raccourcis Kaona Speech lus au premier usage");
+    const readyHandler = mainSrc.slice(mainSrc.indexOf('case "ready":'), mainSrc.indexOf('sendToDaemon({ cmd: "get_audio" });', mainSrc.indexOf('case "ready":')));
+    assert.ok(readyHandler.includes('if (liveState.overlayOpen) {') && readyHandler.includes('cmd: "wheel_state", open: true'), "Démon prêt pendant que la roue est ouverte : il le sait (Échap, touches)");
+    assert.ok(/if \(isDaemonStartPending\(\)\) \{\s+releaseNativeHook\(\);\s+await waitForDaemonReady\(\);\s+\}\s+return executeWheelAction\(action, context\);/.test(mainSrc), "Action choisie juste après la 1re pression : attend le démon");
+    assert.ok(/requestMacPermission: async \(kind\) => \{[\s\S]{0,200}releaseNativeHook\(\);/.test(mainSrc), "macOS : demande de permission, le démon démarre");
     const { KAONA_SPEECH_SHORTCUTS_SQL, KAONA_SPEECH_SHORTCUT_KEYS } = req("../electron/logi-importer.cjs");
     assert.equal(KAONA_SPEECH_SHORTCUT_KEYS.length, 8);
     assert.ok(KAONA_SPEECH_SHORTCUTS_SQL.startsWith("SELECT key, value FROM settings WHERE key IN ('shortcut_ptt', "), "P2-5 : les 8 clés de raccourcis seulement");
