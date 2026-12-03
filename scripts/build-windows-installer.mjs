@@ -25,9 +25,14 @@ const rceditBin = path.join(
   "rcedit-x64.exe"
 );
 
+// --no-kill: build without touching the running app (it is neither closed nor
+// overwritten). --no-sync: still close it, but leave the installed copy alone.
+const noKill = process.argv.includes("--no-kill");
+const noSync = noKill || process.argv.includes("--no-sync");
+
 function stopRunningInstances() {
   if (process.platform !== "win32") return;
-  if (process.argv.includes("--no-kill")) return;
+  if (noKill) return;
   for (const exeName of ["Kaona Wheel.exe", "wheel-hook.exe"]) {
     try {
       execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/F", "/IM", exeName], {
@@ -496,27 +501,32 @@ SectionEnd
     console.log("✓ Installeur Windows créé avec succès :", setupExePath);
   }
 
-  // Sync Kaona Wheel.exe + resources/app.asar (+ app.asar.unpacked) to %LOCALAPPDATA%\Programs\Kaona Wheel if installed
-  try {
-    const installedRootDir = path.join(
-      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-      "Programs",
-      "Kaona Wheel"
-    );
-    const installedResourcesDir = path.join(installedRootDir, "resources");
-    if (fs.existsSync(installedResourcesDir)) {
-      fs.rmSync(path.join(installedResourcesDir, "app"), { recursive: true, force: true });
-      fs.rmSync(path.join(installedResourcesDir, "app.asar"), { force: true });
-      fs.rmSync(path.join(installedResourcesDir, "app.asar.unpacked"), {
-        recursive: true,
-        force: true,
-      });
-      // Sync entire Electron runtime (V8 snapshots, DLLs, icudtl, locales) + app.asar
-      fs.cpSync(unpackedDir, installedRootDir, { recursive: true, force: true });
-      console.log("✓ Synchronisé (ASAR + Runtime Electron) avec l’installation locale :", installedRootDir);
+  // Sync Kaona Wheel.exe + resources/app.asar (+ app.asar.unpacked) to %LOCALAPPDATA%\Programs\Kaona Wheel if installed.
+  // Skipped with --no-kill or --no-sync: the installed app stays as the installer left it.
+  if (noSync) {
+    console.log("Installation locale laissée telle quelle (--no-kill / --no-sync).");
+  } else {
+    try {
+      const installedRootDir = path.join(
+        process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
+        "Programs",
+        "Kaona Wheel"
+      );
+      const installedResourcesDir = path.join(installedRootDir, "resources");
+      if (fs.existsSync(installedResourcesDir)) {
+        fs.rmSync(path.join(installedResourcesDir, "app"), { recursive: true, force: true });
+        fs.rmSync(path.join(installedResourcesDir, "app.asar"), { force: true });
+        fs.rmSync(path.join(installedResourcesDir, "app.asar.unpacked"), {
+          recursive: true,
+          force: true,
+        });
+        // Sync entire Electron runtime (V8 snapshots, DLLs, icudtl, locales) + app.asar
+        fs.cpSync(unpackedDir, installedRootDir, { recursive: true, force: true });
+        console.log("✓ Synchronisé (ASAR + Runtime Electron) avec l’installation locale :", installedRootDir);
+      }
+    } catch (syncErr) {
+      console.warn("Synchronisation locale ignorée :", syncErr?.message || syncErr);
     }
-  } catch (syncErr) {
-    console.warn("Synchronisation locale ignorée :", syncErr?.message || syncErr);
   }
 
   console.log("✓ Application autonome créée :", newExe);

@@ -308,6 +308,20 @@ function convertLogiMacroInfo(mInfo) {
   };
 }
 
+// Only the shortcut keys Wheel uses are read from Kaona Speech's settings table,
+// never the rest of it (audit 02/12, P2-5).
+const KAONA_SPEECH_SHORTCUT_KEYS = [
+  "shortcut_ptt",
+  "shortcut_ptt_alt",
+  "shortcut_handsfree",
+  "shortcut_vision_aware",
+  "shortcut_prompt_architect",
+  "shortcut_command",
+  "shortcut_quick_rephrase",
+  "shortcut_paste_last",
+];
+const KAONA_SPEECH_SHORTCUTS_SQL = `SELECT key, value FROM settings WHERE key IN (${KAONA_SPEECH_SHORTCUT_KEYS.map((k) => `'${k}'`).join(", ")})`;
+
 async function inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, extraOpts = {}) {
   const home = os.homedir();
   const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
@@ -366,7 +380,7 @@ async function inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, extraOpts = {
       {
         cmd: "read_sqlite_query",
         dbPath: kaonaFlowDb,
-        sql: "SELECT key, value FROM settings",
+        sql: KAONA_SPEECH_SHORTCUTS_SQL,
       },
       2000
     );
@@ -504,4 +518,6 @@ async function inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, extraOpts = {
 
 module.exports = {
   inspectLogiOptionsAndKaonaSpeech,
+  KAONA_SPEECH_SHORTCUT_KEYS,
+  KAONA_SPEECH_SHORTCUTS_SQL,
 };

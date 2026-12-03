@@ -5,8 +5,14 @@
 //    be turned into a generic Node.js runner;
 //  - the app is only ever loaded from resources/app.asar;
 //  - macOS only: Electron refuses to start if the header of app.asar no longer
-//    matches the hash written in Info.plist (ElectronAsarIntegrity). Electron
-//    does not support this check on Linux, so it stays off there.
+//    matches the hash written in Info.plist (ElectronAsarIntegrity).
+//
+// Linux: not compatible. Electron implements the asar integrity check on macOS
+// and Windows only (https://www.electronjs.org/docs/latest/tutorial/asar-integrity);
+// on Linux the fuse exists but nothing reads it, so turning it on would protect
+// nothing. There the .deb puts app.asar in /opt/kaona-wheel, owned by root
+// (dpkg-deb --root-owner-group): a program of the user's account cannot change it.
+// Re-check this when moving to a newer Electron.
 //
 // Usage:
 //   node scripts/apply-fuses.mjs linux "<install dir>/kaona-wheel-bin"

@@ -12,6 +12,7 @@ const {
   globalShortcut,
   powerMonitor,
   safeStorage,
+  session,
   ClipboardItem,
 } = require("electron");
 const path = require("path");
@@ -33,9 +34,15 @@ const { killProcess: killProcessByPid } = require("./kill-process.cjs");
 const { createLanShareService, pickLanIpv4 } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
-const { createAppPageMatcher, installNavigationGuards, installIpcSenderGuard } = require("./window-security.cjs");
+const {
+  createAppPageMatcher,
+  installNavigationGuards,
+  installIpcSenderGuard,
+  denyWebPermissions,
+} = require("./window-security.cjs");
 const windowOptions = require("./window-options.cjs");
-const { createFallbackShortcuts } = require("./fallback-shortcuts.cjs");
+const { createFallbackShortcuts, wantedAccelerators, UNIVERSAL_ACCELERATOR } = require("./fallback-shortcuts.cjs");
+const { createHookDeferral } = require("./hook-deferral.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
 const { registerAudioIpc } = require("./ipc/audio-ipc.cjs");
 const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
@@ -59,7 +66,7 @@ const KAONA_OS_ORIGIN = "https://os.lucasmoreau.fr";
 const KAONA_BUG_REPORT_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/bug-report";
 const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
 const KAONA_UPDATER_CHECK_ENDPOINT = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check";
-const { inspectLogiOptionsAndKaonaSpeech } = require("./logi-importer.cjs");
+const { inspectLogiOptionsAndKaonaSpeech, KAONA_SPEECH_SHORTCUTS_SQL } = require("./logi-importer.cjs");
 const { createKaonaCloudSync } = require("./kaona-sync.cjs");
 const {
   setExtraCapturePaths,
@@ -100,9 +107,10 @@ const APP_INDEX_HTML = path.join(ROOT_DIR, "dist", "index.html");
 //    webview: the preload API (executeAction, runMacro…) must never be
 //    reachable from a foreign document;
 //  - every IPC handler refuses a caller that is not the app's own page
-//    (ipcMain.handle / ipcMain.on are wrapped before any handler is registered).
+//    (ipcMain.handle / ipcMain.on are wrapped before any handler is registered);
+//  - in the installed app, DevTools close as soon as they open.
 const isAppPageUrl = createAppPageMatcher({ isDev, devOrigin: DEV_SERVER_ORIGIN, indexHtmlPath: APP_INDEX_HTML });
-installNavigationGuards(app, isAppPageUrl);
+installNavigationGuards(app, isAppPageUrl, { allowDevTools: !app.isPackaged });
 const isTrustedIpcSender = installIpcSenderGuard(ipcMain, isAppPageUrl);
 const APP_STARTED_AT = new Date().toISOString();
 const APP_STARTED_AT_MS = Date.now();
@@ -125,6 +133,8 @@ let tray = null;
 let isQuitting = false;
 let hookProc = null;
 let daemonReady = false;
+// Set in app.whenReady once the configuration is loaded (see hook-deferral.cjs).
+let hookDeferral = null;
 let hookStdoutBuffer = "";
 // True while the elevation check that precedes a daemon start is pending.
 let daemonStartInFlight = false;
@@ -962,12 +972,10 @@ function sendToDaemon(cmdObj) {
 }
 
 // The daemons can read any SQLite file: only these fixed, read-only queries
-// (the Logi Options+ and Kaona Speech imports the user starts) are ever sent to
-// them. No query may read another app's Kaona ID session.
-const ALLOWED_SQLITE_QUERIES = new Set([
-  "SELECT key, value FROM settings",
-  "SELECT file FROM data LIMIT 1",
-]);
+// (the Logi Options+ and Kaona Speech reads the Studio asks for) are ever sent
+// to them. No query may read another app's Kaona ID session, and Kaona Speech
+// is asked for its eight shortcut keys only.
+const ALLOWED_SQLITE_QUERIES = new Set([KAONA_SPEECH_SHORTCUTS_SQL, "SELECT file FROM data LIMIT 1"]);
 
 function requestFromDaemon(cmdObj, timeoutMs = 900) {
   if (cmdObj && cmdObj.cmd === "read_sqlite_query" && !ALLOWED_SQLITE_QUERIES.has(String(cmdObj.sql || ""))) {
@@ -1066,6 +1074,8 @@ function resolveEffectiveMouseButtonAction(fgInfo, buttonName) {
 function syncDaemonConfig() {
   if (!currentConfig) return;
   const s = currentConfig.settings;
+  // Welcome screen done, or a mouse trigger chosen: the daemon is needed now.
+  if (hookDeferral && hookDeferral.update(s)) startNativeDaemon();
   // No native daemon: the shortcuts registered by Electron follow the new triggers.
   if (fallbackShortcutsActive) fallbackShortcuts.apply(s);
   const t = s.trigger || {};
@@ -1103,6 +1113,12 @@ function startNativeDaemon() {
     return;
   }
   if (daemonStartInFlight || daemonRefusal.isFinal()) return;
+  // First run: no global hook before the user does something (hook-deferral.cjs).
+  // The watchdog, the restarts and second-instance all come through here.
+  if (hookDeferral && hookDeferral.isDeferred()) {
+    enableFallbackShortcuts();
+    return;
+  }
 
   const daemonSpec = resolveNativeDaemonCommand();
   if (!daemonSpec) {
@@ -1112,7 +1128,7 @@ function startNativeDaemon() {
       }, 1500);
       return;
     }
-    setupMacOsFallbackShortcuts();
+    enableFallbackShortcuts();
     return;
   }
 
@@ -1222,6 +1238,9 @@ function spawnNativeDaemon(daemonSpec) {
 let logiInspectPromise = null;
 let lastLogiInspectAt = 0;
 
+let logiSyncComplete = false;
+let logiInspectAgainOnReady = false;
+
 async function safeInspectLogi(force = false) {
   const now = Date.now();
   if (!force && liveState.logiSync && now - lastLogiInspectAt < 10000) {
@@ -1232,10 +1251,15 @@ async function safeInspectLogi(force = false) {
   }
   const priv = loadPrivateIntegrations();
   const extraKaonaFlowDbPaths = Array.isArray(priv.extraKaonaFlowDbPaths) ? priv.extraKaonaFlowDbPaths : [];
+  const withDaemon = daemonReady;
   logiInspectPromise = inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, { extraKaonaFlowDbPaths })
     .then((sync) => {
       lastLogiInspectAt = Date.now();
       liveState.logiSync = sync;
+      // Asked before the daemon could read the databases: read again once it is
+      // ready (see the "ready" event), and only then.
+      logiSyncComplete = withDaemon;
+      logiInspectAgainOnReady = !withDaemon;
       broadcast("logi:updated", sync);
       return sync;
     })
@@ -1243,6 +1267,17 @@ async function safeInspectLogi(force = false) {
       logiInspectPromise = null;
     });
   return logiInspectPromise;
+}
+
+// Kaona Speech's own shortcuts, read the first time a Kaona Speech action needs
+// them (the databases are never read on their own at startup).
+async function kaonaSpeechShortcutsOnDemand() {
+  if (!liveState.logiSync || !logiSyncComplete) {
+    try {
+      await safeInspectLogi(true);
+    } catch {}
+  }
+  return liveState.logiSync && liveState.logiSync.kaonaSpeechShortcuts;
 }
 
 function handleDaemonEvent(msg) {
@@ -1263,6 +1298,11 @@ function handleDaemonEvent(msg) {
       }
       loadPrivateIntegrations();
       syncDaemonConfig();
+      // Started while the wheel is open (first press of a first run, or a
+      // restart): tell the daemon, so Escape and the wheel keys work at once.
+      if (liveState.overlayOpen) {
+        sendToDaemon({ cmd: "wheel_state", open: true, locked: !!liveState.overlayLocked, typingInTool: false });
+      }
       sendToDaemon({ cmd: "get_audio" });
       sendToDaemon({ cmd: "list_audio_devices" });
       sendToDaemon({ cmd: "list_audio_sessions" });
@@ -1271,13 +1311,16 @@ function handleDaemonEvent(msg) {
       sendToDaemon({ cmd: "get_media" });
       refreshRecentCapturesAsync();
       refreshRecentDownloadsAsync();
-      // Delay passive Logi Options+ inspection by 2.5s so LogiOptionsPlus agent finishes
-      // switching foreground app profiles before we read settings.db with FileShare.ReadWrite
-      setTimeout(() => {
-        if (!isQuitting) {
-          safeInspectLogi(false).catch(() => {});
-        }
-      }, 2500);
+      // Logi Options+ and Kaona Speech databases are read only when the Studio
+      // or a Kaona Speech action asks, never on their own at daemon start. A
+      // request made before the daemon was ready is completed now, 2.5 s later
+      // so that the Logi Options+ agent has finished switching profiles.
+      if (logiInspectAgainOnReady) {
+        logiInspectAgainOnReady = false;
+        setTimeout(() => {
+          if (!isQuitting) safeInspectLogi(true).catch(() => {});
+        }, 2500);
+      }
       break;
 
     case "trigger_down": {
@@ -1709,13 +1752,67 @@ const fallbackShortcuts = createFallbackShortcuts({
   onTrigger: () => {
     const dip = screen.getCursorScreenPoint();
     openOverlayAtDipPoint(dip.x, dip.y, performance.now(), true);
+    // First press of a first run: the daemon takes over from now on.
+    releaseNativeHook();
   },
 });
 
-function setupMacOsFallbackShortcuts() {
+function enableFallbackShortcuts() {
   if (!currentConfig) return;
   fallbackShortcutsActive = true;
-  fallbackShortcuts.apply(currentConfig.settings);
+  const registered = fallbackShortcuts.apply(currentConfig.settings);
+  // Deferred daemon but the user's shortcut is taken by another app (Alt+Space:
+  // PowerToys Run, Gemini…): the daemon's hook goes first, so start it now
+  // rather than leave the wheel reachable through F14 only.
+  const missing = wantedAccelerators(currentConfig.settings).filter(
+    (acc) => acc !== UNIVERSAL_ACCELERATOR && !registered.includes(acc)
+  );
+  if (missing.length > 0 && hookDeferral && hookDeferral.isDeferred()) {
+    setImmediate(releaseNativeHook);
+  }
+}
+
+let hookReleasedAt = 0;
+
+/** Ends the first-run deferral and starts the daemon (no-op afterwards). */
+function releaseNativeHook() {
+  if (hookDeferral && hookDeferral.release()) {
+    hookReleasedAt = Date.now();
+    startNativeDaemon();
+  }
+}
+
+/** Deferral just ended and the daemon is not ready yet (first seconds only). */
+function isDaemonStartPending() {
+  return Boolean(hookDeferral && (hookDeferral.isDeferred() || (hookReleasedAt && !daemonReady && Date.now() - hookReleasedAt < 10000)));
+}
+
+/** Resolves true once the daemon answers, false after timeoutMs. */
+function waitForDaemonReady(timeoutMs = 3000) {
+  if (daemonReady) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (daemonReady || isQuitting || Date.now() - startedAt >= timeoutMs) {
+        clearInterval(timer);
+        resolve(daemonReady);
+      }
+    }, 50);
+  });
+}
+
+/**
+ * For commands the user starts from the Studio (trigger capture, macro
+ * recording, F14 Logi binding): ends a first-run deferral, then sends once the
+ * daemon is ready instead of losing the command.
+ */
+function sendToDaemonForUser(cmdObj) {
+  if (daemonReady) return sendToDaemon(cmdObj);
+  releaseNativeHook();
+  waitForDaemonReady().then((ready) => {
+    if (ready) sendToDaemon(cmdObj);
+  });
+  return true;
 }
 
 // ─── Overlay Positioning & State Transitions ─────────────────────────────────
@@ -2546,7 +2643,7 @@ async function executeWheelAction(action, context = {}) {
     }
 
     case "kaona_speech": {
-      const ks = (liveState.logiSync && liveState.logiSync.kaonaSpeechShortcuts) || {};
+      const ks = (await kaonaSpeechShortcutsOnDemand()) || {};
       const modeMap = {
         handsfree: ks.handsfree || "Ctrl+Shift+Alt",
         ptt: ks.ptt || "RightCtrl",
@@ -5210,7 +5307,15 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  ipcMain.handle("wheel:executeAction", (_e, action, context) => executeWheelAction(action, context));
+  ipcMain.handle("wheel:executeAction", async (_e, action, context) => {
+    // First run: an action chosen before the daemon is up (tried from the
+    // Studio, or picked right after the first press) waits for it.
+    if (isDaemonStartPending()) {
+      releaseNativeHook();
+      await waitForDaemonReady();
+    }
+    return executeWheelAction(action, context);
+  });
 
   ipcMain.on("wheel:jogStep", (_e, payload) => {
     if (!payload) return;
@@ -5282,11 +5387,18 @@ function registerIpcHandlers() {
   ipcMain.handle("color:pick", (_e, format, coords) => performColorPick(format, coords));
 
   macroIpc = registerMacroIpc(ipcMain, {
-    sendToDaemon,
+    // Every command here comes from the user: ends a first-run deferral.
+    sendToDaemon: sendToDaemonForUser,
     broadcast,
     msgLocale: (fr, en) => msgLocale(fr, en),
     ensureMacroApproved: (macro) => ensureSensitiveApproved(configGuard.describeMacro(macro)),
-    runMacro: (macro) => runMacroNative(macro),
+    runMacro: async (macro) => {
+      if (isDaemonStartPending()) {
+        releaseNativeHook();
+        await waitForDaemonReady();
+      }
+      return runMacroNative(macro);
+    },
     abortJsMacro: () => {
       jsMacroAbort = true;
     },
@@ -5300,7 +5412,7 @@ function registerIpcHandlers() {
   ipcMain.handle("logi:emitBindKey", (_e, payload) => {
     const key = (payload && payload.key) || "F14";
     const seconds = (payload && payload.seconds) || 3;
-    sendToDaemon({ cmd: "emit_bind_key", key, seconds });
+    sendToDaemonForUser({ cmd: "emit_bind_key", key, seconds });
     return { ok: true, key, seconds };
   });
 
@@ -5523,6 +5635,11 @@ function registerIpcHandlers() {
     },
     queryPermissions: () => queryOsPermissionsStatus(),
     requestMacPermission: async (kind) => {
+      // The user asks for a permission: a first-run deferral ends here too.
+      if (isDaemonStartPending()) {
+        releaseNativeHook();
+        await waitForDaemonReady(2000);
+      }
       if (kind === "screen") {
         await requestFromDaemon({ cmd: "request_permission", kind: "screen" }, 800);
         shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").catch(() => {});
@@ -5537,6 +5654,7 @@ function registerIpcHandlers() {
     },
     isDaemonReady: () => daemonReady,
     startDaemon: async () => {
+      releaseNativeHook();
       startNativeDaemon();
       await sleepMs(350);
     },
@@ -5689,9 +5807,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("roadmap:triggerDictation", async () => {
-    const rawChord =
-      (liveState.logiSync && liveState.logiSync.kaonaSpeechShortcuts && liveState.logiSync.kaonaSpeechShortcuts.handsfree) ||
-      "Ctrl+Shift+Alt";
+    const ks = await kaonaSpeechShortcutsOnDemand();
+    const rawChord = (ks && ks.handsfree) || "Ctrl+Shift+Alt";
     const keys = String(rawChord)
       .split("+")
       .map((k) => k.trim())
@@ -6498,10 +6615,13 @@ function startHotReloadWatcher() {
 
 // ─── App Lifecycle ───────────────────────────────────────────────────────────
 app.whenReady().then(() => {
+  // No web permission for the pages (microphone, camera, location…): see window-security.cjs.
+  denyWebPermissions(session.defaultSession);
   // The setup asks us to quit through a file instead of killing the process.
   if (app.isPackaged) watchInstallerQuitRequest({ dataDir: getDataDir(), onQuit: () => app.quit() });
   loadPrivateIntegrations();
   currentConfig = loadConfig();
+  hookDeferral = createHookDeferral({ settings: currentConfig.settings, platform: process.platform });
 
   kaonaCloudSync = createKaonaCloudSync({
     app,

@@ -9,6 +9,8 @@
 //  2. Second line of defence: every IPC handler refuses a caller that is not
 //     one of the app's own pages.
 //  3. Every BrowserWindow gets the same locked webPreferences.
+//  4. The pages get no web permission (microphone, camera, location,
+//     notifications…), and in the installed app DevTools close at once.
 //
 // Usage, in the main process, BEFORE any ipcMain.handle / ipcMain.on and before
 // the first window:
@@ -20,8 +22,9 @@
 //     devOrigin: "http://127.0.0.1:5173",
 //     indexHtmlPath: [path.join(__dirname, "../dist/index.html"), path.join(__dirname, "../dist/overlay.html")],
 //   });
-//   sec.installNavigationGuards(app, isAppPageUrl);
+//   sec.installNavigationGuards(app, isAppPageUrl, { allowDevTools: !app.isPackaged });
 //   sec.installIpcSenderGuard(ipcMain, isAppPageUrl);
+//   app.whenReady().then(() => sec.denyWebPermissions(session.defaultSession));
 //   new BrowserWindow({ ..., webPreferences: sec.secureWebPreferences(path.join(__dirname, "preload.cjs")) });
 //
 // What it does not do: the Content-Security-Policy of the pages (set it in the
@@ -31,7 +34,7 @@
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 
-const WINDOW_SECURITY_VERSION = "1.1.0";
+const WINDOW_SECURITY_VERSION = "1.2.0";
 
 /**
  * Returns isAppPageUrl(rawUrl): true when rawUrl is one of this application's
@@ -56,9 +59,16 @@ function createAppPageMatcher({ isDev, devOrigin, indexHtmlPath, platform = proc
   };
 }
 
-/** Blocks navigation, redirects, webviews and new windows away from the app's pages. */
-function installNavigationGuards(app, isAppPageUrl) {
+/**
+ * Blocks navigation, redirects, webviews and new windows away from the app's
+ * pages. With allowDevTools false (installed app), DevTools close as soon as
+ * they open: text pasted in their console would reach the preload API.
+ */
+function installNavigationGuards(app, isAppPageUrl, { allowDevTools = true } = {}) {
   app.on("web-contents-created", (_event, contents) => {
+    if (!allowDevTools) {
+      contents.on("devtools-opened", () => contents.closeDevTools());
+    }
     contents.on("will-navigate", (event, url) => {
       if (!isAppPageUrl(url)) event.preventDefault();
     });
@@ -68,6 +78,21 @@ function installNavigationGuards(app, isAppPageUrl) {
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
   });
+}
+
+// Writing to the clipboard from the page stays allowed (it reads nothing).
+const ALLOWED_WEB_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
+
+/**
+ * Refuses every web permission request and check (microphone, camera,
+ * location, notifications, MIDI, HID…): Electron grants them by default.
+ * The app's own features go through IPC and the native daemon instead.
+ * Call it once the app is ready, with session.defaultSession.
+ */
+function denyWebPermissions(ses) {
+  ses.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_WEB_PERMISSIONS.has(permission)));
+  ses.setPermissionCheckHandler((_contents, permission) => ALLOWED_WEB_PERMISSIONS.has(permission));
+  if (typeof ses.setDevicePermissionHandler === "function") ses.setDevicePermissionHandler(() => false);
 }
 
 const GUARDED = Symbol.for("kaona.windowSecurity.ipcGuarded");
@@ -125,5 +150,6 @@ module.exports = {
   createAppPageMatcher,
   installNavigationGuards,
   installIpcSenderGuard,
+  denyWebPermissions,
   secureWebPreferences,
 };

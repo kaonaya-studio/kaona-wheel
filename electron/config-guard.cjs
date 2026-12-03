@@ -37,6 +37,13 @@ function ident(v) {
 function num(v) {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
+/** Number kept between min and max (a file or the cloud may send anything). */
+function numIn(min, max) {
+  return (v) => {
+    const n = num(v);
+    return n === undefined ? undefined : Math.min(max, Math.max(min, n));
+  };
+}
 function bool(v) {
   return typeof v === "boolean" ? v : undefined;
 }
@@ -320,7 +327,7 @@ const SETTING_READERS = {
   magicSelectionRingAuto: bool,
   livingCover: bool,
   soundHaptics: bool,
-  soundVolume: num,
+  soundVolume: numIn(0, 1),
   startMinimized: bool,
   closeBehavior: (v) => (v === "tray" || v === "quit" ? v : undefined),
   pauseInFullscreen: bool,
@@ -345,7 +352,7 @@ const SETTING_READERS = {
   flickMinPx: num,
   tapMaxMs: num,
   tapMaxMovePx: num,
-  wheelScale: num,
+  wheelScale: numIn(0.5, 2),
   defaultColorFormat: (v) => (["HEX", "RGB", "OKLCH"].includes(v) ? v : undefined),
   activeMouseDpiPresetId: S(120),
   mouseDpiPresets: (v) => {

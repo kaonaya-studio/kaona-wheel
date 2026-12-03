@@ -295,6 +295,23 @@ function findWithheldKeys(entries) {
   return out;
 }
 
+// A remote timestamp further ahead than this is refused: kept, it would win every
+// later merge and local edits of that key would never be pushed again.
+const MAX_REMOTE_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+
+/** Remote entries without a usable timestamp, or dated in the future, are ignored. */
+function dropFutureEntries(values, now) {
+  const out = {};
+  if (!values || typeof values !== "object") return out;
+  for (const [k, entry] of Object.entries(values)) {
+    if (!entry || typeof entry !== "object") continue;
+    const at = entry.at;
+    if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || at > now + MAX_REMOTE_CLOCK_SKEW_MS) continue;
+    out[k] = entry;
+  }
+  return out;
+}
+
 // No automatic network request in the first minutes after launch (startup, config push,
 // periodic sync). Only what the user triggers (button, sign-in, device pairing) goes out at once.
 const AUTO_NETWORK_DELAY_MS = 5 * 60 * 1000;
@@ -414,7 +431,6 @@ function createKaonaCloudSync({
       devicePairing: activeDevicePairing
         ? {
             code: activeDevicePairing.code,
-            pollToken: activeDevicePairing.pollToken,
             expiresAt: activeDevicePairing.expiresAt ? Date.parse(activeDevicePairing.expiresAt) || 0 : 0,
           }
         : null,
@@ -689,7 +705,7 @@ function createKaonaCloudSync({
 
     try {
       const remoteRes = await apiRequest("GET", "/v1/me/settings");
-      const remoteValues = (remoteRes && remoteRes.values) || {};
+      const remoteValues = dropFutureEntries((remoteRes && remoteRes.values) || {}, Date.now());
 
       const currentCfg = JSON.parse(JSON.stringify(getConfig()));
       const localEntries = buildCloudEntriesFromConfig(currentCfg);
@@ -714,10 +730,10 @@ function createKaonaCloudSync({
           ...(clean.wheelSkin ? { wheelSkin: clean.wheelSkin } : {}),
           ...(clean.wheelRingMode ? { wheelRingMode: clean.wheelRingMode } : {}),
           ...(clean.language ? { language: clean.language } : {}),
-          ...(typeof p.wheelScale === "number" ? { wheelScale: p.wheelScale } : {}),
+          ...(typeof clean.wheelScale === "number" ? { wheelScale: clean.wheelScale } : {}),
           ...(typeof p.livingCover === "boolean" ? { livingCover: p.livingCover } : {}),
           ...(typeof p.soundHaptics === "boolean" ? { soundHaptics: p.soundHaptics } : {}),
-          ...(typeof p.soundVolume === "number" ? { soundVolume: p.soundVolume } : {}),
+          ...(typeof clean.soundVolume === "number" ? { soundVolume: clean.soundVolume } : {}),
           ...(typeof p.pauseInFullscreen === "boolean" ? { pauseInFullscreen: p.pauseInFullscreen } : {}),
           ...(Array.isArray(clean.excludedExes) ? { excludedExes: clean.excludedExes } : {}),
           ...(typeof p.openAtCenterOfScreen === "boolean" ? { openAtCenterOfScreen: p.openAtCenterOfScreen } : {}),
@@ -786,7 +802,7 @@ function createKaonaCloudSync({
             ])
           );
           currentCfg.profiles = (currentCfg.profiles || []).filter(
-            (pr) => pr.id === "global" || !currentCfg.deletedProfileIds.includes(pr.id)
+            (pr) => pr && (pr.isDefault || pr.id === "global" || !currentCfg.deletedProfileIds.includes(pr.id))
           );
         }
         syncMeta.timestamps["wheel.p.index"] = remIndex.at;
@@ -942,6 +958,8 @@ module.exports = {
   AUTO_NETWORK_DELAY_MS,
   resolveApiBase,
   findWithheldKeys,
+  dropFutureEntries,
+  MAX_REMOTE_CLOCK_SKEW_MS,
   profileCloudKey,
   platformInputCloudKey,
   isSafeSettingKey,
