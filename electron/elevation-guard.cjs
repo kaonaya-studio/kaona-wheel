@@ -94,8 +94,48 @@ function verifyDaemonIntegrity({ exePath, manifestPath, elevated, packaged, fs =
   return { ok: true, checked: true };
 }
 
+/**
+ * Remembers a refused daemon start: the watchdog asks again every few seconds.
+ *  - The user is told once per run.
+ *  - A wrong or unrecorded hash is final until Wheel restarts: the file will
+ *    not fix itself, and each new try would be one more chance to swap it
+ *    between the check and the start.
+ *  - An unreadable file (antivirus scan, lock) may be tried again, silently.
+ */
+function createDaemonRefusalLatch() {
+  let told = false;
+  let final = false;
+  return {
+    isFinal: () => final,
+    /** Records a refusal; true when the user has not been told yet. */
+    refuse(reason) {
+      if (reason !== "unreadable") final = true;
+      const first = !told;
+      told = true;
+      return first;
+    },
+  };
+}
+
+/**
+ * Runs `fn` once every page in `pages` (webContents) has finished loading: a
+ * message sent only once must not leave before a window can show it.
+ */
+function whenPagesLoaded(pages, fn) {
+  const loading = pages.filter((p) => p && p.isLoading());
+  let left = loading.length;
+  if (!left) return void fn();
+  for (const page of loading) {
+    page.once("did-finish-load", () => {
+      if (--left === 0) fn();
+    });
+  }
+}
+
 module.exports = {
   NATIVE_INTEGRITY_FILE,
+  createDaemonRefusalLatch,
+  whenPagesLoaded,
   createLaunchGuard,
   readNativeIntegrity,
   sha256File,

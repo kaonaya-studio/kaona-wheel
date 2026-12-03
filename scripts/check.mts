@@ -2117,6 +2117,15 @@ async function main() {
     assert.deepEqual([...live].sort(), ["Alt+Space", "F9"]);
     shortcuts.apply({ ...cfg, paused: true });
     assert.equal(live.size, 0, "Pause : aucun raccourci retenu");
+    const mouse = { kind: "mouse", mouseButton: "Mouse5" };
+    shortcuts.apply({ ...cfg, trigger: mouse });
+    assert.deepEqual([...live], ["Alt+Space"], "Déclencheur à la souris sans démon : Alt+Space reste actif");
+    shortcuts.apply({ trigger: mouse, secondaryTrigger: { enabled: true, kind: "key", key: "F9" } });
+    assert.deepEqual([...live], ["F9"], "Un second déclencheur au clavier suffit : pas de repli");
+    shortcuts.apply({ ...cfg, trigger: { kind: "key", key: "Key10" } });
+    assert.deepEqual([...live], ["Alt+Space"], "Touche inconnue d'Electron : Alt+Space");
+    shortcuts.apply({ ...cfg, trigger: mouse, paused: true });
+    assert.equal(live.size, 0, "Pause : pas de repli non plus");
     shortcuts.apply(cfg);
     shortcuts.release();
     assert.equal(live.size, 0);
@@ -3188,6 +3197,37 @@ async function main() {
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
+    }
+    // The watchdog asks again every 3 s after a refused daemon start.
+    {
+      const wrong = eg.createDaemonRefusalLatch();
+      assert.equal(wrong.isFinal(), false);
+      assert.equal(wrong.refuse("hash_mismatch"), true, "Premier refus : message");
+      assert.equal(wrong.isFinal(), true, "Mauvaise empreinte : plus d'essai avant redémarrage");
+      assert.equal(wrong.refuse("hash_mismatch"), false, "Pas de second message");
+      const missing = eg.createDaemonRefusalLatch();
+      missing.refuse("missing_expected_hash");
+      assert.equal(missing.isFinal(), true);
+      const locked = eg.createDaemonRefusalLatch();
+      assert.equal(locked.refuse("unreadable"), true);
+      assert.equal(locked.isFinal(), false, "Fichier illisible : réessayé");
+      assert.equal(locked.refuse("unreadable"), false, "Sans répéter le message");
+      assert.equal(locked.refuse("hash_mismatch"), false);
+      assert.equal(locked.isFinal(), true);
+
+      // The single message waits for the pages that are still loading.
+      let shown = 0;
+      const loaded: Array<() => void> = [];
+      const page = (loading: boolean) => ({ isLoading: () => loading, once: (_ev: string, cb: () => void) => loaded.push(cb) });
+      eg.whenPagesLoaded([null, page(false)], () => shown++);
+      assert.equal(shown, 1, "Pages prêtes : message tout de suite");
+      eg.whenPagesLoaded([page(true), page(true)], () => shown++);
+      loaded[0]();
+      assert.equal(shown, 1, "Une page encore en chargement : on attend");
+      loaded[1]();
+      assert.equal(shown, 2);
+      assert.ok(mainSrc.includes("daemonStartInFlight || daemonRefusal.isFinal()"), "Daemon refusé : le chien de garde ne le relance pas");
+      assert.match(mainSrc, /if \(daemonRefusal\.refuse\(integrity\.reason\)\) \{[\s\S]{0,200}?notifyDaemonRefused\(\);/, "Message d'empreinte affiché une seule fois");
     }
     // Every launching function checks the guard before its first launch, as a whole.
     const guardBefore = (src: string, start: string, sink: string, guardText: string) => {

@@ -46,12 +46,20 @@ function toAccelerator(trigger) {
   return parts.join("+");
 }
 
-/** Accelerators the configuration asks for (none while the wheel is paused). */
+// Kept when the configuration holds no usable key trigger.
+const DEFAULT_ACCELERATOR = "Alt+Space";
+
+/**
+ * Accelerators to register (none while the wheel is paused). Mouse buttons need
+ * the native daemon: with no usable key trigger, Alt+Space stays, so the
+ * keyboard can always open the wheel.
+ */
 function wantedAccelerators(settings) {
   if (!settings || settings.paused) return [];
   const secondary = settings.secondaryTrigger;
   const list = [toAccelerator(settings.trigger), secondary && secondary.enabled ? toAccelerator(secondary) : null];
-  return [...new Set(list.filter(Boolean))];
+  const wanted = [...new Set(list.filter(Boolean))];
+  return wanted.length ? wanted : [DEFAULT_ACCELERATOR];
 }
 
 /**
