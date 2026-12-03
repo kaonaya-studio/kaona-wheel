@@ -1900,15 +1900,12 @@ export const StudioDashboard: React.FC = () => {
 
       {/* ─── LEFT SIDEBAR (Orb Soft Transparent PNG + Clean Kaona Header) ─── */}
       <aside className="kaona__side">
-        <div
-          className={`flex items-center gap-3 px-2.5 pb-5 app-drag-region ${
-            wheelBridge.platform === "darwin" ? "pt-8" : ""
-          }`}
-        >
+        {/* Same corner as Kaona Flow: orb at 28 px, 10 px gap, wordmark. */}
+        <div className="flex items-center gap-2.5 px-2.5 pt-0.5 pb-3.5 app-drag-region">
           <img
             src="./orb-soft.png"
             alt="Kaona Wheel"
-            className="w-8 h-8 object-contain shrink-0 select-none pointer-events-none"
+            className="w-7 h-7 object-contain shrink-0 select-none pointer-events-none"
           />
           <div className="min-w-0 flex-1">
             <div className="kaona-brand-wordmark truncate">
@@ -5669,7 +5666,7 @@ export const StudioDashboard: React.FC = () => {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h2 className="text-base font-semibold text-[var(--k-fg)]">
-                            Kaona Wheel v{appInfo?.version || config.version || "2.5.2"}
+                            Kaona <span className="brand__light">Wheel</span> v{appInfo?.version || config.version || "2.5.2"}
                           </h2>
                           {isStoreBuild ? (
                             // Microsoft Store (MSIX) build: the Store installs updates.
@@ -6029,54 +6026,52 @@ export const StudioDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Top-Right Frameless Window Controls (Windows & Linux only; macOS uses native Apple traffic lights on the left) */}
-      {wheelBridge.platform !== "darwin" && (
-        <div className="k-winbar">
-          <div className="k-winbtns">
-            <button
-              type="button"
-              onClick={() => wheelBridge.minimizeWindow()}
-              className="k-winbtn"
-              title={t(locale, "topbar.minimize")}
-              aria-label={t(locale, "topbar.minimize")}
-            >
-              <svg viewBox="0 0 10 10" width="10" height="10">
-                <path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => wheelBridge.toggleMaximizeWindow().then(setIsMaximized)}
-              className="k-winbtn"
-              title={t(locale, "topbar.maximize")}
-              aria-label={t(locale, "topbar.maximize")}
-            >
-              <svg viewBox="0 0 10 10" width="10" height="10">
-                <rect
-                  x="1.5"
-                  y="1.5"
-                  width="7"
-                  height="7"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.1"
-                />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => wheelBridge.closeWindow()}
-              className="k-winbtn k-winbtn--close"
-              title={t(locale, "topbar.close")}
-              aria-label={t(locale, "topbar.close")}
-            >
-              <svg viewBox="0 0 10 10" width="10" height="10">
-                <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.1" />
-              </svg>
-            </button>
-          </div>
+      {/* Top-Right Frameless Window Controls (Windows, macOS & Linux) */}
+      <div className="k-winbar">
+        <div className="k-winbtns">
+          <button
+            type="button"
+            onClick={() => wheelBridge.minimizeWindow()}
+            className="k-winbtn"
+            title={t(locale, "topbar.minimize")}
+            aria-label={t(locale, "topbar.minimize")}
+          >
+            <svg viewBox="0 0 10 10" width="10" height="10">
+              <path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => wheelBridge.toggleMaximizeWindow().then(setIsMaximized)}
+            className="k-winbtn"
+            title={t(locale, "topbar.maximize")}
+            aria-label={t(locale, "topbar.maximize")}
+          >
+            <svg viewBox="0 0 10 10" width="10" height="10">
+              <rect
+                x="1.5"
+                y="1.5"
+                width="7"
+                height="7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.1"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => wheelBridge.closeWindow()}
+            className="k-winbtn k-winbtn--close"
+            title={t(locale, "topbar.close")}
+            aria-label={t(locale, "topbar.close")}
+          >
+            <svg viewBox="0 0 10 10" width="10" height="10">
+              <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.1" />
+            </svg>
+          </button>
         </div>
-      )}
+      </div>
     </div>
   );
 };

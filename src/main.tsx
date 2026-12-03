@@ -6,6 +6,11 @@ import "../vendor/kaona-kit/1.3.0/kaona-sons-reglages.js";
 import "../vendor/kaona-kit/1.3.0/kaona-motion.css";
 import App from "./App";
 import "./index.css";
+import { wheelBridge } from "./bridge/wheelBridge";
+import { installSmartScrollbars } from "./core/smartScrollbars";
+
+document.documentElement.dataset.platform = wheelBridge.platform;
+installSmartScrollbars();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

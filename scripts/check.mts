@@ -627,8 +627,8 @@ async function main() {
   const studioSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
   assert.ok(studioSrc.includes("viewBox={`0 0 ${previewSize} ${previewSize}`}"), "Aperçu roue SVG responsive viewBox requis (anti-crop 4 côtés)");
   assert.ok(!studioSrc.includes("k-winbtn--settings") && !studioSrc.includes("k-winbtn--bug"), "Barre de fenêtre en haut à droite épurée (3 contrôles natifs uniquement)");
-  assert.ok(studioSrc.includes('wheelBridge.platform !== "darwin"'), "Masquage complet des boutons fenêtre Windows sur macOS requis");
-  assert.ok(studioSrc.includes('wheelBridge.platform === "darwin" ? "pt-8"'), "Espace sous les feux tricolores macOS requis");
+  assert.ok(studioSrc.includes('className="k-winbar"') && !studioSrc.includes('wheelBridge.platform !== "darwin"'), "Boutons fenêtre en haut à droite sur toutes les plateformes, macOS compris");
+  assert.ok(!studioSrc.includes('"pt-8"'), "Plus d'espace réservé aux feux tricolores macOS");
   assert.ok(studioSrc.includes("deleteAllNonGlobalProfiles"), "Bouton suppression complète des profils par logiciel requis");
   assert.ok(studioSrc.includes("setBugModalOpen(true)") && studioSrc.includes('topbar.reportBug'), "Bouton Signaler un bug discret en haut à droite de Paramètres requis");
   assert.ok(studioSrc.includes("deletedProfileIds"), "Suppression persistante des profils requise (deletedProfileIds)");
@@ -2068,7 +2068,9 @@ async function main() {
     assert.equal(wins[0].webPreferences.backgroundThrottling, false, "Overlay toujours réactif");
     assert.equal(wins[0].focusable, false, "Overlay ne vole pas le focus");
     assert.equal(wins[1].frame, false, "Studio sans cadre sous Windows");
-    assert.equal(wins[2].titleBarStyle, "hiddenInset", "Studio : feux tricolores macOS");
+    assert.equal(wins[2].frame, false, "Studio sans cadre sous macOS (boutons de l'app à droite)");
+    assert.equal(wins[2].titleBarStyle, undefined, "Studio : plus de feux tricolores macOS");
+    assert.equal(wins[0].hiddenInMissionControl, true, "Overlay absent de Mission Control");
 
     // Icon: .ico on Windows, PNG elsewhere, packaged copy first.
     const exists = (set: string[]) => ({ existsSync: (f: string) => set.includes(f) });
@@ -2084,6 +2086,41 @@ async function main() {
     opts.loadWindowView(fakeWin, "studio", { isDev: false, devOrigin: "http://127.0.0.1:5189", indexHtmlPath: indexHtml });
     assert.deepEqual(loads, ["http://127.0.0.1:5189/?window=overlay", [indexHtml, { query: { window: "studio" } }]]);
     logPass("Fenêtres (electron/window-security.cjs, window-options.cjs) : navigation, IPC, webPreferences verrouillées, icône, chargement");
+  }
+
+  // 4i-bis. Shortcuts without a native daemon follow the configuration at once.
+  {
+    const { toAccelerator, createFallbackShortcuts } = createRequire(import.meta.url)("../electron/fallback-shortcuts.cjs");
+    assert.equal(toAccelerator({ kind: "key", key: "Space", alt: true }), "Alt+Space");
+    assert.equal(toAccelerator({ kind: "key", key: "ArrowUp", ctrl: true, shift: true, win: true }), "Control+Shift+Super+Up");
+    assert.equal(toAccelerator({ kind: "key", key: ";", ctrl: true }), "Control+;");
+    assert.equal(toAccelerator({ kind: "mouse", key: "F14" }), null);
+    assert.equal(toAccelerator({ kind: "key", key: "Key10" }), null);
+
+    const live = new Set<string>();
+    let registrations = 0;
+    const shortcuts = createFallbackShortcuts({
+      globalShortcut: {
+        register: (acc: string) => (registrations++, live.add(acc), true),
+        unregister: (acc: string) => live.delete(acc),
+      },
+      onTrigger: () => {},
+    });
+    const cfg = { trigger: { kind: "key", key: "Space", alt: true }, secondaryTrigger: { enabled: false, kind: "key", key: "F14" } };
+    shortcuts.apply(cfg);
+    assert.deepEqual([...live], ["Alt+Space"]);
+    shortcuts.apply({ ...cfg });
+    assert.equal(registrations, 1, "Raccourci inchangé : pas de réenregistrement");
+    shortcuts.apply({ ...cfg, trigger: { kind: "key", key: "K", ctrl: true, alt: true } });
+    assert.deepEqual([...live], ["Control+Alt+K"], "L'ancien raccourci est libéré, le nouveau actif");
+    shortcuts.apply({ ...cfg, secondaryTrigger: { enabled: true, kind: "key", key: "F9" } });
+    assert.deepEqual([...live].sort(), ["Alt+Space", "F9"]);
+    shortcuts.apply({ ...cfg, paused: true });
+    assert.equal(live.size, 0, "Pause : aucun raccourci retenu");
+    shortcuts.apply(cfg);
+    shortcuts.release();
+    assert.equal(live.size, 0);
+    logPass("Raccourcis de repli (electron/fallback-shortcuts.cjs) : appliqués à chaud, ancien libéré");
   }
 
   // 4j. IPC by domain (electron/ipc/*.cjs)
