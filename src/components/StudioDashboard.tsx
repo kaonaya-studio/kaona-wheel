@@ -5666,7 +5666,7 @@ export const StudioDashboard: React.FC = () => {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h2 className="text-base font-semibold text-[var(--k-fg)]">
-                            Kaona <span className="brand__light">Wheel</span> v{appInfo?.version || config.version || "2.5.2"}
+                            Kaona Wheel v{appInfo?.version || config.version || "2.5.2"}
                           </h2>
                           {isStoreBuild ? (
                             // Microsoft Store (MSIX) build: the Store installs updates.

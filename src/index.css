@@ -672,7 +672,7 @@ html[dir="rtl"] .k-winbtns {
   font-size: 10.5px;
 }
 
-/* ─── Kaona Kit 1.0.0 Gestures for Kaona Wheel (s2·d1, s9·b5, s13·w1, s7·d4) ─── */
+/* ─── Kaona Kit 1.0.0 Gestures for Kaona Wheel (s2·d1, s13·w1, s7·d4) ─── */
 
 /* s2·d1: Wheel born under pointer — 0 ms guard: visible immediately at opacity 1, fast scale bloom */
 @keyframes k-wheel-bloom {
