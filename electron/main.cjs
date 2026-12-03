@@ -12,6 +12,7 @@ const {
   globalShortcut,
   powerMonitor,
   safeStorage,
+  session,
   ClipboardItem,
 } = require("electron");
 const path = require("path");
@@ -33,7 +34,12 @@ const { killProcess: killProcessByPid } = require("./kill-process.cjs");
 const { createLanShareService, pickLanIpv4 } = require("./lan-share.cjs");
 const { createUpdaterService } = require("./updater.cjs");
 const { createApprovalStore } = require("./approval-store.cjs");
-const { createAppPageMatcher, installNavigationGuards, installIpcSenderGuard } = require("./window-security.cjs");
+const {
+  createAppPageMatcher,
+  installNavigationGuards,
+  installIpcSenderGuard,
+  denyWebPermissions,
+} = require("./window-security.cjs");
 const windowOptions = require("./window-options.cjs");
 const { createFallbackShortcuts } = require("./fallback-shortcuts.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
@@ -100,9 +106,10 @@ const APP_INDEX_HTML = path.join(ROOT_DIR, "dist", "index.html");
 //    webview: the preload API (executeAction, runMacro…) must never be
 //    reachable from a foreign document;
 //  - every IPC handler refuses a caller that is not the app's own page
-//    (ipcMain.handle / ipcMain.on are wrapped before any handler is registered).
+//    (ipcMain.handle / ipcMain.on are wrapped before any handler is registered);
+//  - in the installed app, DevTools close as soon as they open.
 const isAppPageUrl = createAppPageMatcher({ isDev, devOrigin: DEV_SERVER_ORIGIN, indexHtmlPath: APP_INDEX_HTML });
-installNavigationGuards(app, isAppPageUrl);
+installNavigationGuards(app, isAppPageUrl, { allowDevTools: !app.isPackaged });
 const isTrustedIpcSender = installIpcSenderGuard(ipcMain, isAppPageUrl);
 const APP_STARTED_AT = new Date().toISOString();
 const APP_STARTED_AT_MS = Date.now();
@@ -6498,6 +6505,8 @@ function startHotReloadWatcher() {
 
 // ─── App Lifecycle ───────────────────────────────────────────────────────────
 app.whenReady().then(() => {
+  // No web permission for the pages (microphone, camera, location…): see window-security.cjs.
+  denyWebPermissions(session.defaultSession);
   // The setup asks us to quit through a file instead of killing the process.
   if (app.isPackaged) watchInstallerQuitRequest({ dataDir: getDataDir(), onQuit: () => app.quit() });
   loadPrivateIntegrations();

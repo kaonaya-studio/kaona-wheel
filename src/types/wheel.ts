@@ -816,7 +816,6 @@ export interface KaonaAccountState {
   cloudDisabled?: boolean;
   devicePairing?: {
     code: string;
-    pollToken: string;
     expiresAt: number;
   } | null;
 }

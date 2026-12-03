@@ -1323,7 +1323,8 @@ async function main() {
     assert.ok(!mainSrc.includes("customUrl") && !updaterSrc.includes("customUrl"), "L'URL de mise à jour ne vient jamais de la fenêtre");
     assert.ok(updaterSrc.includes("dlResult.sha256 !== expectedSha256"), "Empreinte SHA-256 obligatoire");
     assert.ok(!mainSrc.includes('appendSwitch("in-process-gpu")') && !mainSrc.includes('"NetworkServiceInProcess2")'));
-    assert.ok(mainSrc.includes("installNavigationGuards(app, isAppPageUrl)") && mainSrc.includes("installIpcSenderGuard(ipcMain, isAppPageUrl)"), "Verrouillage des fenêtres et de l'IPC branché dans main.cjs");
+    assert.ok(mainSrc.includes("installNavigationGuards(app, isAppPageUrl, { allowDevTools: !app.isPackaged })") && mainSrc.includes("installIpcSenderGuard(ipcMain, isAppPageUrl)"), "Verrouillage des fenêtres et de l'IPC branché dans main.cjs (DevTools fermés dans l'appli installée)");
+    assert.ok(mainSrc.includes("denyWebPermissions(session.defaultSession);"), "Aucune permission web accordée aux pages (audit 02/12, P2-7)");
     assert.ok(!mainSrc.includes("new BrowserWindow({"), "Toutes les fenêtres passent par window-options.cjs (webPreferences verrouillées)");
     logPass("Import & Cloud Sync validés (liste fermée, actions sensibles en attente d'approbation), OTA SHA-256 obligatoire, navigation verrouillée");
   }
@@ -1724,6 +1725,72 @@ async function main() {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
     logPass("Partage LAN (electron/lan-share.cjs) : validation fichier, HTTP GET/404/405 et auto-fermeture validés");
+  }
+
+  // 4e-bis. LAN share limits (audit 02/12, P2-2): downloads in progress count,
+  // an interrupted one frees its place, symbolic links are refused.
+  {
+    const http = require("node:http");
+    const { createLanShareService, LAN_SHARE_MAX_DOWNLOADS } = require("../electron/lan-share.cjs");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-lan-limits-"));
+    const bigFile = path.join(tmpDir, "big.bin");
+    fs.writeFileSync(bigFile, Buffer.alloc(16 * 1024 * 1024, 7));
+    const svc = createLanShareService({
+      getLocalLanIp: () => "127.0.0.2",
+      openOverlayTool: () => {},
+      broadcast: () => {},
+      msgLocale: (fr: string) => fr,
+    });
+    const held: any[] = [];
+    // Opens a GET and keeps it paused (the response cannot finish).
+    const openPaused = (url: string) =>
+      new Promise<any>((resolve, reject) => {
+        const req = http.get(url, (res: any) => {
+          res.pause();
+          resolve({ req, res });
+        });
+        req.on("error", reject);
+      });
+    try {
+      const started = await svc.startEphemeralLanFileShare(bigFile);
+      assert.equal(started.ok, true);
+      for (let i = 0; i < LAN_SHARE_MAX_DOWNLOADS; i += 1) {
+        const h = await openPaused(started.url);
+        assert.equal(h.res.statusCode, 200);
+        held.push(h);
+      }
+      const extra = await fetch(started.url);
+      assert.equal(extra.status, 429, "P2-2 : téléchargements simultanés limités");
+      await extra.text();
+      const head = await fetch(started.url, { method: "HEAD" });
+      assert.equal(head.status, 200, "HEAD (sonde d'un téléphone) toujours servi");
+      // An interrupted download frees its place without being counted.
+      const cut = held.pop();
+      cut.req.destroy();
+      await new Promise((r) => setTimeout(r, 80));
+      const full = await fetch(started.url);
+      assert.equal(full.status, 200, "Un téléchargement interrompu libère sa place");
+      assert.equal((await full.arrayBuffer()).byteLength, 16 * 1024 * 1024);
+      assert.equal(svc.getState().active, true);
+      {
+        let link = "";
+        try {
+          link = path.join(tmpDir, "lien.bin");
+          fs.symlinkSync(bigFile, link, "file");
+        } catch {
+          link = ""; // Windows without the symlink privilege: case not testable here.
+        }
+        if (link) assert.deepEqual(await svc.startEphemeralLanFileShare(link), { ok: false, error: "NOT_A_FILE" }, "P2-2 : lien symbolique refusé");
+      }
+    } finally {
+      for (const h of held) h.req.destroy();
+      svc.close();
+      await new Promise((r) => setTimeout(r, 20));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    const lanSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8");
+    assert.ok(lanSrc.includes("srv.maxConnections = LAN_SHARE_MAX_CONNECTIONS;") && lanSrc.includes("srv.headersTimeout = LAN_SHARE_HEADERS_TIMEOUT_MS;") && lanSrc.includes("srv.setTimeout(LAN_SHARE_IDLE_TIMEOUT_MS"), "P2-2 : connexions et délais bornés");
+    logPass("Partage LAN : téléchargements en cours comptés, interruption non comptée, liens symboliques refusés, connexions bornées");
   }
 
   // 4f. Updater service (electron/updater.cjs)

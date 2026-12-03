@@ -8,6 +8,20 @@ const crypto = require("node:crypto");
 // completed downloads, server closed as soon as no link is left.
 const LAN_SHARE_TTL_MS = 25 * 60 * 1000;
 const LAN_SHARE_MAX_DOWNLOADS = 3;
+// Socket limits: a handful of phones at most, no connection left hanging.
+const LAN_SHARE_MAX_CONNECTIONS = 8;
+const LAN_SHARE_HEADERS_TIMEOUT_MS = 10 * 1000;
+const LAN_SHARE_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+
+/** Regular file only: a symbolic link (or anything else) is refused. */
+function lstatRegularFile(filePath) {
+  try {
+    const st = fs.lstatSync(filePath);
+    return st.isFile() ? st : null;
+  } catch {
+    return null;
+  }
+}
 
 function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgLocale }) {
   let lanShareServer = null;
@@ -63,20 +77,17 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
       const parts = u.pathname.split("/").filter(Boolean);
       if (parts[0] !== "dl" || !parts[1]) return fail(404, "Not Found");
       const entry = lanSharedFiles.get(parts[1]);
-      let stat = null;
-      try {
-        stat = entry ? fs.statSync(entry.filePath) : null;
-      } catch {}
-      if (
-        !entry ||
-        entry.expiresAt < Date.now() ||
-        entry.downloads >= LAN_SHARE_MAX_DOWNLOADS ||
-        !stat ||
-        !stat.isFile()
-      ) {
+      const stat = entry ? lstatRegularFile(entry.filePath) : null;
+      if (!entry || entry.expiresAt < Date.now() || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS || !stat) {
         lanSharedFiles.delete(parts[1]);
         setImmediate(closeLanShareServerIfIdle);
         return fail(410, "Link expired");
+      }
+      // Downloads in progress count against the limit too: parallel requests
+      // cannot all pass. One cut short frees its place but is not counted
+      // (phones often probe or resume first); only a full download is.
+      if (req.method === "GET" && entry.downloads + (entry.active || 0) >= LAN_SHARE_MAX_DOWNLOADS) {
+        return fail(429, "Too Many Downloads");
       }
       res.writeHead(200, {
         "Content-Type": "application/octet-stream",
@@ -85,13 +96,19 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
         "Cache-Control": "no-store",
       });
       if (req.method === "HEAD") return res.end();
+      entry.active = (entry.active || 0) + 1;
+      let settled = false;
+      const settle = (completed) => {
+        if (settled) return;
+        settled = true;
+        entry.active -= 1;
+        if (completed) entry.downloads += 1;
+        setImmediate(closeLanShareServerIfIdle);
+      };
       const stream = fs.createReadStream(entry.filePath);
       stream.on("error", () => res.destroy());
-      res.on("finish", () => {
-        // Only a download sent in full counts (phones often probe or resume first).
-        entry.downloads += 1;
-        setImmediate(closeLanShareServerIfIdle);
-      });
+      res.on("finish", () => settle(true));
+      res.on("close", () => settle(false));
       stream.pipe(res);
     } catch {
       fail(500, "Error");
@@ -108,6 +125,10 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
     }
     return new Promise((resolve, reject) => {
       const srv = http.createServer(handleLanShareRequest);
+      srv.maxConnections = LAN_SHARE_MAX_CONNECTIONS;
+      srv.headersTimeout = LAN_SHARE_HEADERS_TIMEOUT_MS;
+      srv.requestTimeout = LAN_SHARE_HEADERS_TIMEOUT_MS * 3;
+      srv.setTimeout(LAN_SHARE_IDLE_TIMEOUT_MS, (socket) => socket.destroy());
       srv.on("error", reject);
       srv.on("clientError", (_err, socket) => socket.destroy());
       srv.listen(0, host, () => {
@@ -125,11 +146,8 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
   }
 
   async function startEphemeralLanFileShare(filePath) {
-    let stat = null;
-    try {
-      stat = fs.statSync(filePath);
-    } catch {}
-    if (!stat || !stat.isFile()) {
+    const stat = lstatRegularFile(filePath);
+    if (!stat) {
       broadcast("toast:notify", {
         label: msgLocale(
           "Partage LAN : seuls les fichiers peuvent être partagés (compressez un dossier en ZIP d'abord).",
