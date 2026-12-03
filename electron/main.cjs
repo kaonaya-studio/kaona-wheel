@@ -45,7 +45,13 @@ const { registerShelfIpc } = require("./ipc/shelf-ipc.cjs");
 const { registerConfigIpc } = require("./ipc/config-ipc.cjs");
 const { registerSystemIpc } = require("./ipc/system-ipc.cjs");
 const { isTrustedUpdateDownloadUrl } = require("./update-signature.cjs");
-const { createLaunchGuard, verifyDaemonIntegrity, NATIVE_INTEGRITY_FILE } = require("./elevation-guard.cjs");
+const {
+  createLaunchGuard,
+  createDaemonRefusalLatch,
+  whenPagesLoaded,
+  verifyDaemonIntegrity,
+  NATIVE_INTEGRITY_FILE,
+} = require("./elevation-guard.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
@@ -122,6 +128,8 @@ let daemonReady = false;
 let hookStdoutBuffer = "";
 // True while the elevation check that precedes a daemon start is pending.
 let daemonStartInFlight = false;
+// Administrator mode: what to do once the daemon has been refused.
+const daemonRefusal = createDaemonRefusalLatch();
 let pendingRequests = new Map();
 let daemonWatchdogTimer = null;
 
@@ -1094,7 +1102,7 @@ function startNativeDaemon() {
   if (hookProc && !hookProc.killed && hookProc.exitCode === null) {
     return;
   }
-  if (daemonStartInFlight) return;
+  if (daemonStartInFlight || daemonRefusal.isFinal()) return;
 
   const daemonSpec = resolveNativeDaemonCommand();
   if (!daemonSpec) {
@@ -1128,19 +1136,32 @@ function startNativeDaemon() {
         packaged: app.isPackaged,
       });
       if (!integrity.ok) {
-        // No retry loop: the file will not fix itself. Restarting Wheel normally works.
-        console.error("[Kaona Wheel] wheel-hook.exe not started in Administrator mode:", integrity.reason);
-        broadcast("toast:notify", {
-          label: msgLocale(
-            "Mode Administrateur : le module natif a été modifié, il n'est pas lancé. Réinstallez Kaona Wheel ou relancez-le normalement.",
-            "Administrator mode: the native module was modified and is not started. Reinstall Kaona Wheel or restart it normally."
-          ),
-          icon: "Shield",
-        });
+        // The watchdog comes back every 3 s: said once, and see createDaemonRefusalLatch.
+        if (daemonRefusal.refuse(integrity.reason)) {
+          console.error("[Kaona Wheel] wheel-hook.exe not started in Administrator mode:", integrity.reason);
+          notifyDaemonRefused();
+        }
         return;
       }
       spawnNativeDaemon(daemonSpec);
     });
+}
+
+// At startup the daemon is refused before the windows have loaded: wait for them.
+function notifyDaemonRefused() {
+  const pages = [overlayWindow, studioWindow].map((w) => (w && !w.isDestroyed() ? w.webContents : null));
+  whenPagesLoaded(pages, () => {
+    setTimeout(() => {
+      if (isQuitting) return;
+      broadcast("toast:notify", {
+        label: msgLocale(
+          "Mode Administrateur : le module natif a été modifié, il n'est pas lancé. Réinstallez Kaona Wheel ou relancez-le normalement.",
+          "Administrator mode: the native module was modified and is not started. Reinstall Kaona Wheel or restart it normally."
+        ),
+        icon: "Shield",
+      });
+    }, 1000);
+  });
 }
 
 function spawnNativeDaemon(daemonSpec) {
