@@ -614,6 +614,12 @@ function collectSensitive(config) {
     }
   }
   for (const macro of Array.isArray(config.macros) ? config.macros : []) add(describeMacro(macro));
+  // Snippets are typed with the same sink as a text_snippet slice (the Studio
+  // sends { type: "text_snippet", text: body }), so the same fingerprint: a body
+  // with a line break or {enter} that came from a file or the cloud is held.
+  for (const sn of Array.isArray(config.snippets) ? config.snippets : []) {
+    if (isObj(sn) && typeof sn.body === "string") visit({ type: "text_snippet", text: sn.body });
+  }
   return Array.from(found.values());
 }
 

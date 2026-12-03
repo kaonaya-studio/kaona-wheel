@@ -177,8 +177,57 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
   };
 }
 
+// ─── Which address is "the LAN" ──────────────────────────────────────────────
+// os.networkInterfaces() lists VPN and virtual adapters too, often before the
+// real network card (Tailscale first on Windows). The share must bind to the
+// local network the phone is on, so:
+//  - never loopback, link-local (169.254/16) nor carrier-grade NAT
+//    (100.64/10: Tailscale and other mesh VPNs);
+//  - private ranges (10/8, 172.16/12, 192.168/16) first, physical adapters
+//    before virtual ones (Hyper-V, WSL, Docker, VirtualBox, VMware);
+//  - anything else only when nothing better exists (behaviour unchanged).
+const VIRTUAL_ADAPTER_RE = /vethernet|hyper-v|wsl|docker|virtualbox|vmware|vboxnet|\bveth|\bbr-|tailscale|zerotier|wireguard|\butun|\bwg\d/i;
+
+function parseIpv4(address) {
+  const parts = String(address || "").split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : NaN));
+  return nums.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ? nums : null;
+}
+
+function isPrivateIpv4(o) {
+  return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
+}
+
+/** Carrier-grade NAT 100.64.0.0/10 (second octet 64 to 127): Tailscale, mesh VPNs. */
+function isCgnatIpv4(o) {
+  return o[0] === 100 && o[1] >= 64 && o[1] <= 127;
+}
+
+/**
+ * Picks the LAN IPv4 address from an os.networkInterfaces() result, or
+ * "127.0.0.1" when there is none (the share then refuses to start).
+ */
+function pickLanIpv4(nets) {
+  const candidates = [];
+  let order = 0;
+  for (const [name, list] of Object.entries(nets || {})) {
+    for (const net of Array.isArray(list) ? list : []) {
+      if (!net || net.internal) continue;
+      if (net.family !== "IPv4" && net.family !== 4) continue;
+      const o = parseIpv4(net.address);
+      if (!o || o[0] === 127 || o[0] === 0 || (o[0] === 169 && o[1] === 254) || isCgnatIpv4(o)) continue;
+      const rank = (isPrivateIpv4(o) ? 0 : 2) + (VIRTUAL_ADAPTER_RE.test(name) ? 1 : 0);
+      candidates.push({ address: net.address, rank, order: order++ });
+    }
+  }
+  candidates.sort((a, b) => a.rank - b.rank || a.order - b.order);
+  return candidates.length > 0 ? candidates[0].address : "127.0.0.1";
+}
+
 module.exports = {
   LAN_SHARE_TTL_MS,
   LAN_SHARE_MAX_DOWNLOADS,
   createLanShareService,
+  pickLanIpv4,
 };
