@@ -34,6 +34,45 @@ const FORBIDDEN_KEY_RE = /key|token|secret|password|passwd|session|salt|cookie/i
 const VALID_KEY_RE = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
 const MAX_ENTRY_BYTES = 15200; // Strictly under kaona-api's 16384-byte per-key limit
 const MAX_BATCH_BYTES = 40000; // Strictly under kaona-api's 64KB body limit
+// A Kaona ID answer is a few kilobytes: anything past this is refused, unread.
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+/** Reads a fetch Response as text, refusing more than `maxBytes` (header first, then bytes read). */
+async function readResponseTextCapped(res, maxBytes = MAX_RESPONSE_BYTES) {
+  const tooLarge = () => {
+    const err = new Error("Réponse de Kaona Cloud trop volumineuse.");
+    err.code = "RESPONSE_TOO_LARGE";
+    return err;
+  };
+  const declared = Number(res.headers && res.headers.get ? res.headers.get("content-length") : NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try {
+      if (res.body && res.body.cancel) await res.body.cancel();
+    } catch {}
+    throw tooLarge();
+  }
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw tooLarge();
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try {
+        await reader.cancel();
+      } catch {}
+      throw tooLarge();
+    }
+    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 function profileCloudKey(profileId) {
   const hex = crypto.createHash("sha1").update(String(profileId || "global")).digest("hex").slice(0, 16);
@@ -461,7 +500,7 @@ function createKaonaCloudSync({
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
       });
-      const text = await res.text();
+      const text = await readResponseTextCapped(res);
       let data = null;
       try {
         data = text ? JSON.parse(text) : null;
@@ -823,8 +862,10 @@ function createKaonaCloudSync({
           const idx = (currentCfg.profiles || []).findIndex((p) => p.id === rProf.id);
           if (idx >= 0) {
             currentCfg.profiles[idx] = mergeCloudProfilePreservingLocalIcons(rProf, currentCfg.profiles[idx]);
-          } else {
+          } else if (currentCfg.profiles.length < configGuard.MAX_PROFILES) {
             currentCfg.profiles.push(rProf);
+          } else {
+            continue; // profile limit reached: the rest of the remote ones are ignored
           }
           syncMeta.timestamps[rKey] = rEntry.at;
           mergedAnyFromRemote = true;
@@ -954,6 +995,8 @@ function createKaonaCloudSync({
 }
 
 module.exports = {
+  MAX_RESPONSE_BYTES,
+  readResponseTextCapped,
   createKaonaCloudSync,
   AUTO_NETWORK_DELAY_MS,
   resolveApiBase,

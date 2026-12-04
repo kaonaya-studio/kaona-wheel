@@ -10,6 +10,8 @@
 //    exists for it), so its SHA-256 must match the value written into
 //    app.asar at build time (electron/native-integrity.json). Enforced for
 //    an elevated, packaged app only; fails closed when the value is missing.
+//    It is checked on a copy placed in a folder only Administrators can write
+//    to (prepareElevatedDaemonCopy), and that copy is what starts.
 //
 // No dependency on Electron: scripts/check.mts loads this module directly.
 
@@ -94,27 +96,155 @@ function verifyDaemonIntegrity({ exePath, manifestPath, elevated, packaged, fs =
   return { ok: true, checked: true };
 }
 
+/** Refusals that may come from a passing state (antivirus scan, lock): tried again, a few times. */
+const RETRYABLE_REFUSALS = new Set(["unreadable", "copy_failed"]);
+const MAX_RETRYABLE_REFUSALS = 3;
+
 /**
  * Remembers a refused daemon start: the watchdog asks again every few seconds.
  *  - The user is told once per run.
- *  - A wrong or unrecorded hash is final until Wheel restarts: the file will
- *    not fix itself, and each new try would be one more chance to swap it
- *    between the check and the start.
- *  - An unreadable file (antivirus scan, lock) may be tried again, silently.
+ *  - A wrong or unrecorded hash, or a folder whose rights could not be set,
+ *    is final until Wheel restarts: the file will not fix itself, and each
+ *    new try would be one more chance to swap it between the check and the start.
+ *  - An unreadable file or a failed copy may be tried again, silently, but
+ *    the third one is final: a program that locks and releases the file
+ *    does not get unlimited tries.
  */
-function createDaemonRefusalLatch() {
+function createDaemonRefusalLatch({ maxRetries = MAX_RETRYABLE_REFUSALS } = {}) {
   let told = false;
   let final = false;
+  let retries = 0;
   return {
     isFinal: () => final,
     /** Records a refusal; true when the user has not been told yet. */
     refuse(reason) {
-      if (reason !== "unreadable") final = true;
+      if (!RETRYABLE_REFUSALS.has(reason) || ++retries >= maxRetries) final = true;
       const first = !told;
       told = true;
       return first;
     },
   };
+}
+
+// ─── Elevated daemon copy ────────────────────────────────────────────────────
+// Kaona Wheel is installed per user, in a folder the standard account can
+// write to. Checking wheel-hook.exe there and then starting it by its path
+// leaves a gap (the file, or a DLL or .exe.config beside it, can be swapped
+// in between). Elevated, the daemon is copied alone into a new folder under
+// Program Files that only Administrators and SYSTEM can write to; the hash is
+// checked on that copy, and that copy is what starts.
+const ADMIN_DAEMON_DIR_NAME = "Kaona Wheel Admin";
+// By SID: group names are translated (« Administrateurs » on a French Windows).
+const SID_ADMINISTRATORS = "*S-1-5-32-544";
+const SID_SYSTEM = "*S-1-5-18";
+const SID_USERS = "*S-1-5-32-545";
+
+/** icacls arguments that leave `dir` writable by Administrators and SYSTEM only (Users: read and run). */
+function adminOnlyAclArgs(dir) {
+  return [
+    [dir, "/setowner", SID_ADMINISTRATORS, "/q"],
+    [
+      dir,
+      "/inheritance:r",
+      "/grant:r",
+      `${SID_ADMINISTRATORS}:(OI)(CI)F`,
+      `${SID_SYSTEM}:(OI)(CI)F`,
+      `${SID_USERS}:(OI)(CI)RX`,
+      "/q",
+    ],
+  ];
+}
+
+function isPlainDirectory(p, fs) {
+  try {
+    const st = fs.lstatSync(p);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+const isAccessDenied = (err) => !!err && (err.code === "EPERM" || err.code === "EACCES");
+
+/**
+ * Copies `sourceExe` alone into a new folder `<programFilesDir>\Kaona Wheel Admin\<random>`.
+ * `runIcacls(args)` resolves true when icacls succeeded.
+ * Resolves { ok: true, dir, exePath } or { ok: false, reason }:
+ *  - "not_admin": Program Files refused the folder, so this process is not elevated;
+ *  - "acl_failed": a folder is a link, or its rights could not be set;
+ *  - "copy_failed": anything else.
+ */
+async function prepareElevatedDaemonCopy({
+  sourceExe,
+  programFilesDir,
+  runIcacls,
+  fs = nodeFs,
+  randomName = () => nodeCrypto.randomBytes(12).toString("hex"),
+}) {
+  if (!sourceExe || !programFilesDir || !isPlainDirectory(programFilesDir, fs)) {
+    return { ok: false, reason: "copy_failed" };
+  }
+  const root = path.join(programFilesDir, ADMIN_DAEMON_DIR_NAME);
+  try {
+    fs.mkdirSync(root);
+  } catch (err) {
+    if (isAccessDenied(err)) return { ok: false, reason: "not_admin" };
+    if (!err || err.code !== "EEXIST") return { ok: false, reason: "copy_failed" };
+  }
+  if (!isPlainDirectory(root, fs)) return { ok: false, reason: "acl_failed" };
+  const dir = path.join(root, randomName());
+  try {
+    fs.mkdirSync(dir); // not recursive: a folder that already exists is refused
+  } catch (err) {
+    return { ok: false, reason: isAccessDenied(err) ? "not_admin" : "copy_failed" };
+  }
+  const removeDir = () => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  };
+  // Rights first, so the copy inherits them.
+  for (const target of [root, dir]) {
+    for (const args of adminOnlyAclArgs(target)) {
+      let done = false;
+      try {
+        done = !!(await runIcacls(args));
+      } catch {
+        done = false;
+      }
+      if (!done) {
+        removeDir();
+        return { ok: false, reason: "acl_failed" };
+      }
+    }
+  }
+  const exePath = path.join(dir, path.basename(String(sourceExe)));
+  try {
+    fs.copyFileSync(sourceExe, exePath, fs.constants.COPYFILE_EXCL);
+  } catch {
+    removeDir();
+    return { ok: false, reason: "copy_failed" };
+  }
+  return { ok: true, dir, exePath };
+}
+
+/** Removes the copies left by earlier elevated runs (a running daemon keeps its file locked). */
+function sweepElevatedDaemonCopies({ programFilesDir, keep = "", fs = nodeFs }) {
+  const root = path.join(String(programFilesDir || ""), ADMIN_DAEMON_DIR_NAME);
+  if (!programFilesDir || !isPlainDirectory(root, fs)) return;
+  let names = [];
+  try {
+    names = fs.readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const p = path.join(root, name);
+    if (keep && path.resolve(p) === path.resolve(keep)) continue;
+    try {
+      fs.rmSync(p, { recursive: true, force: true });
+    } catch {}
+  }
 }
 
 /**
@@ -133,7 +263,11 @@ function whenPagesLoaded(pages, fn) {
 }
 
 module.exports = {
+  ADMIN_DAEMON_DIR_NAME,
   NATIVE_INTEGRITY_FILE,
+  adminOnlyAclArgs,
+  prepareElevatedDaemonCopy,
+  sweepElevatedDaemonCopies,
   createDaemonRefusalLatch,
   whenPagesLoaded,
   createLaunchGuard,

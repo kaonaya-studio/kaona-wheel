@@ -12,6 +12,8 @@ const LAN_SHARE_MAX_DOWNLOADS = 3;
 const LAN_SHARE_MAX_CONNECTIONS = 8;
 const LAN_SHARE_HEADERS_TIMEOUT_MS = 10 * 1000;
 const LAN_SHARE_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+// A reader that keeps a download open by reading a little at a time is cut off.
+const LAN_SHARE_MAX_DOWNLOAD_MS = 10 * 60 * 1000;
 
 /** Regular file only: a symbolic link (or anything else) is refused. */
 function lstatRegularFile(filePath) {
@@ -19,6 +21,30 @@ function lstatRegularFile(filePath) {
     const st = fs.lstatSync(filePath);
     return st.isFile() ? st : null;
   } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens the shared file once and checks the descriptor, not the path: it must
+ * still be the very file chosen when the link was made (same volume and file
+ * id). A file swapped since, or a link put in its place, is refused.
+ * Returns { fd, size } or null.
+ */
+function openSharedFile(entry) {
+  const noFollow = process.platform !== "win32" && fs.constants.O_NOFOLLOW ? fs.constants.O_NOFOLLOW : 0;
+  let fd = null;
+  try {
+    fd = fs.openSync(entry.realPath, fs.constants.O_RDONLY | noFollow);
+    const st = fs.fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.dev !== entry.dev || st.ino !== entry.ino) throw new Error("changed");
+    return { fd, size: st.size };
+  } catch {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
     return null;
   }
 }
@@ -77,35 +103,46 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
       const parts = u.pathname.split("/").filter(Boolean);
       if (parts[0] !== "dl" || !parts[1]) return fail(404, "Not Found");
       const entry = lanSharedFiles.get(parts[1]);
-      const stat = entry ? lstatRegularFile(entry.filePath) : null;
-      if (!entry || entry.expiresAt < Date.now() || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS || !stat) {
+      const expire = () => {
         lanSharedFiles.delete(parts[1]);
         setImmediate(closeLanShareServerIfIdle);
         return fail(410, "Link expired");
-      }
+      };
+      if (!entry || entry.expiresAt < Date.now() || entry.downloads >= LAN_SHARE_MAX_DOWNLOADS) return expire();
       // Downloads in progress count against the limit too: parallel requests
       // cannot all pass. One cut short frees its place but is not counted
       // (phones often probe or resume first); only a full download is.
       if (req.method === "GET" && entry.downloads + (entry.active || 0) >= LAN_SHARE_MAX_DOWNLOADS) {
         return fail(429, "Too Many Downloads");
       }
+      const opened = openSharedFile(entry);
+      if (!opened) return expire();
       res.writeHead(200, {
         "Content-Type": "application/octet-stream",
-        "Content-Length": stat.size,
+        "Content-Length": String(opened.size),
         "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(entry.filePath))}`,
         "Cache-Control": "no-store",
       });
-      if (req.method === "HEAD") return res.end();
+      if (req.method === "HEAD") {
+        try {
+          fs.closeSync(opened.fd);
+        } catch {}
+        return res.end();
+      }
       entry.active = (entry.active || 0) + 1;
+      const stream = fs.createReadStream(null, { fd: opened.fd, autoClose: true });
+      const deadline = setTimeout(() => res.destroy(), LAN_SHARE_MAX_DOWNLOAD_MS);
       let settled = false;
       const settle = (completed) => {
         if (settled) return;
         settled = true;
+        clearTimeout(deadline);
+        // pipe() leaves the source open when the client goes away: close the file here.
+        if (!completed) stream.destroy();
         entry.active -= 1;
         if (completed) entry.downloads += 1;
         setImmediate(closeLanShareServerIfIdle);
       };
-      const stream = fs.createReadStream(entry.filePath);
       stream.on("error", () => res.destroy());
       res.on("finish", () => settle(true));
       res.on("close", () => settle(false));
@@ -165,10 +202,21 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
       });
       return { ok: false, error: "NO_LAN" };
     }
+    // The file is pinned now: its real path (no link left in it) and its id.
+    let realPath = "";
+    let pinned = null;
+    try {
+      realPath = fs.realpathSync(filePath);
+      pinned = fs.lstatSync(realPath, { bigint: true });
+    } catch {}
+    if (!pinned || !pinned.isFile()) return { ok: false, error: "NOT_A_FILE" };
     const port = await ensureLanShareServer(lanIp);
     const token = crypto.randomBytes(16).toString("hex");
     lanSharedFiles.set(token, {
       filePath,
+      realPath,
+      dev: pinned.dev,
+      ino: pinned.ino,
       expiresAt: Date.now() + LAN_SHARE_TTL_MS,
       downloads: 0,
     });
@@ -201,9 +249,9 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
 // local network the phone is on, so:
 //  - never loopback, link-local (169.254/16) nor carrier-grade NAT
 //    (100.64/10: Tailscale and other mesh VPNs);
-//  - private ranges (10/8, 172.16/12, 192.168/16) first, physical adapters
+//  - private ranges only (10/8, 172.16/12, 192.168/16), physical adapters
 //    before virtual ones (Hyper-V, WSL, Docker, VirtualBox, VMware);
-//  - anything else only when nothing better exists (behaviour unchanged).
+//  - never a public address: without a private one, no share.
 const VIRTUAL_ADAPTER_RE = /vethernet|hyper-v|wsl|docker|virtualbox|vmware|vboxnet|\bveth|\bbr-|tailscale|zerotier|wireguard|\butun|\bwg\d/i;
 
 function parseIpv4(address) {
@@ -215,11 +263,6 @@ function parseIpv4(address) {
 
 function isPrivateIpv4(o) {
   return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
-}
-
-/** Carrier-grade NAT 100.64.0.0/10 (second octet 64 to 127): Tailscale, mesh VPNs. */
-function isCgnatIpv4(o) {
-  return o[0] === 100 && o[1] >= 64 && o[1] <= 127;
 }
 
 /**
@@ -234,8 +277,8 @@ function pickLanIpv4(nets) {
       if (!net || net.internal) continue;
       if (net.family !== "IPv4" && net.family !== 4) continue;
       const o = parseIpv4(net.address);
-      if (!o || o[0] === 127 || o[0] === 0 || (o[0] === 169 && o[1] === 254) || isCgnatIpv4(o)) continue;
-      const rank = (isPrivateIpv4(o) ? 0 : 2) + (VIRTUAL_ADAPTER_RE.test(name) ? 1 : 0);
+      if (!o || !isPrivateIpv4(o)) continue;
+      const rank = VIRTUAL_ADAPTER_RE.test(name) ? 1 : 0;
       candidates.push({ address: net.address, rank, order: order++ });
     }
   }
@@ -244,6 +287,7 @@ function pickLanIpv4(nets) {
 }
 
 module.exports = {
+  LAN_SHARE_MAX_DOWNLOAD_MS,
   LAN_SHARE_TTL_MS,
   LAN_SHARE_MAX_DOWNLOADS,
   createLanShareService,

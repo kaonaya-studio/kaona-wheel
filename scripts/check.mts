@@ -2245,10 +2245,10 @@ async function main() {
     // Wiring in main.cjs: one latch in startNativeDaemon, which the watchdog,
     // the restarts, wake-up and second-instance all go through.
     const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
-    const startFn = mainSrc.slice(mainSrc.indexOf("function startNativeDaemon()"), mainSrc.indexOf("function notifyDaemonRefused()"));
+    const startFn = mainSrc.slice(mainSrc.indexOf("function startNativeDaemon()"), mainSrc.indexOf("function notifyDaemonRefused("));
     assert.ok(startFn.includes("if (hookDeferral && hookDeferral.isDeferred()) {") && startFn.indexOf("hookDeferral.isDeferred()") < startFn.indexOf("resolveNativeDaemonCommand()"), "Verrou avant toute résolution ou lancement du démon");
     assert.ok(!/spawn\(daemonSpec|spawnNativeDaemon\(/.test(mainSrc.slice(0, mainSrc.indexOf("function startNativeDaemon()"))), "Aucun lancement du démon en dehors de startNativeDaemon");
-    const spawnCalls = (src: string) => (src.match(/(?<!function )spawnNativeDaemon\(daemonSpec\)/g) || []).length;
+    const spawnCalls = (src: string) => (src.match(/(?<!function )spawnNativeDaemon\((?:daemonSpec|result\.spec)\)/g) || []).length;
     assert.ok(spawnCalls(startFn) === 2 && spawnCalls(mainSrc) === 2, "Les deux lancements sont dans startNativeDaemon, après le verrou");
     const boot = mainSrc.slice(mainSrc.indexOf("app.whenReady().then("));
     assert.ok(boot.indexOf("currentConfig = loadConfig();") < boot.indexOf("hookDeferral = createHookDeferral({ settings: currentConfig.settings, platform: process.platform });") && boot.indexOf("hookDeferral = createHookDeferral(") < boot.indexOf("startNativeDaemon();"), "Verrou posé avant le premier démarrage");
@@ -3439,7 +3439,17 @@ async function main() {
       loaded[1]();
       assert.equal(shown, 2);
       assert.ok(mainSrc.includes("daemonStartInFlight || daemonRefusal.isFinal()"), "Daemon refusé : le chien de garde ne le relance pas");
-      assert.match(mainSrc, /if \(daemonRefusal\.refuse\(integrity\.reason\)\) \{[\s\S]{0,200}?notifyDaemonRefused\(\);/, "Message d'empreinte affiché une seule fois");
+      assert.match(mainSrc, /if \(daemonRefusal\.refuse\(result\.refused\)\) \{[\s\S]{0,200}?notifyDaemonRefused\(result\.refused\);/, "Message d'empreinte affiché une seule fois");
+      // Contre-audit 03/12, P1-2 : trois fichiers illisibles ou copies ratées, puis plus d'essai.
+      const flaky = eg.createDaemonRefusalLatch();
+      assert.equal(flaky.refuse("unreadable"), true);
+      flaky.refuse("copy_failed");
+      assert.equal(flaky.isFinal(), false, "Deux échecs passagers : encore un essai");
+      assert.equal(flaky.refuse("unreadable"), false);
+      assert.equal(flaky.isFinal(), true, "P1-2 : troisième échec passager, arrêt définitif");
+      const acl = eg.createDaemonRefusalLatch();
+      acl.refuse("acl_failed");
+      assert.equal(acl.isFinal(), true, "Droits du dossier protégé non posés : arrêt définitif");
     }
     // Every launching function checks the guard before its first launch, as a whole.
     const guardBefore = (src: string, start: string, sink: string, guardText: string) => {
@@ -3464,7 +3474,7 @@ async function main() {
     assert.ok(mainSrc.includes("setLaunchGuard(refuseLaunchWhenElevated)"), "Garde transmise au moteur d'intégrations");
     assert.match(
       mainSrc,
-      /function startNativeDaemon\(\) \{[\s\S]*?if \(process\.platform !== "win32"\) \{\s*spawnNativeDaemon\(daemonSpec\);\s*return;\s*\}[\s\S]*?verifyDaemonIntegrity\(\{[\s\S]*?if \(!integrity\.ok\) \{[\s\S]*?return;\s*\}\s*spawnNativeDaemon\(daemonSpec\);/,
+      /function startNativeDaemon\(\) \{[\s\S]*?if \(process\.platform !== "win32"\) \{\s*spawnNativeDaemon\(daemonSpec\);\s*return;\s*\}[\s\S]*?resolveDaemonToStart\(daemonSpec\)[\s\S]*?if \(result\.refused\) \{[\s\S]*?return;\s*\}\s*spawnNativeDaemon\(result\.spec\);\s*\}\);\s*\}/,
       "Windows : empreinte du daemon vérifiée avant son lancement"
     );
     assert.ok(mainSrc.includes("manifestPath: path.join(__dirname, NATIVE_INTEGRITY_FILE)"), "Empreinte lue dans app.asar");
@@ -3607,8 +3617,9 @@ async function main() {
       assert.equal(pickLanIpv4({ "vEthernet (WSL)": v4("172.18.0.1"), "Wi-Fi": v4("10.0.0.5") }), "10.0.0.5", "Carte physique avant carte virtuelle");
       assert.equal(pickLanIpv4({ Tailscale: v4("100.64.0.1") }), "127.0.0.1", "Tailscale seul : pas de LAN");
       assert.equal(pickLanIpv4({ x: v4("100.127.255.254") }), "127.0.0.1", "Fin de 100.64.0.0/10 écartée");
-      assert.equal(pickLanIpv4({ x: v4("100.63.0.1") }), "100.63.0.1", "Hors 100.64.0.0/10 (octet comparé en nombre)");
-      assert.equal(pickLanIpv4({ x: v4("100.128.0.1") }), "100.128.0.1");
+      assert.equal(pickLanIpv4({ x: v4("100.63.0.1") }), "127.0.0.1", "Contre-audit P2-10 : adresse publique seule, pas de partage");
+      assert.equal(pickLanIpv4({ x: v4("100.128.0.1") }), "127.0.0.1");
+      assert.equal(pickLanIpv4({ wan: v4("203.0.113.7"), lan: v4("192.168.0.4") }), "192.168.0.4", "Adresse privée préférée, publique jamais");
       assert.equal(pickLanIpv4({ x: v4("169.254.3.4"), y: v4("10.1.2.3") }), "10.1.2.3", "Lien local écarté");
       assert.equal(pickLanIpv4({ eth: [{ family: 4, address: "172.16.5.5", internal: false }] }), "172.16.5.5", "family numérique accepté");
       assert.equal(pickLanIpv4({ a: v4("172.32.0.1"), b: v4("172.31.0.1") }), "172.31.0.1", "172.16/12 : borne haute");
@@ -3835,6 +3846,199 @@ async function main() {
     const appCss = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
     assert.ok(['html.kaona-calm :is(.animate-pulse, .animate-spin)', 'html.kaona-lite :is(.animate-pulse, .animate-spin)', 'html[data-perf="low"] :is(.animate-pulse, .animate-spin)'].every((s) => appCss.includes(s)) && /prefers-reduced-motion: reduce\)\s*\{\s*\.animate-pulse,\s*\.animate-spin\s*\{\s*animation: none !important;/.test(appCss), "Garde-fous : animate-pulse et animate-spin coupés");
     logPass("HANDOFFS/35 : Kaona Kit 1.3.0, « Interface sounds » + 6 types (KaonaSons.reglages, kaona:sons:off), hover au passage d'un secteur seulement, aucun filtre maison, confirm de l'enregistreur de macros, 15 langues");
+  }
+
+  // 4n. Contre-audit de sécurité du 03/12/2026 : mode Administrateur (dossier,
+  // démon, détection, liens, chemins système), xdotool, partage LAN, Cloud Sync.
+  {
+    const eg = require("../electron/elevation-guard.cjs");
+    const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+    const engineSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8").replace(/\r\n/g, "\n");
+    const fnSlice = (src: string, start: string, end: string) => {
+      const i = src.indexOf(start);
+      assert.ok(i >= 0, `Introuvable : ${start}`);
+      return src.slice(i, src.indexOf(end, i + start.length));
+    };
+
+    // ── P1-1 : un slice « dossier » n'ouvre qu'un dossier, sans arguments ──
+    const launchFn = fnSlice(mainSrc, "async function launchTarget(", "\nlet jsMacroAbort");
+    assert.ok(launchFn.includes("if ((await fs.promises.stat(target)).isDirectory()) folderPath = target;"), "P1-1 : dossier vérifié sur le disque, sans bloquer la roue");
+    assert.ok(
+      launchFn.includes("ensureSensitiveApproved(sensitive && effectiveKind !== kind ? { ...sensitive, kind: effectiveKind } : sensitive)") &&
+        launchFn.indexOf("ensureSensitiveApproved(") < launchFn.indexOf("if (folderPath) {"),
+      "P1-1 : approbation avant l'ouverture, même empreinte (type déclaré), libellé du type réel"
+    );
+    assert.ok(launchFn.includes('const effectiveKind = kind === "folder" && !folderPath ? "app" : kind;'), "P1-1 : un « dossier » qui n'en est pas un est traité comme une appli");
+    assert.ok(
+      launchFn.indexOf('.includes(effectiveKind) && (await refuseLaunchWhenElevated())') > 0 &&
+        launchFn.indexOf('.includes(effectiveKind) && (await refuseLaunchWhenElevated())') < launchFn.indexOf("if (folderPath) {"),
+      "P1-1 : garde Administrateur appliquée au type réel, avant toute ouverture"
+    );
+    assert.ok(launchFn.includes('kind !== "folder" && action.args'), "P1-1 : arguments ignorés pour un dossier");
+    assert.ok(!/includes\(kind\) && \(await refuseLaunchWhenElevated\(\)\)/.test(launchFn), "P1-1 : plus de garde sur le type déclaré");
+
+    // ── P1-3 : détection élevée fail-closed, un échec n'est pas gardé ──
+    const probeFn = fnSlice(mainSrc, "function probeProcessElevation()", "\n}\n");
+    assert.ok(probeFn.includes('.catch(() => "unknown")') && !probeFn.includes("liveState.isAdmin"), "P1-3 : whoami en échec = inconnu, jamais « standard »");
+    assert.ok(/\.then\(\(\{ stdout \}\) => \{\s*processElevation = /.test(probeFn) && !/\.catch\([^)]*\)\s*=>\s*\{[^}]*processElevation =/.test(probeFn), "P1-3 : seul un résultat lu est gardé pour la session");
+    assert.ok(/function isProcessElevated\(\) \{\s*return probeProcessElevation\(\)\s*\.then\(\(state\) => state !== "standard"\)\s*\.catch\(\(\) => true\);/.test(mainSrc), "P1-3 : élévation inconnue = élevé (garde de lancement)");
+    assert.ok(mainSrc.includes('path.join(windowsSystem32(), "whoami.exe")') && /\/\[\\\\\/\]ntdll\\\.dll\$\/i/.test(mainSrc), "System32 lu là où ntdll.dll est chargé, pas dans %SystemRoot%");
+    assert.ok(!/process\.env\.SystemRoot/.test(mainSrc), "Plus aucun chemin système tiré de %SystemRoot%");
+
+    // ── P1-2 : copie du démon dans un dossier réservé aux Administrateurs ──
+    {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kw-admin-copy-"));
+      try {
+        const pf = path.join(tmp, "Program Files");
+        fs.mkdirSync(pf);
+        const src = path.join(tmp, "install", "wheel-hook.exe");
+        fs.mkdirSync(path.dirname(src));
+        fs.writeFileSync(src, Buffer.from("MZ daemon v1"));
+        fs.writeFileSync(path.join(path.dirname(src), "wheel-hook.exe.config"), "<configuration/>");
+        const calls: string[][] = [];
+        const ok = await eg.prepareElevatedDaemonCopy({ sourceExe: src, programFilesDir: pf, runIcacls: async (a: string[]) => (calls.push(a), true), randomName: () => "r1" });
+        assert.equal(ok.ok, true, "Copie préparée");
+        assert.equal(ok.exePath, path.join(pf, eg.ADMIN_DAEMON_DIR_NAME, "r1", "wheel-hook.exe"), "Copie sous Program Files, même nom (clé du manifeste)");
+        assert.deepEqual(fs.readdirSync(ok.dir), ["wheel-hook.exe"], "Le démon seul : ni .exe.config ni DLL voisine");
+        assert.equal(eg.sha256File(ok.exePath), eg.sha256File(src));
+        const flat = calls.map((a) => a.join(" "));
+        for (const d of [path.join(pf, eg.ADMIN_DAEMON_DIR_NAME), ok.dir]) {
+          assert.ok(flat.includes(`${d} /setowner *S-1-5-32-544 /q`), "Propriétaire : Administrateurs (par SID)");
+          assert.ok(flat.includes(`${d} /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /q`), "Écriture : Administrateurs et SYSTEM seulement, par SID");
+        }
+        assert.ok(calls.length === 4, "Droits posés avant la copie, sur les deux dossiers");
+        const again = await eg.prepareElevatedDaemonCopy({ sourceExe: src, programFilesDir: pf, runIcacls: async () => true, randomName: () => "r1" });
+        assert.deepEqual(again, { ok: false, reason: "copy_failed" }, "Dossier déjà présent : refusé (création non récursive)");
+        const denied = await eg.prepareElevatedDaemonCopy({ sourceExe: src, programFilesDir: pf, runIcacls: async () => false, randomName: () => "r2" });
+        assert.deepEqual(denied, { ok: false, reason: "acl_failed" }, "Droits non posés : refus");
+        assert.ok(!fs.existsSync(path.join(pf, eg.ADMIN_DAEMON_DIR_NAME, "r2")), "Dossier sans droits supprimé");
+        const throwsEperm = { ...fs, mkdirSync: () => { const e: any = new Error("denied"); e.code = "EPERM"; throw e; } };
+        assert.deepEqual(await eg.prepareElevatedDaemonCopy({ sourceExe: src, programFilesDir: pf, runIcacls: async () => true, fs: throwsEperm }), { ok: false, reason: "not_admin" }, "Program Files refusé : processus non élevé");
+        assert.deepEqual(await eg.prepareElevatedDaemonCopy({ sourceExe: src, programFilesDir: path.join(tmp, "absent"), runIcacls: async () => true }), { ok: false, reason: "copy_failed" });
+        fs.mkdirSync(path.join(pf, eg.ADMIN_DAEMON_DIR_NAME, "vieux"));
+        eg.sweepElevatedDaemonCopies({ programFilesDir: pf, keep: ok.dir });
+        assert.deepEqual(fs.readdirSync(path.join(pf, eg.ADMIN_DAEMON_DIR_NAME)), ["r1"], "Copies des sessions précédentes supprimées, la courante gardée");
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+      const resolveFn = fnSlice(mainSrc, "async function resolveDaemonToStart(", "\n}\n");
+      assert.ok(resolveFn.includes("exePath: elevatedDaemonCopy.exePath,") && resolveFn.includes("return { spec: { ...daemonSpec, bin: elevatedDaemonCopy.exePath } };"), "P1-2 : l'empreinte est vérifiée sur le fichier réellement lancé (la copie)");
+      assert.ok(resolveFn.indexOf("prepareElevatedDaemonCopy(") < resolveFn.indexOf("verifyDaemonIntegrity("), "Copie avant le contrôle d'empreinte");
+      assert.ok(resolveFn.includes('if (copy.reason === "not_admin" && state === "unknown") return { spec: daemonSpec };'), "Élévation inconnue : seul un refus de Program Files prouve le mode standard");
+      assert.ok(resolveFn.includes('path.join(windowsSystem32(), "icacls.exe")') && mainSrc.includes('path.join(windowsSystem32(), "reg.exe")'), "icacls et reg par chemin complet");
+      const hookCs = fs.readFileSync(path.join(root, "native", "wheel-hook.cs"), "utf8").replace(/\r\n/g, "\n");
+      assert.ok(hookCs.includes("[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]"), "P1-2 : DLL P/Invoke chargées depuis System32 seulement");
+      // P2-1: no launch step in the daemon's macro player.
+      assert.ok(!hookCs.includes('case "launch":'), "P2-1 : plus d'étape « launch » dans le démon");
+      // P2-2: packaged, only the daemon shipped with this app.
+      const resolveCmd = fnSlice(mainSrc, "function resolveNativeDaemonCommand()", 'if (process.platform === "darwin")');
+      assert.ok(!resolveCmd.includes('"Programs"') && resolveCmd.includes('...(app.isPackaged ? [] : [path.join(ROOT_DIR, "native", "wheel-hook.exe")])'), "P2-2 : pas de démon pris dans une autre installation");
+    }
+
+    // ── P2-3 : programmes système par chemin complet ──
+    for (const [name, src] of [["main.cjs", mainSrc], ["integrations-engine.cjs", engineSrc]] as const) {
+      assert.ok(!/spawn\(\s*"(?:powershell\.exe|cmd\.exe|sndvol\.exe|SndVol\.exe|osascript)"/.test(src), `P2-3 : aucun programme système lancé par son nom seul (${name})`);
+    }
+    assert.ok(/\.catch\(async \(\) => \{\s*if \(await refuseLaunchWhenElevated\(\)\) return;\s*try \{\s*spawn\(path\.join\(windowsSystem32\(\), "SndVol\.exe"\)/.test(mainSrc), "P2-3 : SndVol derrière la garde Administrateur");
+
+    // ── P2-4 : en mode élevé, liens http, https et mailto seulement ──
+    assert.ok(mainSrc.includes('const ELEVATED_URL_SCHEMES = new Set(["http:", "https:", "mailto:"]);'), "P2-4 : liste fermée de schémas");
+    assert.ok(launchFn.indexOf("if (!ELEVATED_URL_SCHEMES.has(scheme) && (await isProcessElevated())) {") > 0 && launchFn.indexOf("ELEVATED_URL_SCHEMES.has(scheme)") < launchFn.indexOf("await shell.openExternal(target);"), "P2-4 : schéma vérifié avant l'ouverture");
+
+    // ── P1-4 : xdotool, texte et touches jamais lus comme des options ──
+    const linuxSrc = fs.readFileSync(path.join(root, "native", "wheel-hook-linux.py"), "utf8").replace(/\r\n/g, "\n");
+    assert.ok(!/\["xdotool", "(?:type|key|keydown|keyup)"(?!(?:, "--clearmodifiers")?, "--",)/.test(linuxSrc), "P1-4 : « -- » avant le texte ou la touche");
+    assert.ok(!/\["xdotool", sub, (?!"--",)/.test(linuxSrc), "P1-4 : keydown / keyup avec « -- »");
+    assert.equal((linuxSrc.match(/\["xdotool", (?:"type", "--clearmodifiers"|"key", "--clearmodifiers"|sub), "--",/g) || []).length, 4, "P1-4 : les 4 appels (2 type, key, keydown/keyup) corrigés");
+    const pyCheck = [
+      "import ast, sys",
+      "src = open(sys.argv[1], encoding='utf8').read()",
+      "fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'safe_xdo_key')",
+      "ns = {}",
+      "exec(compile(ast.Module(body=[fn], type_ignores=[]), 'k', 'exec'), ns)",
+      "k = ns['safe_xdo_key']",
+      "assert k('-') == 'minus' and k('a') == 'a' and k('F5') == 'F5' and k(' ') == 'space'",
+      "assert k('--file=/etc/passwd') is None and k('-x') is None and k('a b') is None and k('') is None",
+      "print('ok')",
+    ].join("\n");
+    assert.equal(execFileSync("python", ["-I", "-c", pyCheck, path.join(root, "native", "wheel-hook-linux.py")], { encoding: "utf8" }).trim(), "ok", "P1-4 : touche « - » = minus, toute autre option refusée");
+
+    // ── P2-8 / P2-9 : partage LAN, fichier épinglé et durée bornée ──
+    {
+      const { createLanShareService, LAN_SHARE_MAX_DOWNLOAD_MS } = require("../electron/lan-share.cjs");
+      assert.equal(LAN_SHARE_MAX_DOWNLOAD_MS, 10 * 60 * 1000);
+      const lanSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8").replace(/\r\n/g, "\n");
+      assert.ok(lanSrc.includes("setTimeout(() => res.destroy(), LAN_SHARE_MAX_DOWNLOAD_MS)") && lanSrc.includes("clearTimeout(deadline);"), "P2-9 : téléchargement coupé au bout de 10 min");
+      assert.ok(lanSrc.includes("fs.createReadStream(null, { fd: opened.fd, autoClose: true })") && lanSrc.includes("st.dev !== entry.dev || st.ino !== entry.ino"), "P2-8 : flux ouvert depuis le descripteur vérifié");
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-lan-pin-"));
+      const file = path.join(tmpDir, "a.txt");
+      fs.writeFileSync(file, "original");
+      const svc = createLanShareService({ getLocalLanIp: () => "127.0.0.2", openOverlayTool: () => {}, broadcast: () => {}, msgLocale: (fr: string) => fr });
+      try {
+        const started = await svc.startEphemeralLanFileShare(file);
+        assert.equal(started.ok, true);
+        const head = await fetch(started.url, { method: "HEAD" });
+        assert.equal(head.status, 200);
+        assert.equal(head.headers.get("content-length"), "8");
+        fs.rmSync(file);
+        fs.writeFileSync(file, "remplacé par un autre fichier");
+        const swapped = await fetch(started.url);
+        assert.equal(swapped.status, 410, "P2-8 : fichier remplacé depuis le partage : refusé");
+        await swapped.text();
+      } finally {
+        svc.close();
+        await new Promise((r) => setTimeout(r, 20));
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
+
+    // ── P2-11 : Cloud Sync, réponse et nombre de profils bornés ──
+    {
+      const sync = require("../electron/kaona-sync.cjs");
+      const guard = require("../electron/config-guard.cjs");
+      assert.equal(sync.MAX_RESPONSE_BYTES, 2 * 1024 * 1024);
+      assert.equal(await sync.readResponseTextCapped(new Response("{\"ok\":true}")), "{\"ok\":true}");
+      await assert.rejects(sync.readResponseTextCapped(new Response("x".repeat(3 * 1024 * 1024))), /trop volumineuse/, "P2-11 : réponse de 3 Mo refusée");
+      await assert.rejects(sync.readResponseTextCapped(new Response("x", { headers: { "content-length": String(3 * 1024 * 1024) } })), /trop volumineuse/, "P2-11 : taille annoncée trop grande refusée");
+      assert.equal(guard.MAX_PROFILES, 64);
+
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kw-sync-cap-"));
+      const userData = path.join(tmp, "Kaona Wheel");
+      fs.mkdirSync(userData, { recursive: true });
+      fs.writeFileSync(path.join(userData, "kaona-session.json"), JSON.stringify({ token: "tok_wheel_own_session_0123456789", user: { id: "u1" }, expiresAt: new Date(Date.now() + 86400000).toISOString() }));
+      fs.writeFileSync(path.join(userData, "kaona-sync-meta.json"), JSON.stringify({ consentAt: new Date().toISOString() }));
+      const values: Record<string, unknown> = {};
+      for (let i = 0; i < 70; i += 1) values[`wheel.p.remote${i}`] = { at: Date.now() + 1000, v: { id: `remote_${i}`, name: `P${i}`, ring1: [], ring2: [] } };
+      let localConfig: any = { settings: {}, profiles: [{ id: "global", name: "Global", ring1: [], ring2: [], isDefault: true }], macros: [], snippets: [] };
+      let merged: any = null;
+      const realFetch = globalThis.fetch;
+      const realSetInterval = globalThis.setInterval;
+      const intervals: ReturnType<typeof setInterval>[] = [];
+      // @ts-expect-error test double: fake Kaona ID API
+      globalThis.fetch = async (url: string, init: { method?: string } = {}) =>
+        new Response(JSON.stringify(String(url).endsWith("/v1/me/settings") && (init.method || "GET") === "GET" ? { values } : { ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      // @ts-expect-error test double
+      globalThis.setInterval = (...args: Parameters<typeof setInterval>) => { const id = realSetInterval(...args); intervals.push(id); return id; };
+      try {
+        const cloud = sync.createKaonaCloudSync({
+          app: { getPath: (k: string) => (k === "userData" ? userData : tmp) },
+          getConfig: () => localConfig,
+          applyMergedConfig: (m: any) => { merged = m; localConfig = m; },
+          onStateChanged: () => {},
+          safeStorage: { isEncryptionAvailable: () => false },
+        });
+        await cloud.init();
+        assert.equal((await cloud.syncNow("manual")).ok, true);
+      } finally {
+        globalThis.fetch = realFetch;
+        globalThis.setInterval = realSetInterval;
+        for (const id of intervals) clearInterval(id);
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+      assert.ok(merged, "Profils distants fusionnés");
+      assert.equal(merged.profiles.length, 64, "P2-11 : 64 profils au plus, le 65e distant ignoré");
+    }
+    logPass("Contre-audit 03/12 : dossier = dossier, démon copié en dossier protégé (3 échecs max), élévation fail-closed, liens et chemins système bornés, xdotool « -- », partage LAN épinglé, Cloud Sync borné");
   }
 
   // 5. Live test of native/wheel-hook.exe

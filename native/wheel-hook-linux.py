@@ -652,6 +652,20 @@ def pick_screen_color(x: int, y: int):
     return "#2AA6A0", 42, 166, 160
 
 
+def safe_xdo_key(k):
+    """Key name for xdotool, or None. A lone "-" is the minus key; any other
+    name that starts with "-" (xdotool would read it as an option) or holds
+    whitespace is refused."""
+    k = str(k)
+    if k == "-":
+        return "minus"
+    if k == " ":
+        return "space"
+    if not k or k.startswith("-") or any(c.isspace() for c in k):
+        return None
+    return k
+
+
 def send_linux_chord(keys):
     mapped = []
     for k in keys:
@@ -677,10 +691,15 @@ def send_linux_chord(keys):
         elif ku in ("ESCAPE", "ESC"):
             mapped.append("Escape")
         else:
-            mapped.append(k.lower() if len(k) == 1 else k)
+            sk = safe_xdo_key(k)
+            if sk is None:
+                return
+            mapped.append(sk.lower() if len(sk) == 1 else sk)
+    if not mapped:
+        return
     chord_str = "+".join(mapped)
     if shutil.which("xdotool"):
-        subprocess.Popen(["xdotool", "key", "--clearmodifiers", chord_str])
+        subprocess.Popen(["xdotool", "key", "--clearmodifiers", "--", chord_str])
     elif shutil.which("ydotool"):
         subprocess.Popen(["ydotool", "key", chord_str])
 
@@ -1182,11 +1201,12 @@ def start_linux_macro_execution(obj: dict):
                 elif stype == "key_tap" and step.get("key"):
                     send_linux_chord([str(step["key"])])
                 elif stype in ("key_down", "key_up") and step.get("key") and has_xdo:
-                    k = str(step["key"])
+                    k = safe_xdo_key(step["key"])
                     sub = "keydown" if stype == "key_down" else "keyup"
-                    subprocess.Popen(["xdotool", sub, k.lower() if len(k) == 1 else k])
+                    if k is not None:
+                        subprocess.Popen(["xdotool", sub, "--", k.lower() if len(k) == 1 else k])
                 elif stype == "text" and step.get("text") and has_xdo:
-                    subprocess.Popen(["xdotool", "type", "--clearmodifiers", str(step["text"])])
+                    subprocess.Popen(["xdotool", "type", "--clearmodifiers", "--", str(step["text"])])
                 elif stype in ("mouse_click", "mouse_down", "mouse_up") and has_xdo:
                     bnum = btn_num_map.get(str(step.get("button") or "left").lower(), "1")
                     sub = "click" if stype == "mouse_click" else ("mousedown" if stype == "mouse_down" else "mouseup")
@@ -1823,7 +1843,7 @@ def handle_command(obj: dict):
             if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wtype"):
                 subprocess.Popen(["wtype", "--", txt])
             elif shutil.which("xdotool"):
-                subprocess.Popen(["xdotool", "type", "--clearmodifiers", txt])
+                subprocess.Popen(["xdotool", "type", "--clearmodifiers", "--", txt])
             elif shutil.which("ydotool"):
                 subprocess.Popen(["ydotool", "type", "--", txt])
     elif cmd == "paste_to_target":

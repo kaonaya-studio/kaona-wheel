@@ -34,6 +34,8 @@ using Windows.Devices.Enumeration;
 [assembly: AssemblyCopyright("Copyright © 2026 Kaonaya")]
 [assembly: AssemblyVersion("2.6.0.0")]
 [assembly: AssemblyFileVersion("2.6.0.0")]
+// P/Invoke DLLs (dwmapi, winsqlite3...) from System32 only, never from the exe's own folder.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace KaonaWheelNative
 {
@@ -2509,15 +2511,8 @@ namespace KaonaWheelNative
                                 case "wheel_h":
                                     SendMouseWheel(GetInt(step, "delta", 120), true);
                                     break;
-                                case "launch":
-                                    {
-                                        string target = GetStr(step, "target");
-                                        if (!string.IsNullOrEmpty(target))
-                                        {
-                                            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { }
-                                        }
-                                    }
-                                    break;
+                                // No "launch" step here: main.cjs runs those through launchTarget
+                                // (approval, Administrator guard), never in the daemon.
                             }
                         }
 
