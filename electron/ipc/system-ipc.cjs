@@ -31,6 +31,7 @@ const errText = (err) => String(err && err.message ? err.message : err);
  * @param {() => boolean} deps.getLaunchAtStartup
  * @param {() => void} deps.performCleanRelaunch
  * @param {() => boolean} deps.isAdmin
+ * @param {() => Promise<string|null>} [deps.elevatedRelaunchRefusal]  why Administrator mode is refused (per-user install), or null
  * @param {() => Promise<void>} deps.relaunchElevated  UAC prompt; rejects when refused
  * @param {() => void} deps.exitForElevatedRelaunch  stops timers and daemon, then exits
  * @param {() => string} deps.getAppDir
@@ -64,6 +65,14 @@ function registerSystemIpc(ipcMain, deps) {
   ipcMain.handle("system:relaunchAdmin", async () => {
     if (deps.platform !== "win32") return { ok: false, error: "Windows only" };
     if (deps.isAdmin()) return { ok: true, alreadyAdmin: true };
+    // Installed in a folder the standard account can modify: no UAC prompt at all.
+    let refusal = null;
+    try {
+      refusal = deps.elevatedRelaunchRefusal ? await deps.elevatedRelaunchRefusal() : null;
+    } catch {
+      refusal = msgLocale("Mode Administrateur indisponible.", "Administrator mode unavailable.");
+    }
+    if (refusal) return { ok: false, blocked: true, error: refusal };
     try {
       await deps.relaunchElevated();
     } catch (err) {

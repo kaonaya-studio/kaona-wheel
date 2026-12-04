@@ -5557,9 +5557,16 @@ export const StudioDashboard: React.FC = () => {
                             ? "Windows bloque par sécurité (UIPI) l’interception souris/clavier au-dessus des fenêtres lancées en Administrateur tant que Kaona Wheel n’est pas lui-même lancé en Administrateur. Expérimental : en mode Administrateur, les tranches qui lancent un programme ou une commande sont désactivées, car tout ce qu’elles lanceraient tournerait aussi en Administrateur."
                             : "Windows UIPI blocks keyboard/mouse hooks over Administrator windows unless Kaona Wheel is also running as Administrator. Experimental: in Administrator mode, slices that launch a program or a command are disabled, since anything they start would also run as Administrator."}
                         </p>
+                        {appInfo?.adminModeAvailable === false && (
+                          <p className="text-xs text-[var(--k-muted)] leading-relaxed">
+                            {locale === "fr"
+                              ? "Indisponible avec cette installation : Kaona Wheel est installé hors de Program Files (par exemple dans AppData), dans un dossier que tout programme de votre session peut modifier. Le mode Administrateur demande une installation dans Program Files ou depuis le Microsoft Store."
+                              : "Unavailable with this installation: Kaona Wheel is installed outside Program Files (for example in AppData), in a folder any program in your session can modify. Administrator mode needs an installation under Program Files or from the Microsoft Store."}
+                          </p>
+                        )}
                       </div>
 
-                      {!appInfo?.isAdmin && (
+                      {!appInfo?.isAdmin && appInfo?.adminModeAvailable !== false && (
                         <button
                           type="button"
                           onClick={async () => {

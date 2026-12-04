@@ -33,6 +33,8 @@ function createUpdaterService({
   getDataDir,
   getLiveState,
   getProcessElevatedSnapshot,
+  // False when Administrator mode is refused (per-user install folder, Windows).
+  getAdminModeAvailable = () => true,
   getHookProc,
   getDaemonReady,
   getIsQuitting,
@@ -236,6 +238,7 @@ function createUpdaterService({
       daemonPid: hookProc && hookProc.pid ? hookProc.pid : null,
       daemonReady: !!getDaemonReady(),
       isAdmin: !!(liveState && liveState.isAdmin) || !!getProcessElevatedSnapshot(),
+      adminModeAvailable: !!getAdminModeAvailable(),
       ...(cachedRemoteRelease.downloadUrl ? { downloadUrl: cachedRemoteRelease.downloadUrl } : {}),
       ...(cachedRemoteRelease.releaseNotes ? { releaseNotes: cachedRemoteRelease.releaseNotes } : {}),
       ...(cachedRemoteRelease.sha256 ? { sha256: cachedRemoteRelease.sha256 } : {}),

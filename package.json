@@ -22,7 +22,8 @@
     "dist:win": "npm run build && node scripts/build-windows-installer.mjs",
     "dist:msix": "npm run build && node scripts/build-msix.mjs",
     "dist:mac": "bash scripts/build-macos-app.sh",
-    "dist:deb": "bash scripts/build-linux-deb.sh"
+    "dist:deb": "bash scripts/build-linux-deb.sh",
+    "publish:update": "node scripts/publish-release.mjs"
   },
   "dependencies": {
     "clsx": "^2.1.1",

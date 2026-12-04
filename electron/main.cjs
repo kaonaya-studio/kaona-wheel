@@ -59,6 +59,10 @@ const {
   verifyDaemonIntegrity,
   prepareElevatedDaemonCopy,
   sweepElevatedDaemonCopies,
+  elevatedStartRefusal,
+  isInstalledUnderProtectedRoot,
+  isStorePackageInstall,
+  userWritableInstallMessage,
   NATIVE_INTEGRITY_FILE,
 } = require("./elevation-guard.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
@@ -229,11 +233,14 @@ let liveState = {
 const exeIconCache = new Map();
 
 // ─── Single Instance Lock ────────────────────────────────────────────────────
+// False until app.whenReady has passed the Administrator-mode check.
+let appStartupReady = false;
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
+    if (!appStartupReady) return;
     if (hasNewerDiskBuild()) {
       performCleanRelaunch();
       return;
@@ -443,10 +450,17 @@ function maybeWarnUipiBlockedInput() {
     if (now - lastUipiToastAt > 8000) {
       lastUipiToastAt = now;
       broadcast("toast:notify", {
-        label: msgLocale(
-          "Fenêtre Administrateur active · Relancez Kaona Wheel en Admin (Paramètres)",
-          "Administrator window active · Relaunch Kaona Wheel as Admin in Settings"
-        ),
+        // Per-user install: Administrator mode is refused, so it is not suggested.
+        label:
+          installProtected === false
+            ? msgLocale(
+                "Fenêtre Administrateur active · Kaona Wheel ne peut pas agir dessus (mode Administrateur : installation dans Program Files requise)",
+                "Administrator window active · Kaona Wheel cannot act on it (Administrator mode needs an installation under Program Files)"
+              )
+            : msgLocale(
+                "Fenêtre Administrateur active · Relancez Kaona Wheel en Admin (Paramètres)",
+                "Administrator window active · Relaunch Kaona Wheel as Admin in Settings"
+              ),
         icon: "Shield",
       });
     }
@@ -1197,6 +1211,79 @@ async function resolveProgramFilesDir() {
     if (dir && path.win32.isAbsolute(dir)) return dir;
   } catch {}
   return path.join(path.parse(windowsSystem32()).root, "Program Files");
+}
+
+/**
+ * Folders the standard account cannot write to, read from HKLM (never from the
+ * environment, which comes from the standard account): Program Files, Program
+ * Files (x86) and the 64-bit Program Files. The Microsoft Store's WindowsApps
+ * folder sits inside Program Files.
+ */
+async function resolveProtectedInstallRoots() {
+  const roots = [];
+  try {
+    const { stdout } = await execFileAsync(
+      path.join(windowsSystem32(), "reg.exe"),
+      ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion"],
+      { windowsHide: true, timeout: 5000 }
+    );
+    const re = /^\s*(?:ProgramFilesDir|ProgramFilesDir \(x86\)|ProgramW6432Dir)\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/gim;
+    let m;
+    while ((m = re.exec(String(stdout)))) {
+      if (path.win32.isAbsolute(m[1])) roots.push(m[1]);
+    }
+  } catch {}
+  if (!roots.length) {
+    const drive = path.parse(windowsSystem32()).root;
+    roots.push(path.join(drive, "Program Files"), path.join(drive, "Program Files (x86)"));
+  }
+  return roots;
+}
+
+// Is this packaged Windows app installed under Program Files (or WindowsApps)?
+// null until known; outside Windows or in development, always true.
+let installProtected = null;
+let installProtectedProbe = null;
+function probeInstallProtected() {
+  if (process.platform !== "win32" || !app.isPackaged) return Promise.resolve(true);
+  if (installProtected !== null) return Promise.resolve(installProtected);
+  if (!installProtectedProbe) {
+    installProtectedProbe = resolveProtectedInstallRoots().then((roots) => {
+      let exe = process.execPath;
+      try {
+        exe = fs.realpathSync.native(exe);
+      } catch {}
+      installProtected = isInstalledUnderProtectedRoot(exe, roots) || isStorePackageInstall(exe, process.windowsStore);
+      return installProtected;
+    });
+  }
+  return installProtectedProbe;
+}
+
+/**
+ * Administrator mode needs an installation the standard account cannot
+ * modify. Started elevated from a per-user folder (%LOCALAPPDATA%\Programs),
+ * Kaona Wheel says why and quits before loading anything else. Resolves true
+ * when the start is refused.
+ */
+async function refuseElevatedStartFromUserFolder() {
+  if (process.platform !== "win32" || !app.isPackaged) return false;
+  // Under Program Files: nothing to wait for (no whoami on a protected install).
+  if (await probeInstallProtected()) return false;
+  const reason = elevatedStartRefusal({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    elevationState: await probeProcessElevation(),
+    installProtected: false,
+  });
+  if (!reason) return false;
+  const text = userWritableInstallMessage((fr, en) => msgLocale(fr, en));
+  try {
+    dialog.showMessageBoxSync({ type: "warning", title: "Kaona Wheel", message: text.title, detail: text.detail, buttons: ["OK"] });
+  } catch {}
+  isQuitting = true;
+  app.exit(0);
+  return true;
 }
 
 /**
@@ -5706,6 +5793,11 @@ function registerIpcHandlers() {
     getLaunchAtStartup: () => currentConfig.settings.launchAtStartup,
     performCleanRelaunch: () => performCleanRelaunch(),
     isAdmin: () => !!liveState.isAdmin,
+    // Never ask Windows to elevate a Kaona Wheel.exe the standard account can modify.
+    elevatedRelaunchRefusal: async () => {
+      if (await probeInstallProtected()) return null;
+      return userWritableInstallMessage((fr, en) => msgLocale(fr, en)).detail;
+    },
     relaunchElevated: async () => {
       const relaunchArgs = JSON.stringify({
         exe: process.execPath,
@@ -5903,6 +5995,7 @@ function registerIpcHandlers() {
     getDataDir,
     getLiveState: () => liveState,
     getProcessElevatedSnapshot: () => processElevatedSnapshot,
+    getAdminModeAvailable: () => installProtected !== false,
     getHookProc: () => hookProc,
     getDaemonReady: () => daemonReady,
     getIsQuitting: () => isQuitting,
@@ -6734,7 +6827,14 @@ function startHotReloadWatcher() {
 }
 
 // ─── App Lifecycle ───────────────────────────────────────────────────────────
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // Elevated from a per-user install folder: refused before anything starts.
+  let refusedStart = false;
+  try {
+    refusedStart = await refuseElevatedStartFromUserFolder();
+  } catch {}
+  if (refusedStart) return;
+  appStartupReady = true;
   // No web permission for the pages (microphone, camera, location…): see window-security.cjs.
   denyWebPermissions(session.defaultSession);
   // The setup asks us to quit through a file instead of killing the process.
@@ -6934,5 +7034,6 @@ app.on("window-all-closed", () => {
 });
 
 app.on("activate", () => {
+  if (!appStartupReady) return;
   openOrFocusStudio();
 });
