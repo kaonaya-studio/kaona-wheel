@@ -631,6 +631,7 @@ function collectSensitive(config) {
 }
 
 module.exports = {
+  MAX_PROFILES,
   sanitizeAction,
   sanitizeSlice,
   sanitizeSlices,

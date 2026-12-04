@@ -57,6 +57,8 @@ const {
   createDaemonRefusalLatch,
   whenPagesLoaded,
   verifyDaemonIntegrity,
+  prepareElevatedDaemonCopy,
+  sweepElevatedDaemonCopies,
   NATIVE_INTEGRITY_FILE,
 } = require("./elevation-guard.cjs");
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
@@ -368,26 +370,55 @@ function msgLocale(frText, enText) {
 }
 
 // ─── Elevation (Windows) ─────────────────────────────────────────────────────
-// Read once from the process token, independently of the native daemon, so a
+// System32 as the loader found it (the folder ntdll.dll was loaded from), not
+// %SystemRoot%: the standard account sets its own environment variables, and
+// an elevated process started from its session inherits them.
+let windowsSystem32Dir = "";
+function windowsSystem32() {
+  if (windowsSystem32Dir) return windowsSystem32Dir;
+  let found = "";
+  try {
+    const objects = (process.report && process.report.getReport().sharedObjects) || [];
+    const ntdll = objects.find((p) => /[\\/]ntdll\.dll$/i.test(String(p)));
+    if (ntdll) found = path.dirname(String(ntdll));
+  } catch {}
+  windowsSystem32Dir = found || "C:\\Windows\\System32";
+  return windowsSystem32Dir;
+}
+
+// Read from the process token, independently of the native daemon, so a
 // launch made before the daemon answers is not mistaken for a standard one.
-const WINDOWS_SYSTEM32 = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
-let processElevatedPromise = null;
+// "elevated" or "standard" is kept for the session; a whoami that fails or
+// takes too long gives "unknown", which is not kept (asked again next time).
+let processElevation = null;
+let processElevationProbe = null;
 let processElevatedSnapshot = false;
-function isProcessElevated() {
-  if (process.platform !== "win32") return Promise.resolve(false);
-  if (!processElevatedPromise) {
-    processElevatedPromise = execFileAsync(path.join(WINDOWS_SYSTEM32, "whoami.exe"), ["/groups"], {
+function probeProcessElevation() {
+  if (process.platform !== "win32") return Promise.resolve("standard");
+  if (processElevation) return Promise.resolve(processElevation);
+  if (!processElevationProbe) {
+    processElevationProbe = execFileAsync(path.join(windowsSystem32(), "whoami.exe"), ["/groups"], {
       windowsHide: true,
       timeout: 8000,
     })
-      .then(({ stdout }) => /S-1-16-12288|S-1-16-16384/.test(String(stdout)))
-      .catch(() => !!liveState.isAdmin)
-      .then((elevated) => {
-        processElevatedSnapshot = elevated;
-        return elevated;
+      .then(({ stdout }) => {
+        processElevation = /S-1-16-12288|S-1-16-16384/.test(String(stdout)) ? "elevated" : "standard";
+        processElevatedSnapshot = processElevation === "elevated";
+        return processElevation;
+      })
+      .catch(() => "unknown")
+      .finally(() => {
+        processElevationProbe = null;
       });
   }
-  return processElevatedPromise;
+  return processElevationProbe;
+}
+
+/** Fails closed: an unknown state (whoami failed or too slow) counts as elevated. */
+function isProcessElevated() {
+  return probeProcessElevation()
+    .then((state) => state !== "standard")
+    .catch(() => true);
 }
 
 // One guard for every function that starts a program or opens a file with its
@@ -916,21 +947,12 @@ function broadcast(channel, payload) {
 // ─── Cross-Platform Native Daemon Bridge (Win32 C#, macOS Swift, Ubuntu Python HID++) ───
 function resolveNativeDaemonCommand() {
   if (process.platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    // Packaged: only the daemon shipped with this copy of the app, never the
+    // one of another install (%LOCALAPPDATA%\Programs for a Store or portable copy).
     const candidates = [
       path.join(process.resourcesPath || "", "app.asar.unpacked", "native", "wheel-hook.exe"),
       path.join(process.resourcesPath || "", "app", "native", "wheel-hook.exe"),
-      path.join(ROOT_DIR, "native", "wheel-hook.exe"),
-      path.join(
-        localAppData,
-        "Programs",
-        "Kaona Wheel",
-        "resources",
-        "app.asar.unpacked",
-        "native",
-        "wheel-hook.exe"
-      ),
-      path.join(localAppData, "Programs", "Kaona Wheel", "resources", "app", "native", "wheel-hook.exe"),
+      ...(app.isPackaged ? [] : [path.join(ROOT_DIR, "native", "wheel-hook.exe")]),
     ];
     const exe = candidates.find((p) => p && fs.existsSync(p));
     return exe ? { bin: exe, args: ["--parent-pid", String(process.pid)] } : null;
@@ -1137,43 +1159,102 @@ function startNativeDaemon() {
     return;
   }
 
-  // Elevated: the daemon would run as Administrator, from a folder the standard
-  // account can write to. It must match the SHA-256 recorded in app.asar at build.
+  // Elevated (or not known): the daemon would run as Administrator. A copy in
+  // a folder only Administrators can write to must match the SHA-256 recorded
+  // in app.asar at build, and that copy is what starts.
   daemonStartInFlight = true;
-  isProcessElevated()
-    .catch(() => true)
-    .then((elevated) => {
+  resolveDaemonToStart(daemonSpec)
+    .catch(() => ({ refused: "copy_failed" }))
+    .then((result) => {
       daemonStartInFlight = false;
       if (isQuitting || (hookProc && !hookProc.killed && hookProc.exitCode === null)) return;
-      const integrity = verifyDaemonIntegrity({
-        exePath: daemonSpec.bin,
-        manifestPath: path.join(__dirname, NATIVE_INTEGRITY_FILE),
-        elevated,
-        packaged: app.isPackaged,
-      });
-      if (!integrity.ok) {
+      if (result.refused) {
         // The watchdog comes back every 3 s: said once, and see createDaemonRefusalLatch.
-        if (daemonRefusal.refuse(integrity.reason)) {
-          console.error("[Kaona Wheel] wheel-hook.exe not started in Administrator mode:", integrity.reason);
-          notifyDaemonRefused();
+        if (daemonRefusal.refuse(result.refused)) {
+          console.error("[Kaona Wheel] wheel-hook.exe not started in Administrator mode:", result.refused);
+          notifyDaemonRefused(result.refused);
         }
         return;
       }
-      spawnNativeDaemon(daemonSpec);
+      spawnNativeDaemon(result.spec);
     });
 }
 
+// Elevated daemon copy, made once per session and checked again at each start.
+let elevatedDaemonCopy = null;
+let elevatedDaemonCopiesSwept = false;
+
+/** Program Files as the registry records it (64-bit view), not %ProgramFiles%. */
+async function resolveProgramFilesDir() {
+  try {
+    const { stdout } = await execFileAsync(
+      path.join(windowsSystem32(), "reg.exe"),
+      ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion", "/v", "ProgramFilesDir"],
+      { windowsHide: true, timeout: 5000 }
+    );
+    const m = /ProgramFilesDir\s+REG_SZ\s+(.+)/i.exec(String(stdout));
+    const dir = m ? m[1].trim() : "";
+    if (dir && path.win32.isAbsolute(dir)) return dir;
+  } catch {}
+  return path.join(path.parse(windowsSystem32()).root, "Program Files");
+}
+
+/**
+ * Which wheel-hook.exe to start (Windows): { spec } or { refused: reason }.
+ * Standard session or development build: the daemon as installed.
+ */
+async function resolveDaemonToStart(daemonSpec) {
+  const state = await probeProcessElevation();
+  if (state === "standard" || !app.isPackaged) return { spec: daemonSpec };
+  if (!elevatedDaemonCopy || !fs.existsSync(elevatedDaemonCopy.exePath)) {
+    const programFilesDir = await resolveProgramFilesDir();
+    if (!elevatedDaemonCopiesSwept) {
+      elevatedDaemonCopiesSwept = true;
+      sweepElevatedDaemonCopies({ programFilesDir });
+    }
+    const copy = await prepareElevatedDaemonCopy({
+      sourceExe: daemonSpec.bin,
+      programFilesDir,
+      runIcacls: (args) =>
+        execFileAsync(path.join(windowsSystem32(), "icacls.exe"), args, { windowsHide: true, timeout: 15000 }).then(
+          () => true,
+          () => false
+        ),
+    });
+    if (!copy.ok) {
+      // whoami gave no answer, and Program Files refused the folder: not elevated after all.
+      if (copy.reason === "not_admin" && state === "unknown") return { spec: daemonSpec };
+      return { refused: copy.reason === "not_admin" ? "copy_failed" : copy.reason };
+    }
+    elevatedDaemonCopy = copy;
+  }
+  const integrity = verifyDaemonIntegrity({
+    exePath: elevatedDaemonCopy.exePath,
+    manifestPath: path.join(__dirname, NATIVE_INTEGRITY_FILE),
+    elevated: true,
+    packaged: app.isPackaged,
+  });
+  if (!integrity.ok) return { refused: integrity.reason };
+  return { spec: { ...daemonSpec, bin: elevatedDaemonCopy.exePath } };
+}
+
 // At startup the daemon is refused before the windows have loaded: wait for them.
-function notifyDaemonRefused() {
+function notifyDaemonRefused(reason) {
   const pages = [overlayWindow, studioWindow].map((w) => (w && !w.isDestroyed() ? w.webContents : null));
+  const modified = reason === "hash_mismatch" || reason === "missing_expected_hash";
   whenPagesLoaded(pages, () => {
     setTimeout(() => {
       if (isQuitting) return;
       broadcast("toast:notify", {
-        label: msgLocale(
-          "Mode Administrateur : le module natif a été modifié, il n'est pas lancé. Réinstallez Kaona Wheel ou relancez-le normalement.",
-          "Administrator mode: the native module was modified and is not started. Reinstall Kaona Wheel or restart it normally."
-        ),
+        label: modified
+          ? msgLocale(
+              "Mode Administrateur : le module natif a été modifié, il n'est pas lancé. Réinstallez Kaona Wheel ou relancez-le normalement.",
+              "Administrator mode: the native module was modified and is not started. Reinstall Kaona Wheel or restart it normally."
+            )
+          : msgLocale(
+              "Mode Administrateur : le module natif n'a pas pu être placé dans un dossier protégé, il n'est pas lancé. Relancez Kaona Wheel normalement.",
+              "Administrator mode: the native module could not be placed in a protected folder and is not started. Restart Kaona Wheel normally."
+            ),
         icon: "Shield",
       });
     }, 1000);
@@ -2365,9 +2446,10 @@ async function executeWheelAction(action, context = {}) {
       if (id === "volume_mixer") {
         setOverlayClosedState({ immediateHide: true });
         if (process.platform === "win32") {
-          shell.openExternal("ms-settings:apps-volume").catch(() => {
+          shell.openExternal("ms-settings:apps-volume").catch(async () => {
+            if (await refuseLaunchWhenElevated()) return;
             try {
-              spawn("sndvol.exe", [], { detached: true, stdio: "ignore" }).unref();
+              spawn(path.join(windowsSystem32(), "SndVol.exe"), [], { detached: true, stdio: "ignore" }).unref();
             } catch {}
           });
         } else if (process.platform === "darwin") {
@@ -2910,6 +2992,8 @@ const BLOCKED_URL_SCHEMES = new Set([
   "ms-cxh-full:",
   "shell:",
 ]);
+// Administrator mode: the only link schemes still opened.
+const ELEVATED_URL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
 async function launchTarget(action) {
   try {
@@ -2924,10 +3008,26 @@ async function launchTarget(action) {
       return { ok: false, blocked: true };
     }
 
+    // A "folder" target opens a folder and nothing else, without arguments: a
+    // file or program written in that field is handled as an "app" target
+    // (so refused while elevated).
+    let folderPath = "";
+    if (kind === "folder") {
+      try {
+        if (fs.statSync(target).isDirectory()) folderPath = target;
+      } catch {}
+    }
+    const effectiveKind = kind === "folder" && !folderPath ? "app" : kind;
+
     // Elevated (Administrator mode): everything this process starts would run
     // as Administrator too. Only folders and web links stay allowed.
-    if (!["folder", "special_folder", "url"].includes(kind) && (await refuseLaunchWhenElevated())) {
+    if (!["folder", "special_folder", "url"].includes(effectiveKind) && (await refuseLaunchWhenElevated())) {
       return { ok: false, blocked: true, reason: "elevated" };
+    }
+
+    if (folderPath) {
+      await shell.openPath(folderPath);
+      return { ok: true };
     }
 
     if (kind === "special_folder") {
@@ -2951,6 +3051,18 @@ async function launchTarget(action) {
       } catch {
         return { ok: false, error: "INVALID_URL" };
       }
+      // Elevated: a scheme handler can be registered by the standard account
+      // (HKCU) and would start as Administrator. Web and mail links only.
+      if (!ELEVATED_URL_SCHEMES.has(scheme) && (await isProcessElevated())) {
+        broadcast("toast:notify", {
+          label: msgLocale(
+            `Mode Administrateur : seuls les liens http, https et mailto s'ouvrent (schéma ${scheme} refusé).`,
+            `Administrator mode: only http, https and mailto links open (${scheme} scheme refused).`
+          ),
+          icon: "Shield",
+        });
+        return { ok: false, blocked: true, reason: "elevated" };
+      }
       // Local files, network shares and script handlers are never opened
       // through a "link" slice: use a file or folder slice for local paths.
       if (BLOCKED_URL_SCHEMES.has(scheme)) {
@@ -2967,13 +3079,16 @@ async function launchTarget(action) {
     if (kind === "cli") {
       const showTerm = !!action.showTerminal;
       if (process.platform === "win32") {
+        // By full path: a bare name is looked up in the app's own folder first.
+        const powershellExe = path.join(windowsSystem32(), "WindowsPowerShell", "v1.0", "powershell.exe");
         if (showTerm) {
-          spawn("cmd.exe", ["/c", "start", "powershell.exe", "-NoExit", "-Command", target], {
+          // start "" <program>: the empty first argument is the window title.
+          spawn(path.join(windowsSystem32(), "cmd.exe"), ["/c", "start", "", powershellExe, "-NoExit", "-Command", target], {
             detached: true,
             stdio: "ignore",
           }).unref();
         } else {
-          spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", target], {
+          spawn(powershellExe, ["-NoProfile", "-WindowStyle", "Hidden", "-Command", target], {
             detached: true,
             stdio: "ignore",
             windowsHide: true,
@@ -2982,7 +3097,7 @@ async function launchTarget(action) {
       } else if (process.platform === "darwin") {
         if (showTerm) {
           const escaped = String(target).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-          spawn("osascript", ["-e", `tell application "Terminal"\nactivate\ndo script "${escaped}"\nend tell`], {
+          spawn("/usr/bin/osascript", ["-e", `tell application "Terminal"\nactivate\ndo script "${escaped}"\nend tell`], {
             detached: true,
             stdio: "ignore",
           }).unref();
@@ -3013,8 +3128,10 @@ async function launchTarget(action) {
       return { ok: true };
     }
 
-    // .exe, .app, .desktop, .lnk, command on PATH, folder, or document
-    const parsedArgs = action.args && String(action.args).trim() ? String(action.args).trim().split(/\s+/) : [];
+    // .exe, .app, .desktop, .lnk, command on PATH, or document ("folder" targets
+    // that are not a folder end up here, without their arguments)
+    const parsedArgs =
+      kind !== "folder" && action.args && String(action.args).trim() ? String(action.args).trim().split(/\s+/) : [];
     if (process.platform === "darwin" && target.toLowerCase().endsWith(".app")) {
       spawnCrossPlatformApp(target, parsedArgs);
       return { ok: true };
@@ -4020,7 +4137,7 @@ async function executeDropFileAction(action) {
           const zipArgs = JSON.stringify({ files, dest: zipOut });
           if (zipArgs.length > 30000) throw new Error("Too many files for one archive");
           await execFileAsync(
-            path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+            path.join(windowsSystem32(), "WindowsPowerShell", "v1.0", "powershell.exe"),
             ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_ZIP_COMMAND],
             { windowsHide: true, timeout: 60000, env: { ...process.env, KW_ZIP_ARGS: zipArgs } }
           );
@@ -5592,7 +5709,7 @@ function registerIpcHandlers() {
         args: app.isPackaged ? [] : [`"${ROOT_DIR}"`],
       });
       await execFileAsync(
-        path.join(WINDOWS_SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+        path.join(windowsSystem32(), "WindowsPowerShell", "v1.0", "powershell.exe"),
         ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_ELEVATED_RELAUNCH_COMMAND],
         { windowsHide: true, timeout: 25000, env: { ...process.env, KW_RELAUNCH_ARGS: relaunchArgs } }
       );

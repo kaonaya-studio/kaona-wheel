@@ -1151,7 +1151,7 @@ async function executeAiAgentCommand(action, helpers) {
           stdio: "ignore",
         }).unref();
       } else if (process.platform === "darwin") {
-        spawn("osascript", ["-e", 'tell application "Terminal" to do script "claude"'], {
+        spawn("/usr/bin/osascript", ["-e", 'tell application "Terminal" to do script "claude"'], {
           detached: true,
           stdio: "ignore",
         }).unref();
@@ -1186,7 +1186,7 @@ async function executeAiAgentCommand(action, helpers) {
             stdio: "ignore",
           }).unref();
         } else if (process.platform === "darwin") {
-          spawn("osascript", ["-e", 'tell application "Terminal"\nactivate\ndo script "claude"\nend tell'], {
+          spawn("/usr/bin/osascript", ["-e", 'tell application "Terminal"\nactivate\ndo script "claude"\nend tell'], {
             detached: true,
             stdio: "ignore",
           }).unref();
