@@ -3001,23 +3001,26 @@ async function launchTarget(action) {
     let target = String(action.target || "").trim();
     if (!target) return { ok: false };
 
-    // Single sink for wheel slices, remapped buttons, tap action and macro
-    // "launch" steps: imported or synced targets are confirmed on first use.
-    const sensitive = configGuard.describeSensitiveAction({ ...action, type: "open_target" });
-    if (!(await ensureSensitiveApproved(sensitive))) {
-      return { ok: false, blocked: true };
-    }
-
     // A "folder" target opens a folder and nothing else, without arguments: a
     // file or program written in that field is handled as an "app" target
-    // (so refused while elevated).
+    // (so refused while elevated). Asynchronous: a network path that does not
+    // answer must not freeze the wheel.
     let folderPath = "";
     if (kind === "folder") {
       try {
-        if (fs.statSync(target).isDirectory()) folderPath = target;
+        if ((await fs.promises.stat(target)).isDirectory()) folderPath = target;
       } catch {}
     }
     const effectiveKind = kind === "folder" && !folderPath ? "app" : kind;
+
+    // Single sink for wheel slices, remapped buttons, tap action and macro
+    // "launch" steps: imported or synced targets are confirmed on first use.
+    // The fingerprint stays the one of the declared kind (the one quarantined
+    // at import); only the label shown says what will really be opened.
+    const sensitive = configGuard.describeSensitiveAction({ ...action, type: "open_target" });
+    if (!(await ensureSensitiveApproved(sensitive && effectiveKind !== kind ? { ...sensitive, kind: effectiveKind } : sensitive))) {
+      return { ok: false, blocked: true };
+    }
 
     // Elevated (Administrator mode): everything this process starts would run
     // as Administrator too. Only folders and web links stay allowed.

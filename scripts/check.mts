@@ -3862,7 +3862,12 @@ async function main() {
 
     // ── P1-1 : un slice « dossier » n'ouvre qu'un dossier, sans arguments ──
     const launchFn = fnSlice(mainSrc, "async function launchTarget(", "\nlet jsMacroAbort");
-    assert.ok(launchFn.includes("if (fs.statSync(target).isDirectory()) folderPath = target;"), "P1-1 : dossier vérifié sur le disque");
+    assert.ok(launchFn.includes("if ((await fs.promises.stat(target)).isDirectory()) folderPath = target;"), "P1-1 : dossier vérifié sur le disque, sans bloquer la roue");
+    assert.ok(
+      launchFn.includes("ensureSensitiveApproved(sensitive && effectiveKind !== kind ? { ...sensitive, kind: effectiveKind } : sensitive)") &&
+        launchFn.indexOf("ensureSensitiveApproved(") < launchFn.indexOf("if (folderPath) {"),
+      "P1-1 : approbation avant l'ouverture, même empreinte (type déclaré), libellé du type réel"
+    );
     assert.ok(launchFn.includes('const effectiveKind = kind === "folder" && !folderPath ? "app" : kind;'), "P1-1 : un « dossier » qui n'en est pas un est traité comme une appli");
     assert.ok(
       launchFn.indexOf('.includes(effectiveKind) && (await refuseLaunchWhenElevated())') > 0 &&
