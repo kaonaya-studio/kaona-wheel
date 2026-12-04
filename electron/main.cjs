@@ -6866,6 +6866,7 @@ app.whenReady().then(async () => {
       broadcast("kaonaAccount:updated", accountState);
     },
     safeStorage,
+    openExternal: (url) => shell.openExternal(url),
   });
 
   registerIpcHandlers();

@@ -188,20 +188,11 @@ interface KaonaWheelAPI {
     email: string;
     code: string;
   }) => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
-  startKaonaDevicePairing: () => Promise<{
-    ok: boolean;
-    code?: string;
-    expiresAt?: string | null;
-    error?: string;
-  }>;
-  pollKaonaDevicePairing: () => Promise<{
-    ok: boolean;
-    pending?: boolean;
-    code?: string;
-    error?: string;
-    state?: KaonaAccountState;
-  }>;
-  signOutKaonaAccount: () => Promise<{ ok: boolean; state?: KaonaAccountState }>;
+  startKaonaBrowserSignIn: (locale: string) => Promise<{ ok: boolean; error?: string }>;
+  cancelKaonaBrowserSignIn: () => Promise<{ ok: boolean }>;
+  reopenKaonaBrowserSignIn: () => Promise<{ ok: boolean }>;
+  /** revoked: false when the server could not be reached to close the session. */
+  signOutKaonaAccount: () => Promise<{ ok: boolean; revoked?: boolean; state?: KaonaAccountState }>;
   syncKaonaCloudNow: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   grantKaonaSyncConsent: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   listBluetoothDevices: () => Promise<BluetoothDeviceInfo[]>;
@@ -564,8 +555,9 @@ export const wheelBridge: KaonaWheelAPI =
         }),
         requestKaonaMagicLink: async () => ({ ok: true }),
         verifyKaonaMagicCode: async () => ({ ok: false, error: "Mode aperçu" }),
-        startKaonaDevicePairing: async () => ({ ok: false, error: "Mode aperçu" }),
-        pollKaonaDevicePairing: async () => ({ ok: false }),
+        startKaonaBrowserSignIn: async () => ({ ok: false }),
+        cancelKaonaBrowserSignIn: async () => ({ ok: true }),
+        reopenKaonaBrowserSignIn: async () => ({ ok: false }),
         signOutKaonaAccount: async () => ({ ok: true }),
         syncKaonaCloudNow: async () => ({ ok: false }),
         grantKaonaSyncConsent: async () => ({ ok: false }),

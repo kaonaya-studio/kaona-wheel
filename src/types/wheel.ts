@@ -816,10 +816,15 @@ export interface KaonaAccountState {
   /** Synced items held back because they contain an API key, private key or token. */
   withheldCount?: number;
   cloudDisabled?: boolean;
-  devicePairing?: {
+  /** "Sign in with your browser" under way: what to show while waiting for the approval. */
+  browserSignIn?: {
     code: string;
-    expiresAt: number;
+    /** Approval page, to type by hand when no browser opened. */
+    page: string;
+    /** null while opening. */
+    browserOpened: boolean | null;
   } | null;
+  browserSignInError?: "unavailable" | "rate_limited" | "expired" | "failed" | null;
 }
 
 export interface LocalPortEntry {

@@ -40,6 +40,7 @@ import {
   rippleTheme,
 } from "../core/kaonaKit";
 import { releaseNoteBullets } from "../core/releaseNotes";
+import { ta, type AccountTextKey } from "../core/i18nAccount";
 import { KaonaIcon } from "../core/icons";
 import {
   applyDocumentLocale,
@@ -74,6 +75,13 @@ import GlassSelect from "./GlassSelect";
 import { KaonaToggle } from "./KaonaToggle";
 import { KaonaSoundSettings } from "./KaonaSoundSettings";
 import { useKaonaPill } from "../core/useKaonaKit";
+
+const BROWSER_SIGNIN_ERRORS: Record<NonNullable<KaonaAccountState["browserSignInError"]>, AccountTextKey> = {
+  unavailable: "errUnavailable",
+  rate_limited: "errRateLimited",
+  expired: "errExpired",
+  failed: "errFailed",
+};
 
 type StudioTabId = "wheel" | "macros" | "profiles" | "tools" | "settings";
 type SettingsSubTabId =
@@ -269,10 +277,10 @@ export const StudioDashboard: React.FC = () => {
   const [kaonaMagicCode, setKaonaMagicCode] = useState("");
   const [kaonaCodeSent, setKaonaCodeSent] = useState(false);
   const [kaonaAuthBusy, setKaonaAuthBusy] = useState(false);
+  const [kaonaBrowserBusy, setKaonaBrowserBusy] = useState(false);
   const [kaonaAuthFeedback, setKaonaAuthFeedback] = useState<{ ok: boolean; msg: string } | null>(
     null
   );
-  const [pairingCode, setPairingCode] = useState<string | null>(null);
 
   const locale = useMemo(
     () => resolveLocale(config?.settings.language, systemLocale),
@@ -475,7 +483,7 @@ export const StudioDashboard: React.FC = () => {
         if (st) {
           setKaonaAccount(st);
           if (st.signedIn) {
-            setPairingCode(null);
+            setKaonaAuthFeedback(null);
             setKaonaCodeSent(false);
             setKaonaMagicCode("");
           }
@@ -596,32 +604,6 @@ export const StudioDashboard: React.FC = () => {
 
     return () => unsubs.forEach((u) => u());
   }, []);
-
-  // Poll Kaona ID Device Pairing every 3s while pairingCode is active
-  useEffect(() => {
-    if (!pairingCode || kaonaAccount.signedIn) return;
-    const iv = window.setInterval(async () => {
-      try {
-        const res = await wheelBridge.pollKaonaDevicePairing();
-        if (res.state) setKaonaAccount(res.state);
-        if (res.ok && res.state?.signedIn) {
-          setPairingCode(null);
-          setKaonaAuthFeedback({
-            ok: true,
-            msg:
-              locale === "fr"
-                ? "Compte Kaona ID connecté et synchronisé !"
-                : "Kaona ID connected and synced!",
-          });
-          showToast("Kaona ID Cloud Sync OK");
-        } else if (!res.ok && !res.pending && res.error) {
-          setPairingCode(null);
-          setKaonaAuthFeedback({ ok: false, msg: res.error });
-        }
-      } catch {}
-    }, 3000);
-    return () => window.clearInterval(iv);
-  }, [pairingCode, kaonaAccount.signedIn, locale]);
 
   if (!config) {
     return <div className="h-screen w-screen bg-[var(--k-bg)]" />;
@@ -4148,9 +4130,7 @@ export const StudioDashboard: React.FC = () => {
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <h2 className="text-sm font-semibold text-[var(--k-fg)]">
-                              {locale === "fr"
-                                ? "Compte Kaona ID & Sauvegarde Cloud Automatique"
-                                : "Kaona ID Account & Automatic Cloud Backup"}
+                              {ta(locale, "title")}
                             </h2>
                             <span
                               className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-mono flex items-center gap-1.5 border ${
@@ -4165,19 +4145,13 @@ export const StudioDashboard: React.FC = () => {
                               />
                               <span>
                                 {kaonaAccount.signedIn
-                                  ? locale === "fr"
-                                    ? "Connecté"
-                                    : "Connected"
-                                  : locale === "fr"
-                                  ? "Non connecté"
-                                  : "Signed out"}
+                                  ? ta(locale, "connected")
+                                  : ta(locale, "signedOut")}
                               </span>
                             </span>
                           </div>
                           <p className="text-xs text-[var(--k-dim)] mt-1">
-                            {locale === "fr"
-                              ? "Synchronise automatiquement vos profils par logiciel, skins visuels, thèmes, macros et snippets sur votre compte Kaona ID (kaona-api.lucasmoreau.fr). Détection SSO automatique si vous êtes déjà connecté dans Kaona Player ou Kaona Studio."
-                              : "Automatically backs up and syncs your app profiles, wheel skins, themes, macros, and snippets to your Kaona ID account."}
+                            {ta(locale, "intro")}
                           </p>
                         </div>
                       </div>
@@ -4188,14 +4162,10 @@ export const StudioDashboard: React.FC = () => {
                         {kaonaAccount.needsConsent && (
                           <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-400/40 space-y-2.5">
                             <div className="text-xs font-semibold text-[var(--k-fg)]">
-                              {locale === "fr"
-                                ? "Synchroniser Kaona Wheel avec ce compte ?"
-                                : "Sync Kaona Wheel with this account?"}
+                              {ta(locale, "consentTitle")}
                             </div>
                             <div className="text-[11px] text-[var(--k-muted)] leading-relaxed">
-                              {locale === "fr"
-                                ? "Une session Kaona ID a été trouvée sur cet ordinateur. Rien n’est envoyé tant que vous n’avez pas accepté. Sont synchronisés : profils et tranches (y compris les commandes et chemins des lanceurs), macros (y compris le texte qu’elles tapent), extraits de texte, thème, skin et réglages de la roue. Le bloc-notes, l’historique du presse-papiers et l’historique de la pipette ne sont jamais envoyés. Les éléments qui contiennent une clé d’API, une clé privée ou un jeton restent sur cet appareil."
-                                : "A Kaona ID session was found on this computer. Nothing is sent until you agree. Synced: profiles and slices (including launcher commands and paths), macros (including the text they type), text snippets, theme, skin and wheel settings. The scratchpad, clipboard history and eyedropper history are never sent. Items containing an API key, private key or token stay on this device."}
+                              {ta(locale, "consentBody")}
                             </div>
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -4207,26 +4177,25 @@ export const StudioDashboard: React.FC = () => {
                                 }}
                                 className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
                               >
-                                {locale === "fr" ? "Activer la synchronisation" : "Enable sync"}
+                                {ta(locale, "consentEnable")}
                               </button>
                               <button
                                 type="button"
                                 onClick={async () => {
                                   const res = await wheelBridge.signOutKaonaAccount();
                                   if (res.state) setKaonaAccount(res.state);
+                                  if (res.revoked === false) showToast(ta(locale, "signedOutNotRevoked"));
                                 }}
                                 className="px-3 py-2 rounded-xl bg-[var(--k-surface)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] cursor-pointer"
                               >
-                                {locale === "fr" ? "Ne pas synchroniser" : "Don’t sync"}
+                                {ta(locale, "consentDecline")}
                               </button>
                             </div>
                           </div>
                         )}
                         {!kaonaAccount.needsConsent && (kaonaAccount.withheldCount ?? 0) > 0 && (
                           <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] text-[11px] text-[var(--k-muted)]">
-                            {locale === "fr"
-                              ? `${kaonaAccount.withheldCount} élément(s) contenant une clé ou un jeton restent sur cet appareil et ne sont pas synchronisés.`
-                              : `${kaonaAccount.withheldCount} item(s) containing a key or token stay on this device and are not synced.`}
+                            {ta(locale, "withheld", { n: kaonaAccount.withheldCount ?? 0 })}
                           </div>
                         )}
                         <div className="p-4 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line-strong)] flex flex-wrap items-center justify-between gap-3">
@@ -4241,16 +4210,10 @@ export const StudioDashboard: React.FC = () => {
                             </div>
                             <div className="text-[11px] text-[var(--k-dim)]">
                               {kaonaAccount.syncing
-                                ? locale === "fr"
-                                  ? "Synchronisation Cloud en cours…"
-                                  : "Syncing with Kaona Cloud…"
+                                ? ta(locale, "syncing")
                                 : kaonaAccount.lastSyncAt
-                                ? `${
-                                    locale === "fr" ? "Dernière sauvegarde Cloud :" : "Last Cloud sync:"
-                                  } ${new Date(kaonaAccount.lastSyncAt).toLocaleString(locale)}`
-                                : locale === "fr"
-                                ? "Prêt pour la synchronisation automatique"
-                                : "Ready for automatic cloud sync"}
+                                ? `${ta(locale, "lastSync")} ${new Date(kaonaAccount.lastSyncAt).toLocaleString(locale)}`
+                                : ta(locale, "ready")}
                             </div>
                             {kaonaAccount.lastError && (
                               <div className="text-[11px] text-amber-300 mt-1">
@@ -4268,9 +4231,7 @@ export const StudioDashboard: React.FC = () => {
                                 if (res.state) setKaonaAccount(res.state);
                                 if (res.ok) {
                                   showToast(
-                                    locale === "fr"
-                                      ? "Profils & skins synchronisés sur Kaona ID"
-                                      : "Profiles & skins synced to Kaona ID"
+                                    ta(locale, "synced")
                                   );
                                 } else if (res.error) {
                                   showToast(res.error);
@@ -4280,7 +4241,7 @@ export const StudioDashboard: React.FC = () => {
                             >
                               <KaonaIcon name="RefreshCw" size={13} />
                               <span>
-                                {locale === "fr" ? "Synchroniser maintenant" : "Sync Now"}
+                                {ta(locale, "syncNow")}
                               </span>
                             </button>
 
@@ -4290,13 +4251,13 @@ export const StudioDashboard: React.FC = () => {
                                 const res = await wheelBridge.signOutKaonaAccount();
                                 if (res.state) setKaonaAccount(res.state);
                                 showToast(
-                                  locale === "fr" ? "Déconnecté de Kaona ID" : "Signed out of Kaona ID"
+                                  ta(locale, res.revoked === false ? "signedOutNotRevoked" : "signedOutToast")
                                 );
                               }}
                               className="px-3 py-2 rounded-xl bg-[var(--k-surface)] hover:bg-rose-500/15 border border-[var(--k-line)] hover:border-rose-400/40 text-xs text-[var(--k-muted)] hover:text-rose-300 flex items-center gap-1.5 cursor-pointer transition"
                             >
                               <KaonaIcon name="LogOut" size={13} />
-                              <span>{locale === "fr" ? "Se déconnecter" : "Sign out"}</span>
+                              <span>{ta(locale, "signOut")}</span>
                             </button>
                           </div>
                         </div>
@@ -4304,14 +4265,10 @@ export const StudioDashboard: React.FC = () => {
                         <label className="p-3.5 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-between gap-3 cursor-pointer">
                           <div>
                             <div className="text-xs font-semibold text-[var(--k-fg)]">
-                              {locale === "fr"
-                                ? "Synchronisation Cloud automatique à chaque modification"
-                                : "Automatic Cloud Sync on every configuration change"}
+                              {ta(locale, "autoTitle")}
                             </div>
                             <div className="text-[11px] text-[var(--k-dim)] mt-0.5">
-                              {locale === "fr"
-                                ? "Sauvegarde instantanément vos profils, skins, architecture d’anneau, thèmes, macros et snippets dès que vous les modifiez."
-                                : "Automatically saves your profiles, skins, ring layout, themes, macros, and snippets whenever modified."}
+                              {ta(locale, "autoDesc")}
                             </div>
                           </div>
                           <KaonaToggle
@@ -4331,7 +4288,7 @@ export const StudioDashboard: React.FC = () => {
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                           <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)]">
                             <div className="text-[10px] font-mono uppercase text-[var(--k-dim)]">
-                              {locale === "fr" ? "Profils sauvegardés" : "Synced Profiles"}
+                              {ta(locale, "syncedProfiles")}
                             </div>
                             <div className="text-xs font-semibold text-[var(--k-fg)] mt-0.5">
                               {config.profiles.length}
@@ -4339,7 +4296,7 @@ export const StudioDashboard: React.FC = () => {
                           </div>
                           <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)]">
                             <div className="text-[10px] font-mono uppercase text-[var(--k-dim)]">
-                              Skin & Mode
+                              {ta(locale, "skinMode")}
                             </div>
                             <div className="text-xs font-semibold text-[var(--k-fg)] mt-0.5 truncate">
                               {currentSkin} · {currentRingMode}
@@ -4347,7 +4304,7 @@ export const StudioDashboard: React.FC = () => {
                           </div>
                           <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)]">
                             <div className="text-[10px] font-mono uppercase text-[var(--k-dim)]">
-                              Macros Studio
+                              {ta(locale, "macros")}
                             </div>
                             <div className="text-xs font-semibold text-[var(--k-fg)] mt-0.5">
                               {config.macros.length}
@@ -4355,7 +4312,7 @@ export const StudioDashboard: React.FC = () => {
                           </div>
                           <div className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)]">
                             <div className="text-[10px] font-mono uppercase text-[var(--k-dim)]">
-                              Snippets
+                              {ta(locale, "snippets")}
                             </div>
                             <div className="text-xs font-semibold text-[var(--k-fg)] mt-0.5">
                               {(config.snippets || []).length}
@@ -4365,20 +4322,93 @@ export const StudioDashboard: React.FC = () => {
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                        {/* Option A: Email Magic Code */}
+                        {/* Option A: approve in the browser (the main process polls) */}
+                        <div className="p-4 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line-strong)] space-y-3 flex flex-col justify-between">
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k-fg)]">
+                              <KaonaIcon name="Globe" size={14} className="text-[var(--k-accent)]" />
+                              <span>{ta(locale, "browserTitle")}</span>
+                            </div>
+                            <p className="text-[11px] text-[var(--k-dim)]">{ta(locale, "browserDesc")}</p>
+                          </div>
+
+                          {kaonaAccount.browserSignIn ? (
+                            <div
+                              className="p-3 rounded-xl bg-[var(--k-surface)] border border-[var(--k-accent)] text-center space-y-1.5"
+                              role="status"
+                            >
+                              <div className="text-[10px] font-mono uppercase text-[var(--k-dim)]">
+                                {ta(locale, "browserWaiting")}
+                              </div>
+                              <div
+                                dir="ltr"
+                                className="text-lg font-mono font-bold tracking-widest text-[var(--k-accent)] select-text"
+                              >
+                                {kaonaAccount.browserSignIn.code}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--k-muted)]">{ta(locale, "browserCheck")}</div>
+                              {kaonaAccount.browserSignIn.browserOpened === false && (
+                                <div className="text-[10.5px] text-amber-300">{ta(locale, "browserNotOpened")}</div>
+                              )}
+                              <div className="text-[10.5px] text-[var(--k-dim)] select-text">
+                                {ta(locale, "browserManual", { page: kaonaAccount.browserSignIn.page })}
+                              </div>
+                              <div className="flex items-center justify-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => wheelBridge.reopenKaonaBrowserSignIn()}
+                                  className="text-[10.5px] text-[var(--k-accent)] underline cursor-pointer"
+                                >
+                                  {ta(locale, "browserReopen")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => wheelBridge.cancelKaonaBrowserSignIn()}
+                                  className="text-[10.5px] text-[var(--k-dim)] hover:text-[var(--k-fg)] underline cursor-pointer"
+                                >
+                                  {ta(locale, "cancel")}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {kaonaAccount.browserSignInError && (
+                                <div className="text-[11px] text-rose-300 flex items-start gap-1.5" role="alert">
+                                  <KaonaIcon name="AlertTriangle" size={13} className="shrink-0 mt-0.5" />
+                                  <span>{ta(locale, BROWSER_SIGNIN_ERRORS[kaonaAccount.browserSignInError])}</span>
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                disabled={kaonaBrowserBusy}
+                                onClick={async () => {
+                                  setKaonaBrowserBusy(true);
+                                  setKaonaAuthFeedback(null);
+                                  try {
+                                    await wheelBridge.startKaonaBrowserSignIn(locale);
+                                  } finally {
+                                    setKaonaBrowserBusy(false);
+                                  }
+                                }}
+                                className="k-btn-accent w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <KaonaIcon name="ExternalLink" size={13} />
+                                <span>{ta(locale, kaonaBrowserBusy ? "browserOpening" : "browserTitle")}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Option B: e-mail code */}
                         <div className="p-4 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-3">
                           <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k-fg)]">
                             <KaonaIcon name="Mail" size={14} className="text-[var(--k-accent)]" />
                             <span>
-                              {locale === "fr"
-                                ? "Connexion par e-mail (Code Kaona ID)"
-                                : "Sign in with Email (6-digit Code)"}
+                              {ta(locale, "emailTitle")}
                             </span>
                           </div>
                           <p className="text-[11px] text-[var(--k-dim)]">
-                            {locale === "fr"
-                              ? "Recevez un code à 6 chiffres sur votre adresse e-mail Kaona ID."
-                              : "Receive a 6-digit verification code on your Kaona ID email."}
+                            {ta(locale, "emailDesc")}
                           </p>
 
                           <input
@@ -4398,7 +4428,7 @@ export const StudioDashboard: React.FC = () => {
                                 maxLength={8}
                                 value={kaonaMagicCode}
                                 onChange={(e) => setKaonaMagicCode(e.target.value)}
-                                placeholder={locale === "fr" ? "Code à 6 chiffres" : "6-digit code"}
+                                placeholder={ta(locale, "codePlaceholder")}
                                 className="w-full h-9 px-3 rounded-xl bg-[var(--k-surface)] border border-[var(--k-accent)] text-xs font-mono tracking-widest text-[var(--k-fg)] focus:outline-none"
                               />
                               <div className="flex items-center gap-2">
@@ -4417,11 +4447,11 @@ export const StudioDashboard: React.FC = () => {
                                       if (res.ok) {
                                         setKaonaCodeSent(false);
                                         setKaonaMagicCode("");
-                                        showToast("Kaona ID connecté !");
+                                        showToast(ta(locale, "signedInToast"));
                                       } else {
                                         setKaonaAuthFeedback({
                                           ok: false,
-                                          msg: res.error || "Code invalide",
+                                          msg: res.error || ta(locale, "badCode"),
                                         });
                                       }
                                     } finally {
@@ -4431,7 +4461,7 @@ export const StudioDashboard: React.FC = () => {
                                   className="k-btn-accent flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                                 >
                                   <KaonaIcon name="Check" size={13} />
-                                  <span>{locale === "fr" ? "Valider le code" : "Verify Code"}</span>
+                                  <span>{ta(locale, "verify")}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -4441,7 +4471,7 @@ export const StudioDashboard: React.FC = () => {
                                   }}
                                   className="py-2 px-3 rounded-xl bg-[var(--k-surface)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] cursor-pointer"
                                 >
-                                  {locale === "fr" ? "Modifier" : "Edit"}
+                                  {ta(locale, "edit")}
                                 </button>
                               </div>
                             </div>
@@ -4461,14 +4491,12 @@ export const StudioDashboard: React.FC = () => {
                                     setKaonaAuthFeedback({
                                       ok: true,
                                       msg:
-                                        locale === "fr"
-                                          ? "Code envoyé par e-mail !"
-                                          : "Verification code sent!",
+                                        ta(locale, "codeSent"),
                                     });
                                   } else {
                                     setKaonaAuthFeedback({
                                       ok: false,
-                                      msg: res.error || "Impossible d’envoyer le code",
+                                      msg: res.error || ta(locale, "sendFailed"),
                                     });
                                   }
                                 } finally {
@@ -4479,80 +4507,7 @@ export const StudioDashboard: React.FC = () => {
                             >
                               <KaonaIcon name="Send" size={13} />
                               <span>
-                                {locale === "fr" ? "Envoyer le code de connexion" : "Send Sign-in Code"}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Option B: Instant Device Pairing */}
-                        <div className="p-4 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-3 flex flex-col justify-between">
-                          <div className="space-y-2">
-                            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k-fg)]">
-                              <KaonaIcon
-                                name="KeyRound"
-                                size={14}
-                                className="text-[var(--k-accent)]"
-                              />
-                              <span>
-                                {locale === "fr"
-                                  ? "Appairage rapide depuis Kaona Studio / Mobile"
-                                  : "Quick Pairing from Kaona Studio / Mobile"}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-[var(--k-dim)]">
-                              {locale === "fr"
-                                ? "Générez un code temporaire et validez-le depuis un appareil où votre Kaona ID est déjà ouvert."
-                                : "Generate a temporary pairing code and approve it from any signed-in Kaona device."}
-                            </p>
-                          </div>
-
-                          {pairingCode ? (
-                            <div className="p-3 rounded-xl bg-[var(--k-surface)] border border-[var(--k-accent)] text-center space-y-1.5">
-                              <div className="text-[10px] font-mono uppercase text-[var(--k-dim)]">
-                                {locale === "fr"
-                                  ? "En attente de validation…"
-                                  : "Waiting for approval…"}
-                              </div>
-                              <div className="text-lg font-mono font-bold tracking-widest text-[var(--k-accent)]">
-                                {pairingCode}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setPairingCode(null)}
-                                className="text-[10.5px] text-[var(--k-dim)] hover:text-[var(--k-fg)] underline cursor-pointer"
-                              >
-                                {locale === "fr" ? "Annuler" : "Cancel"}
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={kaonaAuthBusy}
-                              onClick={async () => {
-                                setKaonaAuthBusy(true);
-                                setKaonaAuthFeedback(null);
-                                try {
-                                  const res = await wheelBridge.startKaonaDevicePairing();
-                                  if (res.ok && res.code) {
-                                    setPairingCode(res.code);
-                                  } else {
-                                    setKaonaAuthFeedback({
-                                      ok: false,
-                                      msg: res.error || "Erreur d’appairage",
-                                    });
-                                  }
-                                } finally {
-                                  setKaonaAuthBusy(false);
-                                }
-                              }}
-                              className="w-full py-2 px-3 rounded-xl bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line-strong)] text-xs font-medium text-[var(--k-fg)] flex items-center justify-center gap-1.5 cursor-pointer"
-                            >
-                              <KaonaIcon name="Smartphone" size={13} className="text-[var(--k-accent)]" />
-                              <span>
-                                {locale === "fr"
-                                  ? "Générer un code d’appairage"
-                                  : "Generate Pairing Code"}
+                                {ta(locale, "sendCode")}
                               </span>
                             </button>
                           )}

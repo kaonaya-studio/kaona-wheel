@@ -40,6 +40,7 @@ import {
 } from "../src/core/wheelSkinModel.ts";
 import { generateQrMatrix } from "../src/core/qrCodeSvg.ts";
 import type { WheelSlice } from "../src/types/wheel.ts";
+import { checkBrowserSignIn } from "./check-browser-signin.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -2298,7 +2299,6 @@ async function main() {
     assert.ok(syncSrc.includes("{ wheelScale: clean.wheelScale }") && syncSrc.includes("{ soundVolume: clean.soundVolume }") && !syncSrc.includes("wheelScale: p.wheelScale"), "P2-4 : le cloud passe par les mêmes bornes");
     assert.ok(syncSrc.includes("dropFutureEntries((remoteRes && remoteRes.values) || {}, Date.now())"), "P2-4 : filtre appliqué à la lecture distante");
     assert.ok(syncSrc.includes("(pr) => pr && (pr.isDefault || pr.id === \"global\" || !currentCfg.deletedProfileIds.includes(pr.id))"), "P2-4 : profil par défaut protégé dans les deux branches de suppression");
-    assert.ok(!syncSrc.slice(syncSrc.indexOf("devicePairing: activeDevicePairing"), syncSrc.indexOf("devicePairing: activeDevicePairing") + 300).includes("pollToken"), "P2-4 : pollToken absent de l'état envoyé à la fenêtre");
 
     // P2-7: no web permission, DevTools closed in the installed app.
     const { denyWebPermissions, installNavigationGuards } = req("../electron/window-security.cjs");
@@ -4147,6 +4147,10 @@ async function main() {
     }
     logPass("Contre-audit 03/12 : dossier = dossier, démon copié en dossier protégé (3 échecs max), élévation fail-closed, liens et chemins système bornés, xdotool « -- », partage LAN épinglé, Cloud Sync borné");
   }
+
+  // 4z. Kaona ID: sign in with the browser (HANDOFFS/39 bis)
+  await checkBrowserSignIn(root);
+  logPass("Connexion Kaona ID par le navigateur : code d'appareil, annulation, expiration, jeton chiffré qui survit au redémarrage, déconnexion révoquée, 15 langues");
 
   // 5. Live test of native/wheel-hook.exe
   await testNativeDaemon(path.join(root, "native", "wheel-hook.exe"));
