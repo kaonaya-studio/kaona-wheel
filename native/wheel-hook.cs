@@ -32,8 +32,8 @@ using Windows.Devices.Enumeration;
 [assembly: AssemblyProduct("Kaona Wheel")]
 [assembly: AssemblyCompany("Kaonaya")]
 [assembly: AssemblyCopyright("Copyright © 2026 Kaonaya")]
-[assembly: AssemblyVersion("2.6.0.0")]
-[assembly: AssemblyFileVersion("2.6.0.0")]
+[assembly: AssemblyVersion("2.6.1.0")]
+[assembly: AssemblyFileVersion("2.6.1.0")]
 // P/Invoke DLLs (dwmapi, winsqlite3...) from System32 only, never from the exe's own folder.
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
