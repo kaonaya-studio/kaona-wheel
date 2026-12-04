@@ -2777,6 +2777,14 @@ async function main() {
         assert.ok(!refused.log.includes("exit"), "UAC refusé : l'app reste ouverte");
         const admin = makeSys("win32", { isAdmin: () => true });
         assert.deepEqual(await admin.h["system:relaunchAdmin"](), { ok: true, alreadyAdmin: true });
+        const perUser = makeSys("win32", { elevatedRelaunchRefusal: async () => "Installé dans AppData" });
+        assert.deepEqual(await perUser.h["system:relaunchAdmin"](), { ok: false, blocked: true, error: "Installé dans AppData" });
+        assert.ok(!perUser.log.includes("uac") && !perUser.log.includes("exit"), "Installation par utilisateur : aucune demande UAC");
+        const probeFails = makeSys("win32", { elevatedRelaunchRefusal: async () => { throw new Error("reg"); } });
+        assert.equal((await probeFails.h["system:relaunchAdmin"]()).blocked, true, "Dossier inconnu : pas de demande UAC");
+        assert.ok(!probeFails.log.includes("uac"));
+        const machine = makeSys("win32", { elevatedRelaunchRefusal: async () => null });
+        assert.deepEqual(await machine.h["system:relaunchAdmin"](), { ok: true }, "Program Files : relance permise");
         const mac = makeSys("darwin");
         assert.deepEqual(await mac.h["system:relaunchAdmin"](), { ok: false, error: "Windows only" });
         await mac.h["system:requestPermission"]({}, "anything");
@@ -2892,6 +2900,69 @@ async function main() {
     const engineSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
     assert.ok(engineSrc.includes("captureBridge.request(") && !engineSrc.includes("http.request("), "Tous les appels au pont Capture passent par capture-bridge.cjs");
     logPass("Pont Kaona Capture (electron/capture-bridge.cjs) : preuve HMAC du serveur avant tout envoi du jeton, rien sans capture-bridge.json, jeton X-Kaona-Token, port du fichier, relecture après redémarrage de Capture");
+  }
+
+  // 4l bis. Publication through the kaona-api admin port (HANDOFFS/31, scripts/publish-*.mjs)
+  {
+    const pe = await import("./publish-endpoint.mjs");
+    const pr = await import("./publish-release.mjs");
+    const ADMIN = "https://nas.example.ts.net:3081";
+    assert.deepEqual(pe.resolvePublishTarget({}), { base: pe.PUBLIC_API, via: "public", readBase: pe.PUBLIC_API }, "Sans KAONA_API_ADMIN_URL : adresse publique");
+    assert.equal(pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: "  " }).via, "public", "Vide = non défini");
+    assert.equal(pe.resolvePublishTarget({ KAONA_API_URL: "https://api.test/" }).base, "https://api.test");
+    const adminTarget = pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: `${ADMIN}/`, KAONA_API_URL: "https://api.test" });
+    assert.deepEqual(adminTarget, { base: ADMIN, via: "admin", readBase: "https://api.test" }, "Le port admin prend toutes les publications");
+    for (const bad of ["pas une url", "http://nas.example.ts.net:3081", "https://u:p@nas.example:3081", `${ADMIN}/v1`, `${ADMIN}?x=1`, `${ADMIN}#a`, "ftp://nas:3081"]) {
+      assert.throws(() => pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: bad }), /KAONA_API_ADMIN_URL/, "Adresse admin douteuse : arrêt, jamais de repli (" + bad + ")");
+    }
+    assert.equal(pe.parseAdminUrl("http://127.0.0.1:3081"), "http://127.0.0.1:3081", "http seulement vers la boucle locale");
+    assert.throws(() => pe.parseAdminUrl("http://10.0.0.2:3081"));
+    const file = { tokenFile: "/x/token.txt", readFile: () => "partage\n" };
+    assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN: " wheel ", UPDATES_TOKEN: "tout" }, file), { token: "wheel", source: "KAONA_UPDATES_TOKEN" }, "Jeton propre à Wheel d'abord");
+    assert.deepEqual(pe.resolveUpdatesToken({ UPDATES_TOKEN: "tout" }, file), { token: "tout", source: "UPDATES_TOKEN" });
+    assert.deepEqual(pe.resolveUpdatesToken({}, file), { token: "partage", source: "/x/token.txt" });
+    assert.deepEqual(pe.resolveUpdatesToken({}, { readFile: () => "" }), { token: "", source: "" });
+    const secret = "S".repeat(40);
+    const said = pe.describeTarget("wheel", adminTarget, { token: secret, source: "KAONA_UPDATES_TOKEN" }).join("\n");
+    assert.ok(said.includes("nas.example.ts.net:3081/v1/updates/wheel/") && said.includes("port admin") && !said.includes(secret), "Le dry-run ne montre jamais le jeton");
+    assert.match(pe.describeTarget("wheel", pe.resolvePublishTarget({}), { token: "", source: "" }).join("\n"), /UPDATES_PUBLIC_PUT=0/);
+    const MB = 1024 * 1024;
+    assert.equal(pe.uploadRoute(160 * MB, adminTarget), "direct", "Port admin : l'installeur Windows (160 Mo) part en direct");
+    assert.equal(pe.uploadRoute(160 * MB, pe.resolvePublishTarget({})), "nas", "Adresse publique : plus de 95 Mo par le NAS (Cloudflare)");
+    assert.equal(pe.uploadRoute(1 * MB, pe.resolvePublishTarget({})), "direct");
+    assert.equal(pe.uploadRoute(1 * MB, adminTarget, { KAONA_UPLOAD_VIA: "nas" }), "nas");
+    assert.equal(pe.isDryRun(["--dry-run"], {}), true);
+    assert.equal(pe.isDryRun([], { KAONA_DRY_RUN: "1" }), true);
+    assert.equal(pe.isDryRun([], {}), false);
+
+    const present = new Set([
+      path.join("/r", "Kaona Wheel_2.7.0_x64-setup.exe"),
+      path.join("/r", "mac", "Kaona-Wheel-2.7.0-macOS.zip"),
+      path.join("/r", "linux", "kaona-wheel_2.7.0_amd64.deb"),
+    ]);
+    const found = pr.wheelCandidates({ version: "2.7.0", releaseDir: "/r", exists: (p: string) => present.has(p) });
+    assert.deepEqual(
+      found.map((c: any) => [c.platform, c.remote]),
+      [
+        ["windows-x86_64", "KaonaWheel_2.7.0_windows-x86_64.exe"],
+        ["darwin-aarch64", "KaonaWheel_2.7.0_darwin-aarch64.zip"],
+        ["linux-x86_64-deb", "KaonaWheel_2.7.0_linux-x86_64-deb.deb"],
+      ],
+      "Noms publiés identiques à ceux du manifeste en ligne"
+    );
+    assert.deepEqual(pr.wheelCandidates({ version: "2.7.0", releaseDir: "/r", exists: (p: string) => present.has(p), only: ["windows-x86_64"] }).map((c: any) => c.platform), ["windows-x86_64"]);
+    assert.deepEqual(pr.wheelCandidates({ version: "2.7.1", releaseDir: "/r", exists: (p: string) => present.has(p) }), [], "Seulement la version du package.json");
+    const manifest = pr.buildManifest({ version: "2.7.0", notes: "- a", entries: [{ platform: "windows-x86_64", remote: "KaonaWheel_2.7.0_windows-x86_64.exe", sha256: "a".repeat(64) }], now: new Date(0) });
+    assert.deepEqual(manifest, { version: "2.7.0", pub_date: "1970-01-01T00:00:00.000Z", notes: "- a", platforms: { "windows-x86_64": { file: "KaonaWheel_2.7.0_windows-x86_64.exe", signature: "sha256:" + "a".repeat(64) } } });
+
+    const src = fs.readFileSync(path.join(root, "scripts", "publish-release.mjs"), "utf8");
+    assert.match(src, /resolvePublishTarget\(env/);
+    assert.match(src, /resolveUpdatesToken\(env\)/);
+    assert.ok(!/env\.KAONA_API_URL|process\.env\.KAONA_API_URL/.test(src), "Aucune adresse lue à côté du module");
+    assert.equal((src.match(/fetch\(`\$\{API_BASE\}\/v1\/updates\/\$\{APP\}/g) || []).length, 2, "Fichiers (+ .sig) et manifeste sur la même adresse");
+    assert.match(src, /\/healthz/, "Port admin vérifié avant tout envoi");
+    assert.match(src, /"verify", "--release-version"/, "Rien n'est envoyé sans .sig valide");
+    logPass("Publication par le port admin (HANDOFFS/31) : KAONA_API_ADMIN_URL prend tous les envois, KAONA_UPDATES_TOKEN propre à Wheel, jamais de repli silencieux, noms du manifeste en ligne");
   }
 
   // 4l. Ed25519 signature of updates (electron/update-signature.cjs, updater.cjs, scripts/sign-update.mjs)
@@ -3384,6 +3455,37 @@ async function main() {
       const failing = eg.createLaunchGuard({ isElevated: async () => { throw new Error("x"); }, notify: () => {}, msgLocale: (fr: string) => fr });
       assert.equal(await failing.refuseLaunchWhenElevated(), true, "Élévation inconnue : refus");
     }
+    // ── P1-2 côté hôte : pas de démarrage élevé depuis un dossier de l'utilisateur ──
+    {
+      const roots = ["C:\\Program Files", "C:\\Program Files (x86)\\"];
+      const under = (p: string) => eg.isInstalledUnderProtectedRoot(p, roots);
+      assert.equal(under("C:\\Program Files\\Kaona Wheel\\Kaona Wheel.exe"), true, "Installation par machine");
+      assert.equal(under("c:\\program files\\WindowsApps\\Kaonaya.KaonaWheel_2.6.0.0_x64__abc\\app\\Kaona Wheel.exe"), true, "Microsoft Store (WindowsApps), casse ignorée");
+      assert.equal(under("C:\\Program Files (x86)\\Kaona Wheel\\Kaona Wheel.exe"), true);
+      assert.equal(under("C:\\Program Files\\..\\Users\\u\\Kaona Wheel.exe"), false, "Chemin normalisé avant comparaison");
+      assert.equal(under("C:\\Users\\u\\AppData\\Local\\Programs\\Kaona Wheel\\Kaona Wheel.exe"), false, "Installeur par utilisateur");
+      assert.equal(under("C:\\Program Files Evil\\Kaona Wheel.exe"), false, "Préfixe sans séparateur : refusé");
+      assert.equal(under("C:\\Program Files"), false, "La racine elle-même n'est pas une installation");
+      assert.equal(under("Kaona Wheel.exe"), false, "Chemin relatif");
+      assert.equal(eg.isInstalledUnderProtectedRoot("C:\\Program Files\\K\\K.exe", ["", "Program Files"]), false, "Racines invalides ignorées");
+      const refusal = (o: Record<string, any>) => eg.elevatedStartRefusal({ platform: "win32", packaged: true, elevationState: "elevated", installProtected: false, ...o });
+      assert.equal(refusal({}), "user_writable_install", "Élevé depuis AppData : démarrage refusé");
+      assert.equal(refusal({ installProtected: true }), null, "Élevé depuis Program Files : permis");
+      assert.equal(refusal({ elevationState: "standard" }), null, "Mode normal : jamais refusé");
+      assert.equal(refusal({ elevationState: "unknown" }), null, "Élévation inconnue : on démarre, les autres gardes restent fermées");
+      assert.equal(refusal({ packaged: false }), null, "Développement : permis");
+      assert.equal(refusal({ platform: "darwin" }), null);
+      const msg = eg.userWritableInstallMessage((fr: string) => fr);
+      assert.match(msg.detail, /Relancez Kaona Wheel normalement/);
+      assert.match(msg.detail, /Program Files/);
+      const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+      const ready = mainSrc.indexOf("app.whenReady().then(async () => {");
+      assert.ok(ready > 0, "app.whenReady attend la vérification");
+      const check = mainSrc.indexOf("refuseElevatedStartFromUserFolder()", ready);
+      assert.ok(check > ready && check < mainSrc.indexOf("loadPrivateIntegrations()", ready), "Vérification avant tout chargement");
+      assert.ok(check < mainSrc.indexOf("startNativeDaemon()", ready), "Vérification avant le démon");
+      assert.ok(/HKLM\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion"\]/.test(mainSrc), "Racines lues dans HKLM, pas dans l'environnement");
+    }
     {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-integrity-"));
       try {
@@ -3627,7 +3729,7 @@ async function main() {
       assert.equal(pickLanIpv4(null), "127.0.0.1");
       assert.ok(mainSrc.includes("return pickLanIpv4(os.networkInterfaces());"), "main.cjs utilise le choix de lan-share.cjs");
     }
-    logPass("Audit du 02/12 : chemins des fichiers récents vérifiés (dossiers, extensions, aucun chemin réseau), programmes montrés et jamais ouverts, extraits importés ou synchronisés en quarantaine, mode Administrateur refusé sur 6 chemins de lancement + empreinte du daemon, partage LAN hors Tailscale");
+    logPass("Audit du 02/12 : chemins des fichiers récents vérifiés (dossiers, extensions, aucun chemin réseau), programmes montrés et jamais ouverts, extraits importés ou synchronisés en quarantaine, mode Administrateur refusé sur 6 chemins de lancement + empreinte du daemon, démarrage élevé et relance Admin refusés hors Program Files, partage LAN hors Tailscale");
   }
 
   // kaona-os HANDOFFS/24: Kaona Kit 1.1.0, glass selects, update screen.

@@ -529,6 +529,8 @@ export interface AppRuntimeInfo {
   daemonPid: number | null;
   daemonReady: boolean;
   isAdmin?: boolean;
+  /** False on Windows when installed in a per-user folder: Administrator mode is refused there. */
+  adminModeAvailable?: boolean;
   checkedAt?: string;
   downloadUrl?: string;
   sha256?: string;

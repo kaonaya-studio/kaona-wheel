@@ -489,9 +489,9 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     category: "system",
     label: "Mélangeur par App",
     subtitle: "Volume par logiciel",
-    description: "Ouvre le mélangeur de volume par application (façon EarTrumpet) pour régler chaque programme séparément",
+    description: "Ouvre le mélangeur de volume par application pour régler chaque programme séparément",
     icon: "SlidersHorizontal",
-    keywords: ["melangeur", "volume mixer", "eartrumpet", "son par application", "sndvol"],
+    keywords: ["melangeur", "volume mixer", "son par application", "sndvol"],
     action: { type: "system_action", actionId: "volume_mixer" },
   },
   {
@@ -1409,10 +1409,10 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     id: "aud_app_mixer_fan",
     category: "audio",
     label: "Son par Application",
-    subtitle: "EarTrumpet Radial · Mute + Éventail",
+    subtitle: "Radial · Mute + Éventail",
     description: "Coupe le son du logiciel au 1er plan au clic, ou déploie toutes les applications sonores actives (Brave, Spotify, Discord…) en éventail",
     icon: "SlidersHorizontal",
-    keywords: ["volume par app", "eartrumpet", "melangeur", "mute app", "brave", "spotify", "discord", "son logiciel"],
+    keywords: ["volume par app", "melangeur", "mute app", "brave", "spotify", "discord", "son logiciel"],
     action: { type: "app_audio", operation: "mute_foreground" },
     presetPushPast: {
       mode: "dynamic_sub_fan",
@@ -1427,7 +1427,7 @@ export const ACTION_CATALOG: CatalogActionItem[] = [
     subtitle: "Mute App + Curseur 0–100%",
     description: "Règle uniquement le volume de l’application au premier plan sur un arc fluide sans toucher au volume général Windows",
     icon: "Volume1",
-    keywords: ["arc volume app", "volume application active", "baisser son navigateur", "eartrumpet"],
+    keywords: ["arc volume app", "volume application active", "baisser son navigateur"],
     action: { type: "app_audio", operation: "mute_foreground" },
     presetPushPast: {
       mode: "arc_slider",

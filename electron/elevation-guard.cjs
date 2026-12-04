@@ -247,6 +247,62 @@ function sweepElevatedDaemonCopies({ programFilesDir, keep = "", fs = nodeFs }) 
   }
 }
 
+// ─── Install folder (Windows) ────────────────────────────────────────────────
+// Elevated, Kaona Wheel only runs from a folder the standard account cannot
+// write to: an installation under Program Files (machine install, or the
+// Microsoft Store's WindowsApps folder, which sits inside it). The per-user
+// installer puts it in %LOCALAPPDATA%\Programs, where anything the user runs
+// could swap Kaona Wheel.exe, app.asar or a DLL loaded beside it, and an
+// Administrator start would then run that code as Administrator.
+// Allowlist, not a write test (elevated, every folder is writable) and not
+// %LOCALAPPDATA% (the environment comes from the standard account): the roots
+// are read from HKLM by the caller.
+
+/** Lower-case Windows path with a trailing separator, for prefix comparisons. */
+function normalizeWinDir(p) {
+  const s = path.win32.normalize(String(p || "").trim());
+  if (!s || !path.win32.isAbsolute(s)) return "";
+  return (s.endsWith("\\") ? s : `${s}\\`).toLowerCase();
+}
+
+/**
+ * True when `exePath` sits inside one of `protectedRoots` (Program Files and
+ * its siblings). Case-insensitive; "C:\Program Files Evil" is not inside
+ * "C:\Program Files". `exePath` should already be resolved (realpath).
+ */
+function isInstalledUnderProtectedRoot(exePath, protectedRoots) {
+  const exe = path.win32.normalize(String(exePath || "").trim()).toLowerCase();
+  if (!exe || !path.win32.isAbsolute(exe)) return false;
+  return (Array.isArray(protectedRoots) ? protectedRoots : [])
+    .map(normalizeWinDir)
+    .filter(Boolean)
+    .some((root) => exe.startsWith(root) && exe.length > root.length);
+}
+
+/**
+ * Must this start be refused? Packaged Windows app, process confirmed
+ * elevated, installed outside the protected roots (installProtected, from
+ * isInstalledUnderProtectedRoot). An unknown elevation state (whoami failed or
+ * too slow) does not refuse the start: the launch and daemon guards already
+ * treat it as elevated.
+ * @returns {"user_writable_install" | null}
+ */
+function elevatedStartRefusal({ platform, packaged, elevationState, installProtected }) {
+  if (platform !== "win32" || !packaged || elevationState !== "elevated") return null;
+  return installProtected === true ? null : "user_writable_install";
+}
+
+/** Text of the refusal, shown at startup and by "Relaunch as Administrator". */
+function userWritableInstallMessage(msgLocale) {
+  return {
+    title: msgLocale("Mode Administrateur indisponible", "Administrator mode unavailable"),
+    detail: msgLocale(
+      "Kaona Wheel est installé dans un dossier de votre compte (AppData), que tout programme de votre session peut modifier. Lancé en Administrateur depuis ce dossier, un fichier modifié y obtiendrait les droits Administrateur : Kaona Wheel refuse donc de démarrer en mode Administrateur.\n\nRelancez Kaona Wheel normalement, sans « Exécuter en tant qu'administrateur ». Le mode Administrateur reste possible avec une installation dans Program Files (ou depuis le Microsoft Store).",
+      "Kaona Wheel is installed in a folder of your account (AppData), which any program in your session can modify. Started as Administrator from that folder, a modified file there would get Administrator rights, so Kaona Wheel refuses to start in Administrator mode.\n\nStart Kaona Wheel normally, without \"Run as administrator\". Administrator mode remains available with an installation under Program Files (or from the Microsoft Store)."
+    ),
+  };
+}
+
 /**
  * Runs `fn` once every page in `pages` (webContents) has finished loading: a
  * message sent only once must not leave before a window can show it.
@@ -266,6 +322,9 @@ module.exports = {
   ADMIN_DAEMON_DIR_NAME,
   NATIVE_INTEGRITY_FILE,
   adminOnlyAclArgs,
+  isInstalledUnderProtectedRoot,
+  elevatedStartRefusal,
+  userWritableInstallMessage,
   prepareElevatedDaemonCopy,
   sweepElevatedDaemonCopies,
   createDaemonRefusalLatch,
