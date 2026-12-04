@@ -3468,6 +3468,11 @@ async function main() {
       assert.equal(under("C:\\Program Files"), false, "La racine elle-même n'est pas une installation");
       assert.equal(under("Kaona Wheel.exe"), false, "Chemin relatif");
       assert.equal(eg.isInstalledUnderProtectedRoot("C:\\Program Files\\K\\K.exe", ["", "Program Files"]), false, "Racines invalides ignorées");
+      const storeD = "D:\\WindowsApps\\Kaonaya.KaonaWheel_2.6.0.0_x64__abc\\app\\Kaona Wheel.exe";
+      assert.equal(eg.isStorePackageInstall(storeD, true), true, "Store installé sur un autre disque : paquet reconnu");
+      assert.equal(eg.isStorePackageInstall(storeD, false), false, "D:\\WindowsApps sans identité de paquet : dossier créable par l'utilisateur");
+      assert.equal(eg.isStorePackageInstall("D:\\Jeux\\WindowsApps\\K\\Kaona Wheel.exe", true), false, "WindowsApps à la racine d'un disque seulement");
+      assert.equal(eg.isStorePackageInstall("C:\\Users\\u\\AppData\\Local\\Programs\\Kaona Wheel\\Kaona Wheel.exe", true), false);
       const refusal = (o: Record<string, any>) => eg.elevatedStartRefusal({ platform: "win32", packaged: true, elevationState: "elevated", installProtected: false, ...o });
       assert.equal(refusal({}), "user_writable_install", "Élevé depuis AppData : démarrage refusé");
       assert.equal(refusal({ installProtected: true }), null, "Élevé depuis Program Files : permis");

@@ -280,6 +280,19 @@ function isInstalledUnderProtectedRoot(exePath, protectedRoots) {
 }
 
 /**
+ * Microsoft Store package installed on another drive (Settings > Storage > where
+ * new apps are saved): X:\WindowsApps\<package>\..., outside Program Files. Kept
+ * only with the package identity Windows gives the process (process.windowsStore):
+ * the folder name alone proves nothing, a standard account can create
+ * D:\WindowsApps at the root of a data drive.
+ */
+function isStorePackageInstall(exePath, windowsStore) {
+  if (windowsStore !== true) return false;
+  const exe = path.win32.normalize(String(exePath || "").trim());
+  return /^[a-z]:\\windowsapps\\[^\\]+\\.+/i.test(exe);
+}
+
+/**
  * Must this start be refused? Packaged Windows app, process confirmed
  * elevated, installed outside the protected roots (installProtected, from
  * isInstalledUnderProtectedRoot). An unknown elevation state (whoami failed or
@@ -297,8 +310,8 @@ function userWritableInstallMessage(msgLocale) {
   return {
     title: msgLocale("Mode Administrateur indisponible", "Administrator mode unavailable"),
     detail: msgLocale(
-      "Kaona Wheel est installé dans un dossier de votre compte (AppData), que tout programme de votre session peut modifier. Lancé en Administrateur depuis ce dossier, un fichier modifié y obtiendrait les droits Administrateur : Kaona Wheel refuse donc de démarrer en mode Administrateur.\n\nRelancez Kaona Wheel normalement, sans « Exécuter en tant qu'administrateur ». Le mode Administrateur reste possible avec une installation dans Program Files (ou depuis le Microsoft Store).",
-      "Kaona Wheel is installed in a folder of your account (AppData), which any program in your session can modify. Started as Administrator from that folder, a modified file there would get Administrator rights, so Kaona Wheel refuses to start in Administrator mode.\n\nStart Kaona Wheel normally, without \"Run as administrator\". Administrator mode remains available with an installation under Program Files (or from the Microsoft Store)."
+      "Kaona Wheel est installé hors de Program Files (par exemple dans AppData), dans un dossier que tout programme de votre session peut modifier. Lancé en Administrateur depuis ce dossier, un fichier modifié y obtiendrait les droits Administrateur : Kaona Wheel refuse donc de démarrer en mode Administrateur.\n\nRelancez Kaona Wheel normalement, sans « Exécuter en tant qu'administrateur ». Le mode Administrateur reste possible avec une installation dans Program Files (ou depuis le Microsoft Store).",
+      "Kaona Wheel is installed outside Program Files (for example in AppData), in a folder any program in your session can modify. Started as Administrator from that folder, a modified file there would get Administrator rights, so Kaona Wheel refuses to start in Administrator mode.\n\nStart Kaona Wheel normally, without \"Run as administrator\". Administrator mode remains available with an installation under Program Files (or from the Microsoft Store)."
     ),
   };
 }
@@ -323,6 +336,7 @@ module.exports = {
   NATIVE_INTEGRITY_FILE,
   adminOnlyAclArgs,
   isInstalledUnderProtectedRoot,
+  isStorePackageInstall,
   elevatedStartRefusal,
   userWritableInstallMessage,
   prepareElevatedDaemonCopy,

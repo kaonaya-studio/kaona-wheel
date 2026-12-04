@@ -5560,8 +5560,8 @@ export const StudioDashboard: React.FC = () => {
                         {appInfo?.adminModeAvailable === false && (
                           <p className="text-xs text-[var(--k-muted)] leading-relaxed">
                             {locale === "fr"
-                              ? "Indisponible avec cette installation : Kaona Wheel est installé dans un dossier de votre compte (AppData), que tout programme de votre session peut modifier. Le mode Administrateur demande une installation dans Program Files ou depuis le Microsoft Store."
-                              : "Unavailable with this installation: Kaona Wheel is installed in a folder of your account (AppData), which any program in your session can modify. Administrator mode needs an installation under Program Files or from the Microsoft Store."}
+                              ? "Indisponible avec cette installation : Kaona Wheel est installé hors de Program Files (par exemple dans AppData), dans un dossier que tout programme de votre session peut modifier. Le mode Administrateur demande une installation dans Program Files ou depuis le Microsoft Store."
+                              : "Unavailable with this installation: Kaona Wheel is installed outside Program Files (for example in AppData), in a folder any program in your session can modify. Administrator mode needs an installation under Program Files or from the Microsoft Store."}
                           </p>
                         )}
                       </div>

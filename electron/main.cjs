@@ -61,6 +61,7 @@ const {
   sweepElevatedDaemonCopies,
   elevatedStartRefusal,
   isInstalledUnderProtectedRoot,
+  isStorePackageInstall,
   userWritableInstallMessage,
   NATIVE_INTEGRITY_FILE,
 } = require("./elevation-guard.cjs");
@@ -1252,7 +1253,7 @@ function probeInstallProtected() {
       try {
         exe = fs.realpathSync.native(exe);
       } catch {}
-      installProtected = isInstalledUnderProtectedRoot(exe, roots);
+      installProtected = isInstalledUnderProtectedRoot(exe, roots) || isStorePackageInstall(exe, process.windowsStore);
       return installProtected;
     });
   }
