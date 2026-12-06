@@ -366,6 +366,9 @@ function expiryMs(value) {
 // numeric expiry was silently ignored at the next launch.
 const SESSION_FORMAT = 2;
 
+// apiRequest(..., ANONYMOUS): sent without any Authorization header.
+const ANONYMOUS = Symbol("anonymous");
+
 function createKaonaCloudSync({
   app,
   getConfig,
@@ -398,7 +401,9 @@ function createKaonaCloudSync({
   let pushTimer = null;
   let periodicTimer = null;
   const browserSignIn = createBrowserSignIn({
-    request: (method, route, body) => apiRequest(method, route, body),
+    // Never with the stored session: a code is asked for and polled anonymously,
+    // even if a session file is read back from the disk meanwhile.
+    request: (method, route, body) => apiRequest(method, route, body, ANONYMOUS),
     openExternal: async (url) => {
       if (typeof openExternal !== "function") throw new Error("no browser");
       await openExternal(url);
@@ -424,6 +429,8 @@ function createKaonaCloudSync({
         const expires = expiryMs(parsed.expiresAt);
         if (expires === null || expires > Date.now()) {
           session = parsed;
+          // Signed in already: a browser attempt started meanwhile would poll unseen.
+          browserSignIn.cancel();
           comeBack = parsed.format !== SESSION_FORMAT && typeof parsed.expiresAt === "number";
           // Legacy clear-text file, or key rotated: rewrite it encrypted.
           if (read.needsRewrite && (await localSecrets.canEncrypt(safeStorage))) saveSessionFile();
@@ -517,9 +524,10 @@ function createKaonaCloudSync({
     }
   }
 
+  /** tokenOverride: a token, ANONYMOUS for no Authorization at all, or nothing for the current session. */
   async function apiRequest(method, route, body, tokenOverride) {
     const headers = { Accept: "application/json" };
-    const tok = tokenOverride || (session && session.token);
+    const tok = tokenOverride === ANONYMOUS ? null : tokenOverride || (session && session.token);
     if (tok) headers.Authorization = `Bearer ${tok}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
 

@@ -605,6 +605,13 @@ export const StudioDashboard: React.FC = () => {
     return () => unsubs.forEach((u) => u());
   }, []);
 
+  // Approved in the browser: say so here, the person is coming back from another window.
+  const browserWaitRef = useRef(false);
+  useEffect(() => {
+    if (kaonaAccount.signedIn && browserWaitRef.current) showToast(ta(locale, "signedInToast"));
+    browserWaitRef.current = Boolean(kaonaAccount.browserSignIn) && !kaonaAccount.signedIn;
+  }, [kaonaAccount.signedIn, kaonaAccount.browserSignIn, locale]);
+
   if (!config) {
     return <div className="h-screen w-screen bg-[var(--k-bg)]" />;
   }

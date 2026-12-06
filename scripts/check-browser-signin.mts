@@ -299,6 +299,15 @@ async function checkStoredSession() {
     await restarted.init();
     assert.equal(restarted.getState().signedIn, true, "La session survit au redémarrage");
 
+    // Clicked before the session file was read back: the attempt stops, nothing polls unseen.
+    const early = create();
+    await early.startBrowserSignIn("en");
+    assert.ok(early.getState().browserSignIn);
+    await early.init();
+    assert.equal(early.getState().signedIn, true);
+    assert.equal(early.getState().browserSignIn, null, "Session relue : l'essai par le navigateur s'arrête");
+    assert.equal(timers.pending().length, 0, "Plus de sondage caché");
+
     // Sign-out: closed on the server with its own token, then gone from the disk.
     const out = await restarted.signOut();
     await secrets.flushPendingWrites();
@@ -363,6 +372,10 @@ async function checkStoredSession() {
     assert.equal(calls.filter((c) => c.route === "/v1/auth/device-code").length, codesAsked, "Déjà connecté : aucun nouveau code");
     await waiting.signOut();
     await secrets.flushPendingWrites();
+    assert.ok(
+      calls.filter((c) => c.route.startsWith("/v1/auth/device-code")).every((c) => c.auth === ""),
+      "Demande et sondage du code toujours sans jeton de session"
+    );
   } finally {
     globalThis.fetch = realFetch;
     globalThis.setInterval = realSetInterval;
@@ -385,10 +398,20 @@ function checkIpcAndTexts(root: string) {
 
   const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
   assert.ok(mainSrc.includes("openExternal: (url) => shell.openExternal(url),"), "Navigateur par défaut branché");
+  const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
+  assert.ok(
+    syncSrc.includes("request: (method, route, body) => apiRequest(method, route, body, ANONYMOUS),") &&
+      syncSrc.includes("tokenOverride === ANONYMOUS ? null"),
+    "Code d'appareil : jamais d'en-tête Authorization, même avec une session en mémoire"
+  );
   const dashboard = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
   const card = dashboard.slice(dashboard.indexOf('settingsCategory === "kaona_cloud" &&'), dashboard.indexOf('settingsCategory === "mouse_audio" &&'));
   assert.ok(card.includes('ta(locale, "browserTitle")') && card.includes('ta(locale, "emailTitle")'), "Navigateur et e-mail côte à côte");
   assert.ok(!card.includes('locale === "fr"'), "Écran Kaona ID : plus de texte limité au français et à l'anglais");
+  assert.ok(
+    dashboard.includes('if (kaonaAccount.signedIn && browserWaitRef.current) showToast(ta(locale, "signedInToast"));'),
+    "Approuvé dans le navigateur : la fenêtre le confirme"
+  );
 
   const keys = Object.keys(ACCOUNT_TEXTS.en) as AccountTextKey[];
   for (const locale of SUPPORTED_LOCALES) {
