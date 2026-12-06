@@ -20,6 +20,19 @@
 // A server that cannot prove it is treated as absent: callers fall back to
 // their disk scan or to launching Capture. Without capture-bridge.json,
 // nothing is sent at all.
+//
+// Counter-audit of 2026-12-03, bridge side of Wheel:
+//   P2-5  the proof and the request with the token travel on ONE connection:
+//         the agent of an exchange may open a single socket, so the token is
+//         only ever written on the socket that proved it. If that socket closed
+//         in between, the proof is asked again on a new one (once), never skipped.
+//   P2-6  the token never goes in a URL: only "/api/..." paths with no
+//         token-like query parameter and without the token in them are sent.
+//   P2-7  Capture may issue a new token at every start: a refused proof or a
+//         401 always rereads the file (even when its date looks unchanged).
+// Still open on Capture's side (kaona-capture): dropping the `?token=`
+// fallback (P2-6), a new token at every start (P2-7), and signing each request
+// instead of sending the token (the lasting fix for a relay, P2-5).
 
 const nodeCrypto = require("node:crypto");
 const nodeFs = require("node:fs");
@@ -31,6 +44,51 @@ const DEFAULT_CAPTURE_PORT = 18769;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 const PROOF_CONTEXT = "kaona-capture-bridge/v1:";
 const PROOF_RE = /^[a-f0-9]{64}$/;
+const CONNECTION_CHANGED = "capture_bridge_connection_changed";
+
+/**
+ * P2-6: a path Wheel may send to the bridge. Relative "/api/..." path only, no
+ * query parameter whose name looks like a token, and never the token itself.
+ */
+function isSafeBridgePath(urlPath, token = "") {
+  const p = String(urlPath || "");
+  if (!/^\/api\/[A-Za-z0-9/_\-.]*(?:\?[^#\s]*)?$/.test(p) || p.includes("..")) return false;
+  if (token && p.toLowerCase().includes(String(token).toLowerCase())) return false;
+  let parsed;
+  try {
+    parsed = new URL(p, "http://127.0.0.1");
+  } catch {
+    return false;
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (/token|auth|key|secret|proof|challenge/i.test(key)) return false;
+  }
+  return true;
+}
+
+/**
+ * P2-5: an agent that keeps one socket alive and refuses to open a second
+ * one. The proof and the request of an exchange share it, so the token is
+ * only written on the connection that proved it knows the token.
+ */
+function createSingleConnectionAgent(http) {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1, maxFreeSockets: 1 });
+  const openConnection = agent.createConnection;
+  agent.connectionsOpened = 0;
+  agent.connectionChanged = false;
+  agent.createConnection = function createConnection(options, cb) {
+    agent.connectionsOpened += 1;
+    if (agent.connectionsOpened > 1) {
+      agent.connectionChanged = true;
+      const err = new Error(CONNECTION_CHANGED);
+      err.code = CONNECTION_CHANGED;
+      if (typeof cb === "function") cb(err);
+      return undefined;
+    }
+    return openConnection.call(agent, options, cb);
+  };
+  return agent;
+}
 
 /** What Capture must answer to `challenge`: hex HMAC-SHA256(token, context + challenge). */
 function computeBridgeProof(token, challenge) {
@@ -101,7 +159,7 @@ function createCaptureBridgeClient(opts = {}) {
     return portOverride || (info && info.port) || DEFAULT_CAPTURE_PORT;
   }
 
-  function send(method, urlPath, payload, timeoutMs, port, extraHeaders) {
+  function send(method, urlPath, payload, timeoutMs, port, extraHeaders, agent) {
     return new Promise((resolve) => {
       const headers = { ...(extraHeaders || {}) };
       if (payload) {
@@ -116,6 +174,7 @@ function createCaptureBridgeClient(opts = {}) {
           method,
           timeout: timeoutMs,
           headers,
+          agent,
         },
         (res) => {
           let raw = "";
@@ -149,21 +208,49 @@ function createCaptureBridgeClient(opts = {}) {
    * sending the token. "ok", "unverified" (something answered, without a
    * valid proof) or "unreachable".
    */
-  async function verifyServer(info, timeoutMs) {
+  async function verifyServer(info, timeoutMs, agent) {
     const challenge = randomHex(32);
-    const res = await send("GET", "/api/health", null, timeoutMs, portFor(info), {
-      "X-Kaona-Challenge": challenge,
-    });
+    const res = await send(
+      "GET",
+      "/api/health",
+      null,
+      timeoutMs,
+      portFor(info),
+      { "X-Kaona-Challenge": challenge },
+      agent
+    );
     if (!res) return "unreachable";
     return bridgeProofMatches(res.headers["x-kaona-proof"], info.token, challenge) ? "ok" : "unverified";
   }
 
-  /** One authenticated exchange: the proof first, then the request with the token. */
+  /**
+   * One authenticated exchange: the proof first, then the request with the
+   * token, both on the same connection (P2-5). When the proven connection
+   * closed before the request could use it, nothing was sent with the token:
+   * the proof is asked again on a new connection, once.
+   */
   async function attempt(method, urlPath, payload, timeoutMs, info) {
-    const verdict = await verifyServer(info, timeoutMs);
-    if (verdict !== "ok") return { verdict };
-    const res = await send(method, urlPath, payload, timeoutMs, portFor(info), { "X-Kaona-Token": info.token });
-    return res ? { verdict, res } : { verdict: "unreachable" };
+    for (let tries = 0; tries < 2; tries++) {
+      const agent = createSingleConnectionAgent(http);
+      try {
+        const verdict = await verifyServer(info, timeoutMs, agent);
+        if (verdict !== "ok") return { verdict };
+        const res = await send(
+          method,
+          urlPath,
+          payload,
+          timeoutMs,
+          portFor(info),
+          { "X-Kaona-Token": info.token },
+          agent
+        );
+        if (res) return { verdict, res };
+        if (!agent.connectionChanged) return { verdict: "unreachable" };
+      } finally {
+        agent.destroy();
+      }
+    }
+    return { verdict: "unreachable" };
   }
 
   /**
@@ -176,11 +263,15 @@ function createCaptureBridgeClient(opts = {}) {
     const info = readInfo();
     // No shared file: Capture never ran for this user, nothing to talk to.
     if (!info) return null;
+    // P2-6: the token only ever travels in the X-Kaona-Token header.
+    if (!isSafeBridgePath(urlPath, info.token)) return { ok: false, error: "capture_bridge_bad_path" };
     let out = await attempt(method, urlPath, payload, timeoutMs, info);
-    // Capture may have restarted with a new token or port: reread once and retry.
+    // P2-7: Capture may have restarted with a new token or port. Reread the
+    // file even if its date did not change, and retry once with what it says.
     if (out.verdict === "unverified" || (out.res && out.res.status === 401)) {
       const fresh = readInfo(true);
       if (fresh && (fresh.token !== info.token || fresh.port !== info.port)) {
+        if (!isSafeBridgePath(urlPath, fresh.token)) return { ok: false, error: "capture_bridge_bad_path" };
         out = await attempt(method, urlPath, payload, timeoutMs, fresh);
       }
     }
@@ -199,5 +290,7 @@ module.exports = {
   parseBridgeInfo,
   computeBridgeProof,
   bridgeProofMatches,
+  isSafeBridgePath,
+  createSingleConnectionAgent,
   createCaptureBridgeClient,
 };

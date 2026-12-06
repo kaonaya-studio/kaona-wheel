@@ -25,6 +25,8 @@ export function buildNativeDaemon() {
             "-framework",
             "CoreAudio",
             "-framework",
+            "IOKit",
+            "-framework",
             "ScreenCaptureKit",
             swiftSrc,
             "-o",

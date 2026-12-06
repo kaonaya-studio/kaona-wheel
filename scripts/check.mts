@@ -1045,6 +1045,35 @@ async function main() {
     });
     logPass("Parité stricte macOS & Ubuntu (protocole JSON-lines, buttonRemaps, Drop2Wheel, multi-moniteurs, autostart & syntaxe Python) validée");
 
+    // Parity (parite.json, Wheel rows "DPI / mouse speed" and "Bluetooth audio"): the three
+    // daemons answer get_mouse_speed and describe_bluetooth_outputs with the same events.
+    {
+      for (const [name, src] of [["wheel-hook.cs", hookCsSrc], ["wheel-hook-macos.swift", hookMacSrc], ["wheel-hook-linux.py", hookLinuxSrc]] as const) {
+        assert.ok(/["']get_mouse_speed["']/.test(src) && /["']mouse_speed_state["']/.test(src), `get_mouse_speed répond mouse_speed_state (${name})`);
+        assert.ok(/["']describe_bluetooth_outputs["']/.test(src) && /["']bluetooth_outputs["']/.test(src), `describe_bluetooth_outputs répond bluetooth_outputs (${name})`);
+      }
+      const mac = hookMacSrc.replace(/\r\n/g, "\n");
+      // macOS: preference first (what set_mouse_speed writes), IOKit next; inverse of set's formula.
+      assert.ok(mac.includes("import IOKit") && mac.includes('CFPreferencesCopyValue("com.apple.mouse.scaling" as CFString') && mac.includes('IOServiceMatching("IOHIDSystem")') && mac.includes('"HIDMouseAcceleration"'), "macOS : vitesse lue dans les préférences puis par IOKit");
+      assert.ok(mac.includes("let macScaling = max(0.25, min(5.0, Double(speed) / 10.0 * 1.5))") && mac.includes("Int((scaling / 1.5 * 10.0).rounded())"), "macOS : lecture = inverse exact de set_mouse_speed");
+      const macGet = mac.slice(mac.indexOf('case "get_mouse_speed":'), mac.indexOf('case "rehook":'));
+      assert.ok(macGet.includes('"ev": "mouse_speed_state"') && macGet.includes('"reqId": reqId') && macGet.includes('"speed": macPointerScalingToSpeed(reading.scaling)') && macGet.includes('"ok": false, "speed": 10'), "macOS : même réponse que Windows");
+      // macOS Bluetooth: transport type, Windows states, unplugged from System Information, former fallback kept.
+      assert.ok(mac.includes("kAudioDeviceTransportTypeBluetooth") && mac.includes("kAudioDeviceTransportTypeBluetoothLE") && mac.includes('"/usr/sbin/system_profiler"'), "macOS : sortie Bluetooth par type de transport, appairés déconnectés par system_profiler");
+      assert.ok(mac.includes('"connected": isBt ? true : isDefault') && mac.includes('"isBluetooth": audioDeviceIsBluetooth(devId)'), "macOS : sorties Bluetooth connectées, repli inchangé pour les autres");
+      assert.ok(!/import IOBluetooth|IOBluetoothDevice/.test(mac), "macOS : pas d'IOBluetooth (demanderait l'autorisation Bluetooth)");
+      for (const script of ["build-native.mjs", "build-macos-app.sh"]) {
+        assert.ok(/IOKit/.test(fs.readFileSync(path.join(root, "scripts", script), "utf8")), `macOS : IOKit lié (${script})`);
+      }
+      // Linux: pure helpers tested with fake pactl / bluetoothctl / gsettings / xinput outputs.
+      assert.equal(
+        execFileSync("python", ["-I", path.join(root, "scripts", "check-linux-parity.py"), path.join(root, "native", "wheel-hook-linux.py")], { encoding: "utf8" }).trim(),
+        "ok",
+        "Linux : vitesse souris (gsettings / xinput selon la session) et état des sorties Bluetooth (pactl / bluetoothctl)"
+      );
+      logPass("Parité macOS & Linux : get_mouse_speed (préférences + IOKit, gsettings / xinput selon la session) et describe_bluetooth_outputs (CoreAudio + system_profiler, pactl + bluetoothctl), réponses identiques à Windows, replis conservés");
+    }
+
     // Complete 15-Language Localization across all UI panels
     for (const [panelName, panelContent] of [
       ["FloatingDropShelf.tsx", shelfSrc],
@@ -2837,11 +2866,19 @@ async function main() {
     let connections = 0;
     const seen: string[] = [];
     const healthTokens: string[] = [];
+    // P2-5: which connection carried each request, and health answers that close it.
+    const reqLog: { url: string; sock: number }[] = [];
+    let closeAfterHealth = 0;
     const srv = http.createServer((req, res) => {
       const challenge = String(req.headers["x-kaona-challenge"] || "");
+      reqLog.push({ url: String(req.url), sock: (req.socket as any).__kwId });
       if (req.url === "/api/health") {
         healthTokens.push(String(req.headers["x-kaona-token"] || ""));
         const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (closeAfterHealth > 0) {
+          closeAfterHealth--;
+          headers.Connection = "close";
+        }
         if (proofKey && /^[a-f0-9]{64}$/.test(challenge)) headers["X-Kaona-Proof"] = cb.computeBridgeProof(proofKey, challenge);
         res.writeHead(200, headers);
         res.end(JSON.stringify({ ok: true }));
@@ -2852,7 +2889,10 @@ async function main() {
       res.writeHead(okTok ? 200 : 401, { "Content-Type": "application/json" });
       res.end(JSON.stringify(okTok ? { ok: true, path: req.url } : { ok: false, error: "Token required" }));
     });
-    srv.on("connection", () => connections++);
+    srv.on("connection", (sock) => {
+      connections++;
+      (sock as any).__kwId = connections;
+    });
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
     const port = (srv.address() as any).port;
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-capture-"));
@@ -2890,6 +2930,64 @@ async function main() {
       }
       assert.ok(healthTokens.every((tok) => tok === ""), "Le jeton n'est jamais joint au défi");
 
+      // ── P2-5 (contre-audit 2026-12-03) : preuve et jeton sur la même connexion ──
+      proofKey = tokB;
+      expected = tokB;
+      reqLog.length = 0;
+      assert.deepEqual(await client.request("GET", "/api/library?limit=6", null, 2000), { ok: true, path: "/api/library?limit=6" });
+      assert.equal(reqLog.length, 2, "P2-5 : une preuve puis une requête");
+      assert.equal(reqLog[0].url, "/api/health");
+      assert.equal(reqLog[1].sock, reqLog[0].sock, "P2-5 : le jeton part sur la connexion qui a prouvé connaître le jeton");
+      // The proven connection closes before the request: no token on a new connection, the proof is asked again there.
+      closeAfterHealth = 1;
+      reqLog.length = 0;
+      seen.length = 0;
+      assert.deepEqual(await client.request("POST", "/api/capture", { mode: "photo" }, 2000), { ok: true, path: "/api/capture" });
+      assert.deepEqual(reqLog.map((r) => r.url), ["/api/health", "/api/health", "/api/capture"], "P2-5 : connexion fermée après la preuve = nouvelle preuve");
+      assert.notEqual(reqLog[1].sock, reqLog[0].sock);
+      assert.equal(reqLog[2].sock, reqLog[1].sock, "P2-5 : jeton sur la connexion de la seconde preuve");
+      assert.deepEqual(seen, [tokB]);
+      // Always closed after the proof: the token never leaves, Capture is treated as absent.
+      closeAfterHealth = 99;
+      reqLog.length = 0;
+      seen.length = 0;
+      assert.equal(await client.request("GET", "/api/library", null, 2000), null, "P2-5 : jamais de jeton sur une connexion non prouvée");
+      assert.deepEqual(seen, [], "P2-5 : aucune requête avec jeton");
+      assert.deepEqual(reqLog.map((r) => r.url), ["/api/health", "/api/health"], "P2-5 : deux preuves au plus, puis abandon");
+      closeAfterHealth = 0;
+      {
+        const agent = cb.createSingleConnectionAgent(http);
+        assert.equal(agent.maxSockets, 1, "P2-5 : un seul socket par échange");
+        assert.equal(agent.keepAlive, true);
+        agent.destroy();
+      }
+
+      // ── P2-6 : le jeton ne part jamais dans une URL ──
+      assert.equal(cb.isSafeBridgePath("/api/capture", tokB), true);
+      assert.equal(cb.isSafeBridgePath("/api/library?limit=6", tokB), true);
+      for (const bad of ["/api/x?token=" + tokB, "/api/x?Token=1", "/api/x?access_token=1", "/api/" + tokB, "http://127.0.0.1/api/x", "//evil/api", "/api/../x", "/autre", "", "/api/x#token"]) {
+        assert.equal(cb.isSafeBridgePath(bad, tokB), false, `P2-6 : chemin refusé (${bad.slice(0, 24)})`);
+      }
+      const before = connections;
+      seen.length = 0;
+      assert.deepEqual(await client.request("GET", "/api/library?token=" + tokB, null, 2000), { ok: false, error: "capture_bridge_bad_path" });
+      assert.equal(connections, before, "P2-6 : chemin refusé avant toute connexion");
+      assert.deepEqual(seen, []);
+      const bridgeSrc = fs.readFileSync(path.join(root, "electron", "capture-bridge.cjs"), "utf8");
+      assert.ok(!/[?&]token=/.test(bridgeSrc.replace(/^\s*\/\/.*$/gm, "")), "P2-6 : aucun ?token= construit par Wheel");
+
+      // ── P2-7 : nouveau jeton à chaque démarrage de Capture, même date de fichier ──
+      const stBefore = fs.statSync(infoPath);
+      for (const rotated of ["d".repeat(64), "e".repeat(64), "f".repeat(64)]) {
+        expected = rotated;
+        proofKey = rotated;
+        fs.writeFileSync(infoPath, JSON.stringify({ app: "kaona-capture", port, token: rotated }));
+        fs.utimesSync(infoPath, stBefore.atime, stBefore.mtime);
+        seen.length = 0;
+        assert.deepEqual(await client.request("GET", "/api/library?limit=6", null, 2000), { ok: true, path: "/api/library?limit=6" }, "P2-7 : jeton renouvelé repris");
+        assert.deepEqual(seen, [rotated], "P2-7 : seul le nouveau jeton part, après une preuve faite avec lui");
+      }
+
       // Capture not running: null, so the caller falls back to launching it.
       srv.close();
       assert.equal(await client.request("GET", "/api/library", null, 500), null);
@@ -2900,6 +2998,7 @@ async function main() {
     const engineSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
     assert.ok(engineSrc.includes("captureBridge.request(") && !engineSrc.includes("http.request("), "Tous les appels au pont Capture passent par capture-bridge.cjs");
     logPass("Pont Kaona Capture (electron/capture-bridge.cjs) : preuve HMAC du serveur avant tout envoi du jeton, rien sans capture-bridge.json, jeton X-Kaona-Token, port du fichier, relecture après redémarrage de Capture");
+    logPass("Pont Kaona Capture, contre-audit 03/12 côté Wheel : preuve et jeton sur une seule connexion (P2-5), jamais de jeton dans l'URL (P2-6), jeton renouvelé à chaque démarrage repris même à date égale (P2-7)");
   }
 
   // 4l bis. Publication through the kaona-api admin port (HANDOFFS/31, scripts/publish-*.mjs)
