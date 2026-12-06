@@ -22,8 +22,14 @@ function registerAccountIpc(ipcMain, { getSync }) {
     "kaonaAccount:verifyCode",
     withSync((s, _e, payload) => s.verifyMagicCode(payload && payload.email, payload && payload.code))
   );
-  ipcMain.handle("kaonaAccount:startDevicePairing", withSync((s) => s.startDevicePairing()));
-  ipcMain.handle("kaonaAccount:pollDevicePairing", withSync((s) => s.pollDevicePairing()));
+  // "Sign in with your browser": the window passes its language, nothing else.
+  // The address to open is built in the main process (kaona-browser-signin.cjs).
+  ipcMain.handle(
+    "kaonaAccount:startBrowserSignIn",
+    withSync((s, _e, locale) => s.startBrowserSignIn(locale === "fr" ? "fr" : "en"))
+  );
+  ipcMain.handle("kaonaAccount:cancelBrowserSignIn", withSync((s) => s.cancelBrowserSignIn()));
+  ipcMain.handle("kaonaAccount:reopenBrowserSignIn", withSync((s) => s.reopenBrowserSignIn()));
   ipcMain.handle("kaonaAccount:signOut", withSync((s) => s.signOut(), { ok: true }));
   // The user agreed, in the app, to sync this device (see kaona-sync.cjs).
   ipcMain.handle("kaonaAccount:grantConsent", withSync((s) => s.grantConsent()));

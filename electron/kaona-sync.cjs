@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const configGuard = require("./config-guard.cjs");
 
 const localSecrets = require("./local-secrets.cjs");
+const { createBrowserSignIn } = require("./kaona-browser-signin.cjs");
 
 const PRODUCTION_API_BASE = "https://kaona-api.lucasmoreau.fr";
 
@@ -352,8 +353,21 @@ function dropFutureEntries(values, now) {
 }
 
 // No automatic network request in the first minutes after launch (startup, config push,
-// periodic sync). Only what the user triggers (button, sign-in, device pairing) goes out at once.
+// periodic sync). Only what the user triggers (button, sign-in) goes out at once.
 const AUTO_NETWORK_DELAY_MS = 5 * 60 * 1000;
+
+/** kaona-api sends `expiresAt` in milliseconds; older session files may hold a date string. */
+function expiryMs(value) {
+  const ms = typeof value === "number" ? value : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+// Session files written from this version on. Up to 2.6.1, a session with a
+// numeric expiry was silently ignored at the next launch.
+const SESSION_FORMAT = 2;
+
+// apiRequest(..., ANONYMOUS): sent without any Authorization header.
+const ANONYMOUS = Symbol("anonymous");
 
 function createKaonaCloudSync({
   app,
@@ -361,6 +375,8 @@ function createKaonaCloudSync({
   applyMergedConfig,
   onStateChanged,
   safeStorage,
+  openExternal,
+  signInTimers,
   autoNetworkDelayMs = AUTO_NETWORK_DELAY_MS,
   now = Date.now,
 }) {
@@ -384,16 +400,38 @@ function createKaonaCloudSync({
   let syncing = false;
   let pushTimer = null;
   let periodicTimer = null;
-  let activeDevicePairing = null; // { pollToken, code, expiresAt, interval }
+  const browserSignIn = createBrowserSignIn({
+    // Never with the stored session: a code is asked for and polled anonymously,
+    // even if a session file is read back from the disk meanwhile.
+    request: (method, route, body) => apiRequest(method, route, body, ANONYMOUS),
+    openExternal: async (url) => {
+      if (typeof openExternal !== "function") throw new Error("no browser");
+      await openExternal(url);
+    },
+    deviceName: () => deviceLabel(),
+    onSession: async (res) => {
+      adoptSession(res);
+      await syncNow("signin");
+    },
+    revoke: (token) => revokeToken(token),
+    onChange: () => emitState(),
+    now,
+    ...(signInTimers || {}),
+  });
 
   async function loadLocalFiles() {
+    let comeBack = false;
     try {
       const read = await localSecrets.readSealedJsonFile(sessionFile, safeStorage);
       const parsed = read && read.value;
       // A sign-in completed while the file was being decrypted wins.
       if (!session && parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
-        if (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now()) {
+        const expires = expiryMs(parsed.expiresAt);
+        if (expires === null || expires > Date.now()) {
           session = parsed;
+          // Signed in already: a browser attempt started meanwhile would poll unseen.
+          browserSignIn.cancel();
+          comeBack = parsed.format !== SESSION_FORMAT && typeof parsed.expiresAt === "number";
           // Legacy clear-text file, or key rotated: rewrite it encrypted.
           if (read.needsRewrite && (await localSecrets.canEncrypt(safeStorage))) saveSessionFile();
         }
@@ -414,6 +452,14 @@ function createKaonaCloudSync({
         }
       }
     } catch {}
+    // Wheel showed "signed out" for this session after a restart: it comes back,
+    // but nothing is sent or merged until the user agrees again.
+    if (comeBack && session) {
+      session.format = SESSION_FORMAT;
+      syncMeta.consentAt = null;
+      saveSessionFile();
+      saveMetaFile();
+    }
   }
 
   function saveSessionFile() {
@@ -467,12 +513,8 @@ function createKaonaCloudSync({
       cloudDisabled: !DEFAULT_API_BASE,
       lastSyncAt: syncMeta.lastSyncedAt ? new Date(syncMeta.lastSyncedAt).toISOString() : null,
       lastError: syncMeta.lastError || null,
-      devicePairing: activeDevicePairing
-        ? {
-            code: activeDevicePairing.code,
-            expiresAt: activeDevicePairing.expiresAt ? Date.parse(activeDevicePairing.expiresAt) || 0 : 0,
-          }
-        : null,
+      // Code, approval page and error reason only: never a token (poll or session).
+      ...browserSignIn.getState(),
     };
   }
 
@@ -482,9 +524,10 @@ function createKaonaCloudSync({
     }
   }
 
+  /** tokenOverride: a token, ANONYMOUS for no Authorization at all, or nothing for the current session. */
   async function apiRequest(method, route, body, tokenOverride) {
     const headers = { Accept: "application/json" };
-    const tok = tokenOverride || (session && session.token);
+    const tok = tokenOverride === ANONYMOUS ? null : tokenOverride || (session && session.token);
     if (tok) headers.Authorization = `Bearer ${tok}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -556,18 +599,8 @@ function createKaonaCloudSync({
       if (!res || !res.token || !res.user) {
         return { ok: false, error: "Réponse d'authentification incomplète." };
       }
-      session = {
-        token: res.token,
-        user: res.user,
-        expiresAt: res.expiresAt || null,
-        signedInAt: new Date().toISOString(),
-      };
-      activeDevicePairing = null;
-      syncMeta.lastError = null;
-      syncMeta.consentAt = new Date().toISOString();
-      saveSessionFile();
-      saveMetaFile();
-      emitState();
+      browserSignIn.cancel();
+      adoptSession(res);
       await syncNow("signin");
       return { ok: true, state: getState() };
     } catch (err) {
@@ -575,80 +608,47 @@ function createKaonaCloudSync({
     }
   }
 
-  async function startDevicePairing() {
-    try {
-      const res = await apiRequest("POST", "/v1/auth/device-code", { device: deviceLabel() }, null);
-      if (!res || !res.code || !res.pollToken) {
-        return { ok: false, error: "Impossible de générer un code d'appareil." };
-      }
-      activeDevicePairing = {
-        code: res.code,
-        pollToken: res.pollToken,
-        expiresAt: res.expiresAt || null,
-        interval: res.interval || 3,
-      };
-      emitState();
-      return { ok: true, code: res.code, expiresAt: res.expiresAt || null };
-    } catch (err) {
-      return { ok: false, error: err.message || "Service Kaona ID indisponible." };
-    }
+  /** A new Kaona ID session, from the e-mail code or from the browser approval. */
+  function adoptSession(res) {
+    const previous = session && session.token;
+    session = {
+      token: res.token,
+      user: res.user,
+      expiresAt: res.expiresAt || null,
+      signedInAt: new Date().toISOString(),
+      format: SESSION_FORMAT,
+    };
+    syncMeta.lastError = null;
+    syncMeta.consentAt = new Date().toISOString();
+    saveSessionFile();
+    saveMetaFile();
+    emitState();
+    if (previous && previous !== res.token) revokeToken(previous);
   }
 
-  async function pollDevicePairing() {
-    if (!activeDevicePairing || !activeDevicePairing.pollToken) {
-      return { ok: false, pending: false, error: "Aucun appairage en cours." };
-    }
+  /** Closes a session on the server. false: it could not be reached. */
+  async function revokeToken(token) {
     try {
-      const res = await apiRequest(
-        "POST",
-        "/v1/auth/device-code/poll",
-        { pollToken: activeDevicePairing.pollToken },
-        null
-      );
-      if (res && res.pending) {
-        return { ok: true, pending: true, code: activeDevicePairing.code };
-      }
-      if (res && res.token && res.user) {
-        session = {
-          token: res.token,
-          user: res.user,
-          expiresAt: res.expiresAt || null,
-          signedInAt: new Date().toISOString(),
-        };
-        activeDevicePairing = null;
-        syncMeta.lastError = null;
-        syncMeta.consentAt = new Date().toISOString();
-        saveSessionFile();
-        saveMetaFile();
-        emitState();
-        await syncNow("device_pair");
-        return { ok: true, pending: false, state: getState() };
-      }
-      return { ok: false, pending: false, error: "Code d'appairage expiré." };
+      await apiRequest("POST", "/v1/auth/logout", {}, token);
+      return true;
     } catch (err) {
-      if (err.status === 404 || err.status === 410) {
-        activeDevicePairing = null;
-        emitState();
-      }
-      return { ok: false, pending: false, error: err.message || "Erreur d'appairage." };
+      return Boolean(err && err.status === 401); // already closed
     }
   }
 
   async function signOut() {
     const oldToken = session?.token;
     session = null;
-    activeDevicePairing = null;
+    browserSignIn.cancel();
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = null;
     syncMeta.lastError = null;
     syncMeta.consentAt = null;
     saveSessionFile();
     saveMetaFile();
     emitState();
-    if (oldToken) {
-      try {
-        await apiRequest("POST", "/v1/auth/logout", {}, oldToken);
-      } catch {}
-    }
-    return { ok: true, state: getState() };
+    const revoked = oldToken ? await revokeToken(oldToken) : true;
+    return { ok: true, revoked, state: getState() };
   }
 
   function markLocalConfigChanged(config) {
@@ -709,9 +709,9 @@ function createKaonaCloudSync({
       return { ok: false, error: "Non connecté à Kaona ID.", state: getState() };
     }
     const cfg = getConfig();
-    // Only syncs the user asked for (button, sign-in, device pairing) run when
+    // Only syncs the user asked for (button, sign-in) run when
     // automatic sync is switched off; "auto", "startup" and "periodic" do not.
-    const userInitiated = reason === "manual" || reason === "signin" || reason === "device_pair";
+    const userInitiated = reason === "manual" || reason === "signin";
     if (!userInitiated && now() < autoNetworkAllowedAt) {
       // Too early for an automatic request: try again once the quiet period is over.
       if (!deferredAutoTimer) {
@@ -741,6 +741,7 @@ function createKaonaCloudSync({
     syncing = true;
     syncMeta.lastError = null;
     emitState();
+    const sessionAtStart = session;
 
     try {
       const remoteRes = await apiRequest("GET", "/v1/me/settings");
@@ -934,6 +935,11 @@ function createKaonaCloudSync({
       return { ok: true, state: getState() };
     } catch (err) {
       syncing = false;
+      // Signed out (or signed in again) meanwhile: this failure is about the old session.
+      if (session !== sessionAtStart) {
+        emitState();
+        return { ok: false, state: getState() };
+      }
       if (err && err.status === 401) {
         session = null;
         saveSessionFile();
@@ -982,8 +988,10 @@ function createKaonaCloudSync({
     grantConsent,
     requestMagicLink,
     verifyMagicCode,
-    startDevicePairing,
-    pollDevicePairing,
+    startBrowserSignIn: (locale) =>
+      session ? Promise.resolve({ ok: true }) : browserSignIn.start(locale),
+    cancelBrowserSignIn: () => browserSignIn.cancel(),
+    reopenBrowserSignIn: () => browserSignIn.reopen(),
     signOut,
     markLocalConfigChanged,
     schedulePush,
