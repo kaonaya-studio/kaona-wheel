@@ -20,7 +20,7 @@ npm run build
 
 echo "2. Compilation du démon macOS CGEventTap (wheel-hook-macos)…"
 if command -v swiftc >/dev/null 2>&1; then
-  swiftc -O -framework Cocoa -framework ApplicationServices -framework CoreAudio -framework ScreenCaptureKit "$ROOT/native/wheel-hook-macos.swift" -o "$ROOT/native/wheel-hook-macos"
+  swiftc -O -framework Cocoa -framework ApplicationServices -framework CoreAudio -framework IOKit -framework ScreenCaptureKit "$ROOT/native/wheel-hook-macos.swift" -o "$ROOT/native/wheel-hook-macos"
   chmod +x "$ROOT/native/wheel-hook-macos"
   echo "✓ native/wheel-hook-macos compilé"
 else

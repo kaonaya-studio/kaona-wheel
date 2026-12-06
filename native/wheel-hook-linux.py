@@ -387,6 +387,298 @@ def list_pactl_devices():
     return outputs, inputs
 
 
+# ─── Bluetooth audio outputs (parity with describe_bluetooth_outputs on Windows) ───
+# PulseAudio / PipeWire only show a Bluetooth sink while the headset is connected; the
+# sink says it is Bluetooth (device.bus, api.bluez5.address, bluez_* name). Paired but
+# disconnected headsets come from bluetoothctl. States use the Windows values:
+# 1 active, 2 connected without an audio output (profile off), 8 unplugged (paired,
+# not connected). `ksReachable` stays False: no driver reconnect request on Linux.
+
+LINUX_AUDIO_STATE_ACTIVE = 1
+LINUX_AUDIO_STATE_NO_OUTPUT = 2
+LINUX_AUDIO_STATE_UNPLUGGED = 8
+BT_ADDRESS_RE = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
+
+
+def run_cmd_c(args, timeout=1.5) -> str:
+    """run_cmd with English output (pactl and bluetoothctl translate their labels)."""
+    try:
+        env = dict(os.environ, LC_ALL="C", LANG="C")
+        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
+        return res.stdout.strip()
+    except Exception:
+        return ""
+
+
+def normalize_audio_name(s) -> str:
+    """Bluetooth and audio names may use different apostrophes ("Lucas's" / "Lucas’s")."""
+    return str(s or "").replace("’", "'").replace("‘", "'").replace(" ", " ").strip()
+
+
+def bluetooth_output_score(name) -> int:
+    """Prefers the stereo (A2DP) output over the hands-free (HFP/HSP) one, as on Windows."""
+    n = str(name or "").lower()
+    score = 0
+    if "stereo" in n or "stéréo" in n or "a2dp" in n:
+        score += 2
+    if any(h in n for h in ("hands-free", "hands free", "handsfree", "mains libres", "mains-libres", "ag audio", "headset_head_unit", "headset-head-unit", "hsp", "hfp")):
+        score -= 3
+    return score
+
+
+def parse_pactl_sinks_long(text) -> list:
+    """`LC_ALL=C pactl list sinks` -> [{name, description, state, isBluetooth, address}]."""
+    sinks = []
+    cur = None
+    for line in str(text or "").splitlines():
+        if re.match(r"^Sink #\d+\s*$", line):
+            cur = {"name": "", "description": "", "state": "", "isBluetooth": False, "address": ""}
+            sinks.append(cur)
+            continue
+        if cur is None:
+            continue
+        stripped = line.strip()
+        m = re.match(r"^(State|Name|Description):\s*(.*)$", stripped)
+        if m and not cur[m.group(1).lower()]:
+            cur[m.group(1).lower()] = m.group(2).strip()
+            continue
+        m = re.match(r'^device\.bus\s*=\s*"([^"]*)"$', stripped)
+        if m and m.group(1).lower() == "bluetooth":
+            cur["isBluetooth"] = True
+            continue
+        m = re.match(r'^(?:api\.bluez5\.address|device\.string)\s*=\s*"([^"]*)"$', stripped)
+        if m and BT_ADDRESS_RE.match(m.group(1)):
+            cur["address"] = m.group(1).upper()
+            cur["isBluetooth"] = True
+    for s in sinks:
+        m = re.match(r"^bluez_(?:output|sink)\.([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})", s["name"])
+        if m:
+            s["isBluetooth"] = True
+            if not s["address"]:
+                s["address"] = m.group(1).replace("_", ":").upper()
+    return [s for s in sinks if s["name"]]
+
+
+def parse_bluetoothctl_devices(text) -> list:
+    """`bluetoothctl devices Paired` -> [(address, name)]; ignores prompts and [CHG] lines."""
+    out = []
+    for line in str(text or "").splitlines():
+        m = re.match(r"^\s*Device\s+([0-9A-Fa-f:]{17})\s+(.+?)\s*$", line)
+        if m and BT_ADDRESS_RE.match(m.group(1)):
+            out.append((m.group(1).upper(), m.group(2)))
+    return out
+
+
+def parse_bluetoothctl_info(text) -> dict:
+    """`bluetoothctl info <address>` -> {connected, audio}."""
+    raw = str(text or "")
+    connected = bool(re.search(r"^\s*Connected:\s*yes\s*$", raw, re.M | re.I))
+    audio = bool(
+        re.search(r"^\s*Icon:\s*audio-", raw, re.M | re.I)
+        or re.search(r"UUID:\s*(?:Audio Sink|Headset|Handsfree)\b", raw, re.I)
+        or re.search(r"\((?:0000110b|0000111e|00001108)-", raw, re.I)
+    )
+    return {"connected": connected, "audio": audio}
+
+
+def list_bluetooth_paired(run=None) -> list:
+    run = run or run_cmd_c
+    raw = run(["bluetoothctl", "devices", "Paired"])
+    devices = parse_bluetoothctl_devices(raw)
+    if not devices:
+        # BlueZ before 5.65 has no "devices Paired".
+        devices = parse_bluetoothctl_devices(run(["bluetoothctl", "paired-devices"]))
+    return devices
+
+
+def describe_linux_bluetooth_outputs(name_key, run=None, which=None) -> list:
+    """Read-only diagnostics, same shape as Windows (name, state, score, ksReachable). Changes nothing."""
+    run = run or run_cmd_c
+    which = which or shutil.which
+    key = normalize_audio_name(name_key).lower()
+    if not key:
+        return []
+    found = []
+    present = set()
+    if which("pactl"):
+        default_sink = run(["pactl", "get-default-sink"])
+        for s in parse_pactl_sinks_long(run(["pactl", "list", "sinks"])):
+            label = s["description"] or s["name"]
+            if key not in normalize_audio_name(label).lower() and key not in s["name"].lower():
+                continue
+            found.append({
+                "id": s["name"],
+                "name": label,
+                "state": LINUX_AUDIO_STATE_ACTIVE,
+                "score": bluetooth_output_score(label + " " + s["name"]),
+                "ksReachable": False,
+                "isBluetooth": s["isBluetooth"],
+                "isDefault": s["name"] == default_sink,
+                "running": s["state"].upper() == "RUNNING",
+                "sinkState": s["state"],
+                "source": "pactl",
+            })
+            if s["address"]:
+                present.add(s["address"])
+    if which("bluetoothctl"):
+        for address, name in list_bluetooth_paired(run):
+            if address in present or key not in normalize_audio_name(name).lower():
+                continue
+            info = parse_bluetoothctl_info(run(["bluetoothctl", "info", address]))
+            if not info["audio"]:
+                continue
+            found.append({
+                "id": address,
+                "name": name,
+                "state": LINUX_AUDIO_STATE_NO_OUTPUT if info["connected"] else LINUX_AUDIO_STATE_UNPLUGGED,
+                "score": bluetooth_output_score(name),
+                "ksReachable": False,
+                "isBluetooth": True,
+                "isDefault": False,
+                "running": False,
+                "sinkState": "",
+                "source": "bluetoothctl",
+            })
+    found.sort(key=lambda d: -d["score"])
+    return found
+
+
+def list_linux_bluetooth_outputs(outs=None, sinks=None) -> list:
+    """list_bluetooth_devices: Bluetooth sinks, marked connected (a sink only exists while the
+    headset is connected). Without a long sink listing, the former rule is kept unchanged."""
+    if outs is None:
+        outs, _ = list_pactl_devices()
+    if sinks is None:
+        sinks = parse_pactl_sinks_long(run_cmd_c(["pactl", "list", "sinks"])) if shutil.which("pactl") else []
+    default_ids = {d.get("id") for d in outs if d.get("isDefault")}
+    devs = [
+        {
+            "id": s["name"],
+            "name": s["description"] or s["name"],
+            "connected": True,
+            "isDefault": s["name"] in default_ids,
+            "isBluetooth": True,
+            "isAudio": True,
+        }
+        for s in sinks if s["isBluetooth"]
+    ]
+    if devs:
+        return devs
+    return [
+        {"id": d.get("id", ""), "name": d.get("name", ""), "connected": bool(d.get("isDefault")), "isAudio": True}
+        for d in outs if "bluez" in str(d.get("id", "")).lower() or "bose" in str(d.get("name", "")).lower()
+    ]
+
+
+def find_linux_sink_id(dev_id, dev_name, outs, sinks) -> str:
+    """Sink for connect_bluetooth_device: the id as given, else a name match on the sink name
+    (former rule) or on its description (what list_bluetooth_devices now shows)."""
+    if dev_id:
+        return dev_id
+    key = normalize_audio_name(dev_name).lower()
+    if not key:
+        return ""
+    for d in outs:
+        if key in str(d.get("name", "")).lower():
+            return d.get("id", "")
+    for s in sinks:
+        if key in normalize_audio_name(s["description"]).lower():
+            return s["name"]
+    return ""
+
+
+# ─── Pointer speed read-back (parity with get_mouse_speed on Windows) ───
+# set_mouse_speed writes the GNOME speed (speed - 10) / 10, in -1..1 like libinput's
+# "Accel Speed". The read goes the other way, on the Windows 1..20 scale (10 = default):
+# GNOME settings on GNOME-like desktops and on Wayland, xinput (libinput) on other X11
+# desktops, each falling back to the other where it makes sense. xinput is never used on
+# Wayland: it only sees the XWayland virtual pointer there.
+
+GNOME_LIKE_DESKTOPS = ("gnome", "ubuntu", "unity", "budgie", "pantheon", "pop", "cosmic", "zorin")
+
+
+def linux_accel_to_speed(accel):
+    try:
+        v = float(accel)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v in (float("inf"), float("-inf")):
+        return None
+    v = max(-1.0, min(1.0, v))
+    return max(1, min(20, int(math.floor(10 + v * 10 + 0.5))))
+
+
+def linux_session_kind(env) -> str:
+    t = str(env.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if t in ("wayland", "x11"):
+        return t
+    if env.get("WAYLAND_DISPLAY"):
+        return "wayland"
+    if env.get("DISPLAY"):
+        return "x11"
+    return "unknown"
+
+
+def linux_is_gnome_like(env) -> bool:
+    raw = str(env.get("XDG_CURRENT_DESKTOP") or env.get("DESKTOP_SESSION") or "").lower()
+    parts = [x.strip() for x in re.split(r"[:;]", raw) if x.strip()]
+    return any(any(g in part for g in GNOME_LIKE_DESKTOPS) for part in parts)
+
+
+def parse_gsettings_double(text):
+    m = re.match(r"^\s*(?:double\s+)?(-?\d+(?:\.\d+)?(?:[eE]-?\d+)?)\s*$", str(text or ""))
+    return float(m.group(1)) if m else None
+
+
+def parse_xinput_pointer_ids(text) -> list:
+    """`xinput list --short` -> ids of real pointers (slave pointer, not XTEST)."""
+    ids = []
+    for line in str(text or "").splitlines():
+        if "slave" not in line or "pointer" not in line or "XTEST" in line:
+            continue
+        m = re.search(r"\bid=(\d+)\b", line)
+        if m:
+            ids.append(m.group(1))
+    return ids
+
+
+def parse_xinput_accel_speed(text):
+    m = re.search(r"^\s*libinput Accel Speed \(\d+\):\s*(-?\d+(?:\.\d+)?)\s*$", str(text or ""), re.M)
+    return float(m.group(1)) if m else None
+
+
+def read_linux_mouse_speed(run=None, which=None, env=None):
+    """{"speed", "accel", "source"} or None."""
+    run = run or run_cmd
+    which = which or shutil.which
+    env = os.environ if env is None else env
+    session = linux_session_kind(env)
+
+    def from_gsettings():
+        if not which("gsettings"):
+            return None
+        return parse_gsettings_double(run(["gsettings", "get", "org.gnome.desktop.peripherals.mouse", "speed"]))
+
+    def from_xinput():
+        if session != "x11" or not which("xinput"):
+            return None
+        for dev_id in parse_xinput_pointer_ids(run(["xinput", "list", "--short"]))[:8]:
+            v = parse_xinput_accel_speed(run(["xinput", "list-props", dev_id]))
+            if v is not None:
+                return v
+        return None
+
+    order = [("gsettings", from_gsettings), ("xinput", from_xinput)]
+    if session == "x11" and not linux_is_gnome_like(env):
+        order.reverse()
+    for source, reader in order:
+        accel = reader()
+        speed = linux_accel_to_speed(accel)
+        if speed is not None:
+            return {"speed": speed, "accel": accel, "source": source}
+    return None
+
+
 def list_pactl_sessions() -> list:
     if not shutil.which("pactl"):
         return []
@@ -1757,22 +2049,20 @@ def handle_command(obj: dict):
         outs, ins = list_pactl_devices()
         emit({"ev": "audio_devices", "outputs": outs, "inputs": ins, "reqId": req_id})
     elif cmd == "list_bluetooth_devices":
-        outs, _ = list_pactl_devices()
-        bt_devs = [
-            {"id": d.get("id", ""), "name": d.get("name", ""), "connected": bool(d.get("isDefault")), "isAudio": True}
-            for d in outs if "bluez" in str(d.get("id", "")).lower() or "bose" in str(d.get("name", "")).lower()
-        ]
-        emit({"ev": "bluetooth_devices", "devices": bt_devs, "reqId": req_id})
+        emit({"ev": "bluetooth_devices", "devices": list_linux_bluetooth_outputs(), "reqId": req_id})
+    elif cmd == "describe_bluetooth_outputs":
+        name_key = str(obj.get("deviceName") or "")
+
+        def _describe_worker():
+            emit({"ev": "bluetooth_outputs", "reqId": req_id, "outputs": describe_linux_bluetooth_outputs(name_key)})
+
+        threading.Thread(target=_describe_worker, daemon=True).start()
     elif cmd == "connect_bluetooth_device":
-        dev_id = obj.get("deviceId", "")
-        dev_name = obj.get("deviceName", "")
+        dev_id = str(obj.get("deviceId") or "")
+        dev_name = str(obj.get("deviceName") or "")
         outs, ins = list_pactl_devices()
-        target_id = dev_id
-        if not target_id and dev_name:
-            for d in outs:
-                if dev_name.lower() in str(d.get("name", "")).lower():
-                    target_id = d.get("id", "")
-                    break
+        sinks = parse_pactl_sinks_long(run_cmd_c(["pactl", "list", "sinks"])) if (not dev_id and dev_name and shutil.which("pactl")) else []
+        target_id = find_linux_sink_id(dev_id, dev_name, outs, sinks)
         ok = False
         if target_id and shutil.which("pactl"):
             run_cmd(["pactl", "set-default-sink", target_id])
@@ -1943,6 +2233,16 @@ def handle_command(obj: dict):
             except Exception:
                 pass
         emit({"ev": "mouse_speed_state", "ok": ok, "dpi": dpi, "reqId": req_id})
+    elif cmd == "get_mouse_speed":
+        # Same answer as Windows: {ev, reqId, ok, speed (1..20)}, plus where it was read.
+        def _mouse_speed_worker():
+            reading = read_linux_mouse_speed()
+            if reading:
+                emit({"ev": "mouse_speed_state", "reqId": req_id, "ok": True, "speed": reading["speed"], "accel": reading["accel"], "source": reading["source"]})
+            else:
+                emit({"ev": "mouse_speed_state", "reqId": req_id, "ok": False, "speed": 10, "source": "none"})
+
+        threading.Thread(target=_mouse_speed_worker, daemon=True).start()
     elif cmd == "get_foreground":
         fg = inspect_active_window(include_children=True)
         fg["ev"] = "foreground_state"

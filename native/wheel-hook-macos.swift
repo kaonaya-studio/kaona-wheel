@@ -7,6 +7,7 @@ import ApplicationServices
 import CoreAudio
 import CoreGraphics
 import Foundation
+import IOKit
 import ScreenCaptureKit
 
 struct ButtonRemapRule {
@@ -209,7 +210,7 @@ func audioDeviceName(_ devId: AudioDeviceID) -> String {
     return "Audio \(devId)"
 }
 
-func listCoreAudioDevices() -> ([[String: Any]], [[String: Any]]) {
+func allCoreAudioDeviceIds() -> [AudioDeviceID] {
     var propSize: UInt32 = 0
     var addr = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDevices,
@@ -218,13 +219,19 @@ func listCoreAudioDevices() -> ([[String: Any]], [[String: Any]]) {
     )
     guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize) == noErr,
           propSize > 0 else {
-        return ([], [])
+        return []
     }
     let count = Int(propSize) / MemoryLayout<AudioDeviceID>.size
     var ids = [AudioDeviceID](repeating: 0, count: count)
     guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize, &ids) == noErr else {
-        return ([], [])
+        return []
     }
+    return ids
+}
+
+func listCoreAudioDevices() -> ([[String: Any]], [[String: Any]]) {
+    let ids = allCoreAudioDeviceIds()
+    guard !ids.isEmpty else { return ([], []) }
 
     let defOut = getDefaultAudioDeviceId(isInput: false)
     let defIn = getDefaultAudioDeviceId(isInput: true)
@@ -238,7 +245,8 @@ func listCoreAudioDevices() -> ([[String: Any]], [[String: Any]]) {
                 "id": String(devId),
                 "name": label,
                 "flow": "render",
-                "isDefault": devId == defOut
+                "isDefault": devId == defOut,
+                "isBluetooth": audioDeviceIsBluetooth(devId)
             ])
         }
         if audioDeviceStreamCount(devId, scope: kAudioObjectPropertyScopeInput) > 0 {
@@ -251,6 +259,200 @@ func listCoreAudioDevices() -> ([[String: Any]], [[String: Any]]) {
         }
     }
     return (outputs, inputs)
+}
+
+// ─── Bluetooth audio outputs (parity with describe_bluetooth_outputs on Windows) ───
+// CoreAudio only lists a Bluetooth headset while it is connected; its transport type says
+// it is Bluetooth. Paired but disconnected headsets come from System Information, which
+// needs no Bluetooth permission (IOBluetooth would ask for one). States use the Windows
+// values: 1 active, 4 not present, 8 unplugged (paired, not connected).
+
+let kWheelAudioStateActive = 1
+let kWheelAudioStateNotPresent = 4
+let kWheelAudioStateUnplugged = 8
+
+func audioDeviceUInt32Property(_ devId: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+    var value: UInt32 = 0
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    var addr = AudioObjectPropertyAddress(
+        mSelector: selector,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    return AudioObjectGetPropertyData(devId, &addr, 0, nil, &size, &value) == noErr ? value : nil
+}
+
+func audioDeviceIsBluetooth(_ devId: AudioDeviceID) -> Bool {
+    guard let transport = audioDeviceUInt32Property(devId, kAudioDevicePropertyTransportType) else { return false }
+    return transport == UInt32(kAudioDeviceTransportTypeBluetooth) || transport == UInt32(kAudioDeviceTransportTypeBluetoothLE)
+}
+
+/// Bluetooth and audio names may use different apostrophes ("Lucas's" / "Lucas’s").
+func normalizeAudioName(_ s: String) -> String {
+    return s.replacingOccurrences(of: "\u{2019}", with: "'")
+        .replacingOccurrences(of: "\u{2018}", with: "'")
+        .replacingOccurrences(of: "\u{00A0}", with: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Prefers the stereo (A2DP) output over the hands-free (HFP) one, as on Windows.
+func bluetoothOutputScore(_ name: String) -> Int {
+    let n = name.lowercased()
+    var score = 0
+    if n.contains("stereo") || n.contains("stéréo") { score += 2 }
+    for hf in ["hands-free", "hands free", "handsfree", "mains libres", "mains-libres", "ag audio"] where n.contains(hf) {
+        score -= 3
+        break
+    }
+    return score
+}
+
+/// Paired Bluetooth devices from `system_profiler SPBluetoothDataType -json` (4 s at most).
+/// Handles the macOS 12+ layout (device_connected / device_not_connected) and the older one
+/// (device_title with device_isconnected). Empty when the tool fails or the format changed.
+func pairedBluetoothDevicesFromSystemProfiler() -> [[String: Any]] {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+    proc.arguments = ["SPBluetoothDataType", "-json"]
+    let pipe = Pipe()
+    proc.standardOutput = pipe
+    proc.standardError = FileHandle.nullDevice
+    do { try proc.run() } catch { return [] }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4.0) {
+        if proc.isRunning { proc.terminate() }
+    }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    proc.waitUntilExit()
+    guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let sections = root["SPBluetoothDataType"] as? [[String: Any]] else { return [] }
+    var out: [[String: Any]] = []
+    for section in sections {
+        for (sectionKey, value) in section {
+            guard sectionKey == "device_connected" || sectionKey == "device_not_connected" || sectionKey == "device_title",
+                  let entries = value as? [[String: Any]] else { continue }
+            for entry in entries {
+                for (name, rawInfo) in entry {
+                    let info = (rawInfo as? [String: Any]) ?? [:]
+                    var connected = sectionKey == "device_connected"
+                    if sectionKey == "device_title" {
+                        connected = ((info["device_isconnected"] as? String) ?? "") == "attrib_Yes"
+                    }
+                    out.append([
+                        "name": name,
+                        "address": (info["device_address"] as? String) ?? "",
+                        "connected": connected,
+                        "minorType": ((info["device_minorType"] as? String) ?? "").lowercased()
+                    ])
+                }
+            }
+        }
+    }
+    return out
+}
+
+/// Read-only diagnostics, same shape as Windows: outputs whose name contains `nameKey`,
+/// their state and score. `ksReachable` is always false here: macOS has no driver
+/// reconnect request like KSPROPSETID_BtAudio. Changes nothing.
+func describeMacBluetoothOutputs(nameKey: String) -> [[String: Any]] {
+    let key = normalizeAudioName(nameKey).lowercased()
+    guard !key.isEmpty else { return [] }
+    let defOut = getDefaultAudioDeviceId(isInput: false)
+    var list: [[String: Any]] = []
+    for devId in allCoreAudioDeviceIds() where audioDeviceStreamCount(devId, scope: kAudioObjectPropertyScopeOutput) > 0 {
+        let label = audioDeviceName(devId)
+        guard normalizeAudioName(label).lowercased().contains(key) else { continue }
+        let alive = (audioDeviceUInt32Property(devId, kAudioDevicePropertyDeviceIsAlive) ?? 1) != 0
+        list.append([
+            "id": String(devId),
+            "name": label,
+            "state": alive ? kWheelAudioStateActive : kWheelAudioStateNotPresent,
+            "score": bluetoothOutputScore(label),
+            "ksReachable": false,
+            "isBluetooth": audioDeviceIsBluetooth(devId),
+            "isDefault": devId == defOut,
+            "running": (audioDeviceUInt32Property(devId, kAudioDevicePropertyDeviceIsRunningSomewhere) ?? 0) != 0,
+            "source": "coreaudio"
+        ])
+    }
+    // Not in CoreAudio: maybe paired but disconnected (the Windows "unplugged" endpoint).
+    if !list.contains(where: { ($0["state"] as? Int) == kWheelAudioStateActive }) {
+        for dev in pairedBluetoothDevicesFromSystemProfiler() {
+            let name = (dev["name"] as? String) ?? ""
+            guard !((dev["connected"] as? Bool) ?? false),
+                  normalizeAudioName(name).lowercased().contains(key) else { continue }
+            list.append([
+                "id": (dev["address"] as? String) ?? "",
+                "name": name,
+                "state": kWheelAudioStateUnplugged,
+                "score": bluetoothOutputScore(name),
+                "ksReachable": false,
+                "isBluetooth": true,
+                "isDefault": false,
+                "running": false,
+                "source": "system_profiler"
+            ])
+        }
+    }
+    return list.enumerated().sorted { a, b in
+        let sa = (a.element["score"] as? Int) ?? 0
+        let sb = (b.element["score"] as? Int) ?? 0
+        return sa != sb ? sa > sb : a.offset < b.offset
+    }.map { $0.element }
+}
+
+/// list_bluetooth_devices: Bluetooth outputs first and marked connected (CoreAudio only lists
+/// them while connected). Other outputs stay listed as before (fallback for Macs where the
+/// transport type is not reported), with `connected` = default output as before.
+func listMacBluetoothAudioDevices() -> [[String: Any]] {
+    let (outs, _) = listCoreAudioDevices()
+    let mapped: [[String: Any]] = outs.map { d in
+        let isBt = (d["isBluetooth"] as? Bool) ?? false
+        let isDefault = (d["isDefault"] as? Bool) ?? false
+        return [
+            "id": d["id"] ?? "",
+            "name": d["name"] ?? "",
+            "connected": isBt ? true : isDefault,
+            "isDefault": isDefault,
+            "isBluetooth": isBt,
+            "isAudio": true
+        ]
+    }
+    return mapped.filter { ($0["isBluetooth"] as? Bool) == true } + mapped.filter { ($0["isBluetooth"] as? Bool) != true }
+}
+
+// ─── Pointer speed read-back (parity with get_mouse_speed on Windows) ───
+// set_mouse_speed writes com.apple.mouse.scaling = speed / 10 * 1.5 (Windows scale 1...20,
+// 10 = default). The read goes the other way: the global preference first (what Wheel and
+// System Settings write), then the live value of the HID system through IOKit
+// (HIDMouseAcceleration, 16.16 fixed point). -1 means acceleration turned off.
+
+func macPointerScalingToSpeed(_ scaling: Double) -> Int {
+    guard scaling.isFinite, scaling >= 0 else { return 10 }
+    return max(1, min(20, Int((scaling / 1.5 * 10.0).rounded())))
+}
+
+func readHidMouseAccelerationIOKit() -> Double? {
+    let service = IOServiceGetMatchingService(0, IOServiceMatching("IOHIDSystem"))
+    guard service != 0 else { return nil }
+    defer { IOObjectRelease(service) }
+    if let raw = IORegistryEntryCreateCFProperty(service, "HIDMouseAcceleration" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber {
+        return raw.doubleValue / 65536.0
+    }
+    if let params = IORegistryEntryCreateCFProperty(service, "HIDParameters" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSDictionary,
+       let raw = params["HIDMouseAcceleration"] as? NSNumber {
+        return raw.doubleValue / 65536.0
+    }
+    return nil
+}
+
+func readMacPointerScaling() -> (scaling: Double, source: String)? {
+    _ = CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    if let raw = CFPreferencesCopyValue("com.apple.mouse.scaling" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) {
+        if let n = raw as? NSNumber { return (n.doubleValue, "preferences") }
+        if let str = raw as? String, let d = Double(str.trimmingCharacters(in: .whitespaces)) { return (d, "preferences") }
+    }
+    if let live = readHidMouseAccelerationIOKit() { return (live, "iokit") }
+    return nil
 }
 
 func setCoreAudioDefaultDevice(deviceIdStr: String, flow: String) -> Bool {
@@ -1711,6 +1913,24 @@ func handleCommand(_ obj: [String: Any]) {
         proc.waitUntilExit()
         emit(["ev": "mouse_speed_state", "reqId": reqId, "ok": proc.terminationStatus == 0, "speed": speed, "dpi": dpi])
 
+    case "get_mouse_speed":
+        // Same answer as Windows: { ev, reqId, ok, speed (1...20) }, plus where it was read.
+        DispatchQueue.global(qos: .utility).async {
+            if let reading = readMacPointerScaling() {
+                emit([
+                    "ev": "mouse_speed_state",
+                    "reqId": reqId,
+                    "ok": true,
+                    "speed": macPointerScalingToSpeed(reading.scaling),
+                    "scaling": reading.scaling,
+                    "accelerationOff": reading.scaling < 0,
+                    "source": reading.source
+                ])
+            } else {
+                emit(["ev": "mouse_speed_state", "reqId": reqId, "ok": false, "speed": 10, "source": "none"])
+            }
+        }
+
     case "rehook":
         state.isTriggerHeld = false
         state.heldSource = ""
@@ -1931,14 +2151,14 @@ func handleCommand(_ obj: [String: Any]) {
         emit(["ev": "audio_devices", "outputs": outs, "inputs": ins, "reqId": reqId])
 
     case "list_bluetooth_devices":
-        let (outs, _) = listCoreAudioDevices()
-        let audioDevs = outs.map { [
-            "id": $0["id"] ?? "",
-            "name": $0["name"] ?? "",
-            "connected": ($0["isDefault"] as? Bool) ?? false,
-            "isAudio": true
-        ] }
-        emit(["ev": "bluetooth_devices", "devices": audioDevs, "reqId": reqId])
+        emit(["ev": "bluetooth_devices", "devices": listMacBluetoothAudioDevices(), "reqId": reqId])
+
+    case "describe_bluetooth_outputs":
+        // Read-only diagnostics, same event as Windows. System Information can take a second.
+        let nameKey = (obj["deviceName"] as? String) ?? ""
+        DispatchQueue.global(qos: .utility).async {
+            emit(["ev": "bluetooth_outputs", "reqId": reqId, "outputs": describeMacBluetoothOutputs(nameKey: nameKey)])
+        }
 
     case "connect_bluetooth_device":
         let devId = (obj["deviceId"] as? String) ?? ""
