@@ -3017,9 +3017,14 @@ async function main() {
     assert.equal(pe.parseAdminUrl("http://127.0.0.1:3081"), "http://127.0.0.1:3081", "http seulement vers la boucle locale");
     assert.throws(() => pe.parseAdminUrl("http://10.0.0.2:3081"));
     const file = { tokenFile: "/x/token.txt", readFile: () => "partage\n" };
-    assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN: " wheel ", UPDATES_TOKEN: "tout" }, file), { token: "wheel", source: "KAONA_UPDATES_TOKEN" }, "Jeton propre à Wheel d'abord");
-    assert.deepEqual(pe.resolveUpdatesToken({ UPDATES_TOKEN: "tout" }, file), { token: "tout", source: "UPDATES_TOKEN" });
-    assert.deepEqual(pe.resolveUpdatesToken({}, file), { token: "partage", source: "/x/token.txt" });
+    assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN_WHEEL: " wheel ", KAONA_UPDATES_TOKEN: "autre", UPDATES_TOKEN: "tout" }, file), { token: "wheel", source: "KAONA_UPDATES_TOKEN_WHEEL" }, "Jeton propre à Wheel d'abord");
+    assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN_WHEEL: "  ", KAONA_UPDATES_TOKEN: "appli", UPDATES_TOKEN: "tout" }, file), { token: "appli", source: "KAONA_UPDATES_TOKEN" }, "Vide = non défini, ancien nom ensuite");
+    for (const [env, source, token] of [[{ UPDATES_TOKEN: "tout" }, "UPDATES_TOKEN", "tout"], [{}, "/x/token.txt", "partage"]] as const) {
+      const got = pe.resolveUpdatesToken(env, file);
+      assert.deepEqual([got.token, got.source], [token, source]);
+      assert.ok(got.warning?.includes(source) && got.warning.includes("KAONA_UPDATES_TOKEN_WHEEL") && !got.warning.includes(token), "Jeton commun : avertissement, sans la valeur (" + source + ")");
+      assert.ok(pe.describeTarget("wheel", adminTarget, got).join("\n").includes(got.warning!), "Le dry-run montre l'avertissement");
+    }
     assert.deepEqual(pe.resolveUpdatesToken({}, { readFile: () => "" }), { token: "", source: "" });
     const secret = "S".repeat(40);
     const said = pe.describeTarget("wheel", adminTarget, { token: secret, source: "KAONA_UPDATES_TOKEN" }).join("\n");
@@ -3057,11 +3062,12 @@ async function main() {
     const src = fs.readFileSync(path.join(root, "scripts", "publish-release.mjs"), "utf8");
     assert.match(src, /resolvePublishTarget\(env/);
     assert.match(src, /resolveUpdatesToken\(env\)/);
+    assert.match(src, /console\.warn\(`⚠ \$\{tokenInfo\.warning\}`\)/, "La vraie publication avertit aussi");
     assert.ok(!/env\.KAONA_API_URL|process\.env\.KAONA_API_URL/.test(src), "Aucune adresse lue à côté du module");
     assert.equal((src.match(/fetch\(`\$\{API_BASE\}\/v1\/updates\/\$\{APP\}/g) || []).length, 2, "Fichiers (+ .sig) et manifeste sur la même adresse");
     assert.match(src, /\/healthz/, "Port admin vérifié avant tout envoi");
     assert.match(src, /"verify", "--release-version"/, "Rien n'est envoyé sans .sig valide");
-    logPass("Publication par le port admin (HANDOFFS/31) : KAONA_API_ADMIN_URL prend tous les envois, KAONA_UPDATES_TOKEN propre à Wheel, jamais de repli silencieux, noms du manifeste en ligne");
+    logPass("Publication par le port admin (HANDOFFS/31) : KAONA_API_ADMIN_URL prend tous les envois, KAONA_UPDATES_TOKEN_WHEEL propre à Wheel, jeton commun signalé, jamais de repli silencieux, noms du manifeste en ligne");
   }
 
   // 4l. Ed25519 signature of updates (electron/update-signature.cjs, updater.cjs, scripts/sign-update.mjs)

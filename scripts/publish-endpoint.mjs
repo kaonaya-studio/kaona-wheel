@@ -1,5 +1,6 @@
 // Where scripts/publish-release.mjs sends the updates, and with which token. Pure functions,
-// without network access, tested by scripts/check.mts. Same module as Kaona Files and Kaona Capture.
+// without network access, tested by scripts/check.mts. Same module as Kaona Files and Kaona Capture,
+// except the token names, which are Wheel's.
 //
 // HANDOFFS/31 (kaona-studio): kaona-api accepts PUT /v1/updates/* on its admin port, which is
 // open on the tailnet only (https://<NAS>.<tailnet>.ts.net:3081). Once every script goes
@@ -8,8 +9,9 @@
 //     the tailnet. If the port does not answer, the script stops: no fallback to the public address.
 //   - KAONA_API_ADMIN_URL unset or empty: public address (KAONA_API_URL, otherwise
 //     kaona-api.lucasmoreau.fr), refused once UPDATES_PUBLIC_PUT=0 is set on the NAS.
-//   - Token: KAONA_UPDATES_TOKEN (Kaona Wheel's own token, "wheel:…" in UPDATES_TOKENS on the NAS),
-//     otherwise UPDATES_TOKEN, otherwise ~/.tauri/kaona-updates-token.txt (the shared one).
+//   - Token: KAONA_UPDATES_TOKEN_WHEEL (Kaona Wheel's own token, "wheel:…" in UPDATES_TOKENS on the
+//     NAS), otherwise KAONA_UPDATES_TOKEN. Otherwise the shared one, with a warning: UPDATES_TOKEN,
+//     then ~/.tauri/kaona-updates-token.txt.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -62,15 +64,23 @@ export function resolvePublishTarget(env, { legacyVar = "KAONA_API_URL" } = {}) 
 
 /**
  * The publication token and where it comes from (never its value in the logs).
- * @returns {{ token: string, source: string }} source: the variable, the file, or "" if none.
+ * @returns {{ token: string, source: string, warning?: string }} source: the variable, the file,
+ *   or "" if none. warning: set when the token is the shared one (UPDATES_TOKEN or the file).
  */
 export function resolveUpdatesToken(env, { tokenFile = TOKEN_FILE, readFile = defaultReadFile } = {}) {
-  for (const name of ["KAONA_UPDATES_TOKEN", "UPDATES_TOKEN"]) {
+  for (const name of ["KAONA_UPDATES_TOKEN_WHEEL", "KAONA_UPDATES_TOKEN"]) {
     const v = (env[name] || "").trim();
     if (v) return { token: v, source: name };
   }
+  const shared = (token, source) => ({
+    token,
+    source,
+    warning: `jeton commun (${source}) : poser KAONA_UPDATES_TOKEN_WHEEL, le jeton commun doit être vidé sur le NAS (HANDOFFS/31).`,
+  });
+  const fromEnv = (env.UPDATES_TOKEN || "").trim();
+  if (fromEnv) return shared(fromEnv, "UPDATES_TOKEN");
   const fromFile = (readFile(tokenFile) || "").trim();
-  if (fromFile) return { token: fromFile, source: tokenFile };
+  if (fromFile) return shared(fromFile, tokenFile);
   return { token: "", source: "" };
 }
 
@@ -99,6 +109,7 @@ export function describeTarget(app, target, tokenInfo) {
     `[dry-run] publication (PUT) : ${target.base}/v1/updates/${app}/… (${target.via === "admin" ? "port admin, tailnet" : "adresse publique"})`,
     `[dry-run] jeton : ${tokenInfo.token ? `présent (${tokenInfo.source})` : "absent"}`,
   ];
+  if (tokenInfo.warning) lines.push(`[dry-run] ⚠ ${tokenInfo.warning}`);
   if (target.via === "public") {
     lines.push("[dry-run] KAONA_API_ADMIN_URL non défini : adresse publique, refusée une fois UPDATES_PUBLIC_PUT=0 posé sur le NAS.");
   }
