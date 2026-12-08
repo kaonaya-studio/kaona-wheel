@@ -56,9 +56,11 @@ function createTriggerCapture(deps) {
     }
   }
 
+  // No hook at all (macOS and Linux have a single listener for both). With one
+  // of the two Windows hooks, the other kind of trigger can still be captured.
   const hooksMissing = () => {
     const hooks = getHookState();
-    return Boolean(hooks && (hooks.mouseHook === false || hooks.keyboardHook === false));
+    return Boolean(hooks && hooks.mouseHook === false && hooks.keyboardHook === false);
   };
 
   async function start() {

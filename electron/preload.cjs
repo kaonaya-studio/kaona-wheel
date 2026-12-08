@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld("kaonaWheel", {
   signOutKaonaAccount: () => ipcRenderer.invoke("kaonaAccount:signOut"),
   syncKaonaCloudNow: () => ipcRenderer.invoke("kaonaAccount:syncNow"),
   grantKaonaSyncConsent: () => ipcRenderer.invoke("kaonaAccount:grantConsent"),
+  refreshKaonaAccountRole: () => ipcRenderer.invoke("kaonaAccount:refreshRole"),
 
   // Event subscriptions (returning unsubscribe function)
   onEvent: (channel, listener) => {

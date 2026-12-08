@@ -4346,8 +4346,10 @@ async function main() {
     await capture.start();
     capture.captured();
     assert.ok(pendingTimer === null && capture.isActive() === false, "Touche reçue : délai annulé");
-    const linuxCapture = createTriggerCapture({ platform: "linux", sendToDaemon: () => true, ensureDaemonReady: async () => true, getHookState: () => ({ mouseHook: false }), timers: fakeTimers });
+    const linuxCapture = createTriggerCapture({ platform: "linux", sendToDaemon: () => true, ensureDaemonReady: async () => true, getHookState: () => ({ mouseHook: false, keyboardHook: false }), timers: fakeTimers });
     assert.deepEqual(await linuxCapture.start(), { ok: false, reason: "input_group" });
+    const halfHooked = createTriggerCapture({ platform: "win32", sendToDaemon: () => true, ensureDaemonReady: async () => true, getHookState: () => ({ mouseHook: true, keyboardHook: false }), timers: fakeTimers });
+    assert.equal((await halfHooked.start()).ok, true, "Windows avec un seul des deux hooks : capture possible");
     const deadCapture = createTriggerCapture({ platform: "win32", sendToDaemon: () => true, ensureDaemonReady: async () => false, getHookState: () => null, timers: fakeTimers });
     assert.deepEqual(await deadCapture.start(), { ok: false, reason: "daemon" });
     const { registerMacroIpc } = require("../electron/ipc/macro-ipc.cjs");
@@ -4369,6 +4371,58 @@ async function main() {
     assert.equal(readAccountIsAdmin({ isAdmin: true }), true);
     for (const v of [null, {}, { user: {} }, { user: { isAdmin: "true" } }, { isAdmin: 1 }, { user: { role: "admin" } }]) {
       assert.equal(readAccountIsAdmin(v), false, `isAdmin strict : ${JSON.stringify(v)}`);
+    }
+    {
+      // Role read on a user action, asked again after a network failure, never saved on disk.
+      const { createKaonaCloudSync } = require("../electron/kaona-sync.cjs");
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kw-role-"));
+      const userData = path.join(tmpRoot, "Kaona Wheel");
+      fs.mkdirSync(userData, { recursive: true });
+      fs.writeFileSync(
+        path.join(userData, "kaona-session.json"),
+        JSON.stringify({ token: "tok_wheel_role_session_0123456789", user: { id: "u1" }, expiresAt: new Date(Date.now() + 86400000).toISOString() })
+      );
+      const realFetch = globalThis.fetch;
+      const realSetInterval = globalThis.setInterval;
+      const roleIntervals: ReturnType<typeof setInterval>[] = [];
+      // @ts-expect-error test double: the periodic sync timer is cleared at the end
+      globalThis.setInterval = (...args: Parameters<typeof setInterval>) => { const id = realSetInterval(...args); roleIntervals.push(id); return id; };
+      const meCalls: string[] = [];
+      let online = false;
+      // @ts-expect-error test double
+      globalThis.fetch = async (url: string) => {
+        meCalls.push(String(url));
+        if (!online) throw new Error("offline");
+        return new Response(JSON.stringify({ user: { id: "u1", isAdmin: true } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      };
+      try {
+        const cloud = createKaonaCloudSync({
+          app: { getPath: (k: string) => (k === "userData" ? userData : tmpRoot) },
+          getConfig: () => ({ settings: {} }),
+          applyMergedConfig: () => {},
+          onStateChanged: () => {},
+          safeStorage: { isEncryptionAvailable: () => false },
+        });
+        await cloud.init();
+        assert.equal(meCalls.length, 0, "Rôle : aucune requête dans la période calme du lancement");
+        assert.equal(cloud.getState().user.isAdmin, false, "Rôle inconnu = compte standard");
+        await cloud.refreshRole();
+        assert.equal(meCalls.length, 1);
+        assert.equal(cloud.getState().user.isAdmin, false, "Hors ligne : reste standard");
+        online = true;
+        await cloud.refreshRole();
+        assert.equal(meCalls.length, 2, "Échec réseau : le rôle est redemandé");
+        assert.equal(cloud.getState().user.isAdmin, true);
+        await cloud.refreshRole();
+        assert.equal(meCalls.length, 2, "Une seule réponse par session suffit");
+        assert.ok(meCalls.every((u) => u.endsWith("/v1/auth/me")));
+        assert.ok(!fs.readFileSync(path.join(userData, "kaona-session.json"), "utf8").includes("isAdmin"), "isAdmin jamais écrit sur disque");
+      } finally {
+        globalThis.fetch = realFetch;
+        globalThis.setInterval = realSetInterval;
+        for (const id of roleIntervals) clearInterval(id);
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
     }
     const shell = await import("../src/core/i18nShell.ts");
     assert.equal(shell.PREVIEW_NON_ADMIN_STORAGE_KEY, "kaona:previewNonAdmin");

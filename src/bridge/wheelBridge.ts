@@ -197,6 +197,8 @@ interface KaonaWheelAPI {
   signOutKaonaAccount: () => Promise<{ ok: boolean; revoked?: boolean; state?: KaonaAccountState }>;
   syncKaonaCloudNow: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   grantKaonaSyncConsent: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
+  /** Settings opened: asks GET /v1/auth/me for the Kaona ID role if not known yet. */
+  refreshKaonaAccountRole?: () => Promise<KaonaAccountState | { ok: false; error?: string }>;
   listBluetoothDevices: () => Promise<BluetoothDeviceInfo[]>;
   connectBluetoothDevice: (payload: { deviceId?: string; deviceName?: string; setAsOutput?: boolean }) => Promise<{
     ok: boolean;

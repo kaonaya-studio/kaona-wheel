@@ -321,6 +321,18 @@ export const StudioDashboard: React.FC = () => {
     localeRef.current = locale;
   }, [locale]);
 
+  // Opening Settings is a user action: the Kaona ID role is read now rather than
+  // after the quiet minutes that follow the launch (one request per session).
+  useEffect(() => {
+    if (activeTab !== "settings" || !kaonaAccount.signedIn || !wheelBridge.refreshKaonaAccountRole) return;
+    wheelBridge
+      .refreshKaonaAccountRole()
+      .then((st) => {
+        if (st && "signedIn" in st) setKaonaAccount(st);
+      })
+      .catch(() => {});
+  }, [activeTab, kaonaAccount.signedIn]);
+
   useEffect(() => {
     configRef.current = config;
   }, [config]);

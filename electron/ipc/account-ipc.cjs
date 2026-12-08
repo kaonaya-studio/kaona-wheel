@@ -34,6 +34,8 @@ function registerAccountIpc(ipcMain, { getSync }) {
   // The user agreed, in the app, to sync this device (see kaona-sync.cjs).
   ipcMain.handle("kaonaAccount:grantConsent", withSync((s) => s.grantConsent()));
   ipcMain.handle("kaonaAccount:syncNow", withSync((s) => s.syncNow("manual")));
+  // Settings opened (user action): reads the Kaona ID role (isAdmin) if not known yet.
+  ipcMain.handle("kaonaAccount:refreshRole", withSync((s) => s.refreshRole(), NOT_READY));
 }
 
 module.exports = { registerAccountIpc };

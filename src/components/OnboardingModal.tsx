@@ -601,7 +601,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   2. {tp(locale, "onb.step2Title")}
                 </h3>
                 <p className="text-xs text-[var(--k-dim)] mt-0.5">
-                  {tp(locale, "onb.step2Sub")}
+                  {showPersonal ? tp(locale, "onb.step2Sub") : ts(locale, "onb.step2SubStandard")}
                 </p>
               </div>
 

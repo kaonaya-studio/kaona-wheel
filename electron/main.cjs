@@ -1497,6 +1497,8 @@ function handleDaemonEvent(msg) {
       };
       if (msg.mouseHook === false || msg.keyboardHook === false) {
         console.warn("[Kaona Wheel] wheel-hook started without its global hook:", msg.error || msg.hint || "");
+      } else {
+        autoHookRestartTried = false;
       }
       loadPrivateIntegrations();
       syncDaemonConfig();
@@ -2035,6 +2037,8 @@ function isMacAccessibilityTrusted() {
  * (the exit handler starts it again) and resolves true once the new one is ready.
  */
 let daemonRestartForHooks = null;
+// The permission assistant restarts a hookless daemon by itself once; reset by a ready with hooks.
+let autoHookRestartTried = false;
 function restartDaemonForNewHooks(timeoutMs = 6000) {
   if (daemonRestartForHooks) return daemonRestartForHooks;
   daemonRestartForHooks = (async () => {
@@ -2198,7 +2202,7 @@ function openOverlayAtDipPoint(dipX, dipY, ts, startLocked, extra = {}) {
   }
 
   if (process.platform === "darwin") {
-    overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    overlayWindow.setVisibleOnAllWorkspaces(true, allWorkspacesOptions());
     windowOptions.keepOutOfMissionControl(overlayWindow);
   }
   if (!overlayWindow.isVisible()) {
@@ -4747,6 +4751,15 @@ function loadWindowView(win, winMode) {
 
 const PRELOAD_PATH = path.join(__dirname, "preload.cjs");
 
+/**
+ * macOS: setVisibleOnAllWorkspaces() switches the app to a UI element and back
+ * to a regular app, which brings the Dock icon back. While "Hide from the
+ * Dock" has hidden it, the app already is a UI element: skip that switch.
+ */
+function allWorkspacesOptions() {
+  return { visibleOnFullScreen: true, skipTransformProcessType: dockVisibility.isDockHidden() };
+}
+
 function createOverlayWindow() {
   const primary = screen.getPrimaryDisplay();
   liveState.overlayDisplayBounds = { ...primary.bounds };
@@ -4754,7 +4767,7 @@ function createOverlayWindow() {
   overlayWindow = new BrowserWindow(windowOptions.overlayWindowOptions(primary.bounds, PRELOAD_PATH));
 
   overlayWindow.setAlwaysOnTop(true, "screen-saver", 1);
-  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWindow.setVisibleOnAllWorkspaces(true, allWorkspacesOptions());
   // After setVisibleOnAllWorkspaces, which rewrites the collection behaviour.
   windowOptions.keepOutOfMissionControl(overlayWindow);
   overlayWindow.setIgnoreMouseEvents(true);
@@ -4978,7 +4991,7 @@ function openOrUpdateShelfWindow({ autoShow = true } = {}) {
     }
     shelfWindow = new BrowserWindow(windowOptions.shelfWindowOptions(targetBounds, PRELOAD_PATH));
     shelfWindow.setAlwaysOnTop(true, "floating", 1);
-    shelfWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    shelfWindow.setVisibleOnAllWorkspaces(true, allWorkspacesOptions());
     windowOptions.keepOutOfMissionControl(shelfWindow);
     shelfWindow.on("closed", () => {
       shelfWindow = null;
@@ -6223,7 +6236,17 @@ function registerIpcHandlers() {
       } catch {}
       // Granted since the daemon started without its event tap: restart it so
       // the wheel and trigger capture work without quitting the app.
-      if (axTrusted && daemonReady && daemonHookState && daemonHookState.mouseHook === false) {
+      // One automatic attempt until a daemon reports its hooks (no restart loop
+      // when the tap keeps failing); a click on "Capture" may still retry.
+      if (
+        axTrusted &&
+        daemonReady &&
+        daemonHookState &&
+        daemonHookState.mouseHook === false &&
+        daemonHookState.keyboardHook === false &&
+        !autoHookRestartTried
+      ) {
+        autoHookRestartTried = true;
         restartDaemonForNewHooks().catch(() => {});
       }
       return {
