@@ -60,7 +60,14 @@ function overlayWindowOptions(bounds, preloadPath) {
   };
 }
 
-/** Studio (settings) window: frameless everywhere, the app draws its own window buttons. */
+/** Same colour as --k-bg of the default theme (src/index.css), so no flash at load. */
+const STUDIO_BACKGROUND = "#070d0e";
+
+/**
+ * Studio (settings) window. One set of window buttons only, on every platform
+ * (macOS included): frameless, no titleBarStyle, so macOS draws no traffic
+ * lights at top left; the page draws minimize/maximize/close at top right.
+ */
 function studioWindowOptions({ iconPath, preloadPath }) {
   return {
     width: 1300,
@@ -70,11 +77,28 @@ function studioWindowOptions({ iconPath, preloadPath }) {
     frame: false,
     minimizable: true,
     maximizable: true,
-    backgroundColor: "#0b0c10",
+    backgroundColor: STUDIO_BACKGROUND,
     icon: iconPath,
     show: true,
     webPreferences: secureWebPreferences(preloadPath),
   };
+}
+
+/**
+ * macOS: keeps a helper window (overlay, drop shelf) out of Mission Control and
+ * Exposé. Applied again after setVisibleOnAllWorkspaces(), which rewrites the
+ * window's collection behaviour. No-op elsewhere.
+ */
+function keepOutOfMissionControl(win, platform = process.platform) {
+  if (platform !== "darwin" || !win) return false;
+  try {
+    if (typeof win.isDestroyed === "function" && win.isDestroyed()) return false;
+    if (typeof win.setHiddenInMissionControl === "function") {
+      win.setHiddenInMissionControl(true);
+      return true;
+    }
+  } catch {}
+  return false;
 }
 
 /** Floating drop shelf (Dropover style), positioned by the caller. */
@@ -87,6 +111,8 @@ function shelfWindowOptions(bounds, preloadPath) {
     maximizable: false,
     minimizable: false,
     skipTaskbar: true,
+    // macOS: the collapsed shelf stays on screen; never a tile in Mission Control.
+    hiddenInMissionControl: true,
     alwaysOnTop: true,
     hasShadow: false,
     show: false,
@@ -96,9 +122,11 @@ function shelfWindowOptions(bounds, preloadPath) {
 }
 
 module.exports = {
+  STUDIO_BACKGROUND,
   getWindowIconPath,
   loadWindowView,
   overlayWindowOptions,
   studioWindowOptions,
   shelfWindowOptions,
+  keepOutOfMissionControl,
 };

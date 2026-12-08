@@ -494,6 +494,59 @@ function createKaonaCloudSync({
     } catch {}
   }
 
+  // Kaona ID role (personal features shown to the administrator only). Fails
+  // closed: false until /v1/auth/me says otherwise for the current session,
+  // and never saved on disk.
+  let accountIsAdmin = false;
+  // Session whose role GET /v1/auth/me answered (once per session and launch);
+  // a failed request leaves it unset, so the next sync or user action asks again.
+  let roleCheckedToken = null;
+  let roleRequest = null;
+
+  /**
+   * Asks the role once per session. Like the automatic sync, never by itself
+   * during the quiet first minutes after launch; a user action (sign-in, sync
+   * button, opening the Studio settings) asks at once.
+   */
+  function refreshAccountRoleOnce() {
+    if (!session || !session.token || roleCheckedToken === session.token) return roleRequest || Promise.resolve();
+    if (!roleRequest) {
+      roleRequest = refreshAccountRole().finally(() => {
+        roleRequest = null;
+      });
+    }
+    return roleRequest;
+  }
+
+  async function refreshAccountRole() {
+    const token = session && session.token;
+    if (!token) {
+      if (accountIsAdmin) {
+        accountIsAdmin = false;
+        emitState();
+      }
+      return;
+    }
+    try {
+      const me = await apiRequest("GET", "/v1/auth/me");
+      if (!session || session.token !== token) return;
+      roleCheckedToken = token;
+      const next = readAccountIsAdmin(me);
+      if (next !== accountIsAdmin) {
+        accountIsAdmin = next;
+        emitState();
+      }
+    } catch (err) {
+      if (err && err.status === 401) {
+        roleCheckedToken = token;
+        if (accountIsAdmin) {
+          accountIsAdmin = false;
+          emitState();
+        }
+      }
+    }
+  }
+
   function getState() {
     const cfg = getConfig();
     const autoSync = cfg?.settings?.kaonaCloudAutoSync !== false;
@@ -504,6 +557,7 @@ function createKaonaCloudSync({
             id: String(session.user.id || ""),
             email: String(session.user.email || ""),
             handle: session.user.handle || null,
+            isAdmin: accountIsAdmin === true,
           }
         : null,
       autoSync,
@@ -624,6 +678,9 @@ function createKaonaCloudSync({
     saveMetaFile();
     emitState();
     if (previous && previous !== res.token) revokeToken(previous);
+    accountIsAdmin = false;
+    roleCheckedToken = null;
+    refreshAccountRoleOnce();
   }
 
   /** Closes a session on the server. false: it could not be reached. */
@@ -639,6 +696,8 @@ function createKaonaCloudSync({
   async function signOut() {
     const oldToken = session?.token;
     session = null;
+    accountIsAdmin = false;
+    roleCheckedToken = null;
     browserSignIn.cancel();
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = null;
@@ -723,6 +782,8 @@ function createKaonaCloudSync({
       }
       return { ok: true, skipped: true, deferred: true, state: getState() };
     }
+    // A sync allowed to reach the network may ask the role too (once per session).
+    refreshAccountRoleOnce();
     if (reason === "manual" && !syncMeta.consentAt) {
       // Pressing "Sync now" is the user agreeing to sync this device.
       syncMeta.consentAt = new Date().toISOString();
@@ -955,6 +1016,15 @@ function createKaonaCloudSync({
   async function init() {
     await loadLocalFiles();
     emitState();
+    // Role of an already open session: after the quiet period, like the automatic sync.
+    if (session && session.token) {
+      if (now() >= autoNetworkAllowedAt) {
+        refreshAccountRoleOnce();
+      } else {
+        const roleTimer = setTimeout(refreshAccountRoleOnce, Math.max(0, autoNetworkAllowedAt - now()) + 50);
+        if (roleTimer && roleTimer.unref) roleTimer.unref();
+      }
+    }
 
     if (session && session.token && syncMeta.consentAt) {
       syncNow("startup").catch(() => {});
@@ -986,6 +1056,11 @@ function createKaonaCloudSync({
     init,
     getState,
     grantConsent,
+    /** User action (Studio settings opened): asks the role now if this session has none yet. */
+    refreshRole: async () => {
+      await refreshAccountRoleOnce();
+      return getState();
+    },
     requestMagicLink,
     verifyMagicCode,
     startBrowserSignIn: (locale) =>
@@ -1002,7 +1077,19 @@ function createKaonaCloudSync({
   };
 }
 
+/**
+ * Kaona ID role from a GET /v1/auth/me answer: true only for a strict boolean
+ * `isAdmin === true` (top level or on `user`). Anything else, a missing field
+ * or an older API included, means a standard account.
+ */
+function readAccountIsAdmin(me) {
+  if (!me || typeof me !== "object") return false;
+  if (me.isAdmin === true) return true;
+  return Boolean(me.user && typeof me.user === "object" && me.user.isAdmin === true);
+}
+
 module.exports = {
+  readAccountIsAdmin,
   MAX_RESPONSE_BYTES,
   readResponseTextCapped,
   createKaonaCloudSync,

@@ -27,6 +27,7 @@ import type {
   SelectionContextHint,
   SnapMode,
   StudioFocusSlicePayload,
+  TriggerCaptureFailure,
   WheelAction,
   WheelProfile,
   WheelSlice,
@@ -111,7 +112,8 @@ interface KaonaWheelAPI {
   inspectLogiOptions: () => Promise<LogiSyncSummary>;
   applyLogiSync: () => Promise<{ ok: boolean; config: KaonaWheelConfig; logiSync: LogiSyncSummary }>;
   emitLogiBindKey: (key?: string, seconds?: number) => Promise<{ ok: boolean; key: string; seconds: number }>;
-  startTriggerCapture: () => Promise<{ ok: boolean }>;
+  /** ok false: reason "permission" (macOS), "input_group" (Linux), "hook" or "daemon". */
+  startTriggerCapture: () => Promise<{ ok: boolean; reason?: TriggerCaptureFailure; timeoutMs?: number }>;
   stopTriggerCapture: () => Promise<{ ok: boolean }>;
   startMacroRecording: (recordMoves: boolean) => Promise<{ ok: boolean }>;
   stopMacroRecording: () => Promise<{ ok: boolean }>;
@@ -195,6 +197,8 @@ interface KaonaWheelAPI {
   signOutKaonaAccount: () => Promise<{ ok: boolean; revoked?: boolean; state?: KaonaAccountState }>;
   syncKaonaCloudNow: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
   grantKaonaSyncConsent: () => Promise<{ ok: boolean; error?: string; state?: KaonaAccountState }>;
+  /** Settings opened: asks GET /v1/auth/me for the Kaona ID role if not known yet. */
+  refreshKaonaAccountRole?: () => Promise<KaonaAccountState | { ok: false; error?: string }>;
   listBluetoothDevices: () => Promise<BluetoothDeviceInfo[]>;
   connectBluetoothDevice: (payload: { deviceId?: string; deviceName?: string; setAsOutput?: boolean }) => Promise<{
     ok: boolean;

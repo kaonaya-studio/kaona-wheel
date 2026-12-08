@@ -330,6 +330,7 @@ const SETTING_READERS = {
   soundVolume: numIn(0, 1),
   startMinimized: bool,
   closeBehavior: (v) => (v === "tray" || v === "quit" ? v : undefined),
+  hideDockWhenMinimized: bool,
   pauseInFullscreen: bool,
   excludedExes: (v) => strList(v, 64, 260),
   openAtCenterOfScreen: bool,

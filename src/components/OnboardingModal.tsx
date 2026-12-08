@@ -5,10 +5,12 @@ import type {
   OsPermissionsStatus,
   SupportedLocale,
   TriggerBinding,
+  TriggerCaptureFailure,
   WheelRingMode,
   WheelSkinId,
 } from "../types/wheel";
 import { wheelBridge } from "../bridge/wheelBridge";
+import { ts } from "../core/i18nShell";
 import { haptics } from "../core/haptics";
 import { KaonaIcon } from "../core/icons";
 import { t } from "../core/i18n";
@@ -20,6 +22,8 @@ interface OnboardingModalProps {
   locale: SupportedLocale;
   onSaveConfig: (next: KaonaWheelConfig) => void;
   onClose: () => void;
+  /** Kaona ID administrator outside the standard user preview: shows the F14 / MX Master presets. */
+  showPersonal?: boolean;
 }
 
 const ONBOARDING_THEMES: Array<{
@@ -44,8 +48,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   locale,
   onSaveConfig,
   onClose,
+  showPersonal = false,
 }) => {
   const isFr = locale === "fr";
+  const [captureIssue, setCaptureIssue] = useState<TriggerCaptureFailure | null>(null);
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [perms, setPerms] = useState<OsPermissionsStatus | null>(null);
   const [checkingPerms, setCheckingPerms] = useState(false);
@@ -82,6 +88,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         } else {
           setF14Countdown(null);
         }
+      }),
+      // Nothing pressed before the capture's time limit (electron/trigger-capture.cjs).
+      wheelBridge.onEvent<{ reason: string }>("trigger:captureEnded", () => {
+        setCapturingSlot(null);
       }),
       wheelBridge.onEvent<Partial<TriggerBinding> & { kind: "mouse" | "key"; label: string }>(
         "trigger:captured",
@@ -164,8 +174,20 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       setCapturingSlot(null);
       wheelBridge.stopTriggerCapture();
     } else {
+      setCaptureIssue(null);
       setCapturingSlot(slot);
-      wheelBridge.startTriggerCapture();
+      wheelBridge
+        .startTriggerCapture()
+        .then((res) => {
+          if (res && res.ok === false) {
+            setCapturingSlot((cur) => (cur === slot ? null : cur));
+            setCaptureIssue(res.reason || "daemon");
+          }
+        })
+        .catch(() => {
+          setCapturingSlot((cur) => (cur === slot ? null : cur));
+          setCaptureIssue("daemon");
+        });
     }
   };
 
@@ -579,7 +601,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   2. {tp(locale, "onb.step2Title")}
                 </h3>
                 <p className="text-xs text-[var(--k-dim)] mt-0.5">
-                  {tp(locale, "onb.step2Sub")}
+                  {showPersonal ? tp(locale, "onb.step2Sub") : ts(locale, "onb.step2SubStandard")}
                 </p>
               </div>
 
@@ -668,6 +690,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     </div>
                   </button>
 
+                  {showPersonal && (
                   <div
                     className={`p-3 rounded-xl border text-left transition ${
                       trig.kind === "key" && trig.key === "F14"
@@ -698,8 +721,35 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       </button>
                     </div>
                   </div>
+                  )}
                 </div>
               </div>
+
+              {captureIssue && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/40 text-[11.5px] text-[var(--k-fg)] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="flex-1 min-w-0">
+                    {captureIssue === "permission"
+                      ? ts(locale, "capture.permission")
+                      : captureIssue === "input_group"
+                        ? ts(locale, "capture.inputGroup")
+                        : captureIssue === "hook"
+                          ? ts(locale, "capture.hook")
+                          : ts(locale, "capture.daemon")}
+                  </span>
+                  {captureIssue === "permission" && wheelBridge.platform === "darwin" && (
+                    <button
+                      type="button"
+                      onClick={() => wheelBridge.requestOsPermission("accessibility").catch(() => {})}
+                      className="px-2.5 py-1.5 rounded-lg k-btn-accent text-[11px] font-medium cursor-pointer shrink-0"
+                    >
+                      {ts(locale, "capture.openSettings")}
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Secondary Dual Trigger Card */}
               <div className="p-4 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] space-y-3">
@@ -769,7 +819,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         { id: "alt_space", label: "Alt + Space" },
                         { id: "f14", label: "F14" },
                       ] as const
-                    ).map((p) => (
+                    )
+                      .filter((p) => showPersonal || p.id !== "f14")
+                      .map((p) => (
                       <button
                         key={p.id}
                         type="button"

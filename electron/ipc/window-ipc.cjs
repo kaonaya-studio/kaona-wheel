@@ -7,15 +7,18 @@
  * @param {() => boolean} deps.shouldQuitOnClose  settings.closeBehavior === "quit"
  * @param {() => void} deps.quitApp
  */
-function registerWindowIpc(ipcMain, { getStudioWindow, shouldQuitOnClose, quitApp }) {
+function registerWindowIpc(ipcMain, { getStudioWindow, shouldQuitOnClose, quitApp, minimizeStudio = () => false }) {
   const studio = () => {
     const win = getStudioWindow();
     return win && !win.isDestroyed() ? win : null;
   };
 
+  // minimizeStudio (dock-visibility.cjs): true when "Hide from the Dock" hid the window instead.
   ipcMain.handle("win:minimize", () => {
     const win = studio();
-    if (win) win.minimize();
+    if (!win) return;
+    if (minimizeStudio(win)) return;
+    win.minimize();
   });
 
   ipcMain.handle("win:toggleMaximize", () => {

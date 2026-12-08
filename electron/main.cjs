@@ -41,6 +41,8 @@ const {
   denyWebPermissions,
 } = require("./window-security.cjs");
 const windowOptions = require("./window-options.cjs");
+const { createDockVisibility } = require("./dock-visibility.cjs");
+const { createTriggerCapture } = require("./trigger-capture.cjs");
 const { createFallbackShortcuts, wantedAccelerators, UNIVERSAL_ACCELERATOR } = require("./fallback-shortcuts.cjs");
 const { createHookDeferral } = require("./hook-deferral.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
@@ -206,6 +208,29 @@ let lastUipiToastAt = 0;
 const MACRO_RECORD_MAX_MS = 60 * 1000;
 // Set by registerIpcHandlers (electron/ipc/macro-ipc.cjs): owns the recording time limit.
 let macroIpc = null;
+// Hooks the running daemon reported in its "ready" message (null until then).
+let daemonHookState = null;
+// Dock icon (macOS) / taskbar button (Windows) of a minimized Studio (dock-visibility.cjs).
+const dockVisibility = createDockVisibility({
+  app,
+  getSettings: () => (currentConfig ? currentConfig.settings : null),
+});
+// "Press your button or shortcut" (trigger-capture.cjs).
+const triggerCapture = createTriggerCapture({
+  sendToDaemon: (cmd) => sendToDaemon(cmd),
+  ensureDaemonReady: async () => {
+    if (daemonReady) return true;
+    releaseNativeHook();
+    startNativeDaemon();
+    return waitForDaemonReady(4000);
+  },
+  getHookState: () => daemonHookState,
+  isAccessibilityTrusted: () => isMacAccessibilityTrusted(),
+  restartDaemon: () => restartDaemonForNewHooks(),
+  onEnded: (info) => {
+    if (studioWindow && !studioWindow.isDestroyed()) studioWindow.webContents.send("trigger:captureEnded", info);
+  },
+});
 
 let liveState = {
   isAdmin: false,
@@ -1464,6 +1489,17 @@ function handleDaemonEvent(msg) {
       if (typeof msg.isAdmin === "boolean") {
         liveState.isAdmin = msg.isAdmin;
       }
+      // Without its hooks (macOS: Accessibility not granted) the daemon still
+      // starts; trigger capture and the permission assistant read this.
+      daemonHookState = {
+        mouseHook: msg.mouseHook !== false,
+        keyboardHook: msg.keyboardHook !== false,
+      };
+      if (msg.mouseHook === false || msg.keyboardHook === false) {
+        console.warn("[Kaona Wheel] wheel-hook started without its global hook:", msg.error || msg.hint || "");
+      } else {
+        autoHookRestartTried = false;
+      }
       loadPrivateIntegrations();
       syncDaemonConfig();
       // Started while the wheel is open (first press of a first run, or a
@@ -1887,6 +1923,7 @@ function handleDaemonEvent(msg) {
     }
 
     case "trigger_captured": {
+      triggerCapture.captured();
       if (studioWindow && !studioWindow.isDestroyed()) {
         studioWindow.webContents.send("trigger:captured", msg);
       }
@@ -1981,6 +2018,47 @@ function sendToDaemonForUser(cmdObj) {
     if (ready) sendToDaemon(cmdObj);
   });
   return true;
+}
+
+/** macOS: Accessibility granted to Kaona Wheel (no prompt). true elsewhere. */
+function isMacAccessibilityTrusted() {
+  if (process.platform !== "darwin") return true;
+  try {
+    const { systemPreferences } = require("electron");
+    return Boolean(systemPreferences && systemPreferences.isTrustedAccessibilityClient(false));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * macOS creates the daemon's event tap at its start only: after the user
+ * grants Accessibility, the running daemon still has none. Restarts it once
+ * (the exit handler starts it again) and resolves true once the new one is ready.
+ */
+let daemonRestartForHooks = null;
+// The permission assistant restarts a hookless daemon by itself once; reset by a ready with hooks.
+let autoHookRestartTried = false;
+function restartDaemonForNewHooks(timeoutMs = 6000) {
+  if (daemonRestartForHooks) return daemonRestartForHooks;
+  daemonRestartForHooks = (async () => {
+    const proc = hookProc;
+    if (proc && !proc.killed) {
+      try {
+        proc.kill();
+      } catch {}
+    }
+    const startedAt = Date.now();
+    // The old process is gone once hookProc changes or daemonReady drops.
+    while (!isQuitting && hookProc === proc && proc && Date.now() - startedAt < 1500) {
+      await sleepMs(50);
+    }
+    if (!hookProc) startNativeDaemon();
+    return waitForDaemonReady(Math.max(500, timeoutMs - (Date.now() - startedAt)));
+  })().finally(() => {
+    daemonRestartForHooks = null;
+  });
+  return daemonRestartForHooks;
 }
 
 // ─── Overlay Positioning & State Transitions ─────────────────────────────────
@@ -2124,7 +2202,8 @@ function openOverlayAtDipPoint(dipX, dipY, ts, startLocked, extra = {}) {
   }
 
   if (process.platform === "darwin") {
-    overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    overlayWindow.setVisibleOnAllWorkspaces(true, allWorkspacesOptions());
+    windowOptions.keepOutOfMissionControl(overlayWindow);
   }
   if (!overlayWindow.isVisible()) {
     overlayWindow.showInactive();
@@ -4672,6 +4751,15 @@ function loadWindowView(win, winMode) {
 
 const PRELOAD_PATH = path.join(__dirname, "preload.cjs");
 
+/**
+ * macOS: setVisibleOnAllWorkspaces() switches the app to a UI element and back
+ * to a regular app, which brings the Dock icon back. While "Hide from the
+ * Dock" has hidden it, the app already is a UI element: skip that switch.
+ */
+function allWorkspacesOptions() {
+  return { visibleOnFullScreen: true, skipTransformProcessType: dockVisibility.isDockHidden() };
+}
+
 function createOverlayWindow() {
   const primary = screen.getPrimaryDisplay();
   liveState.overlayDisplayBounds = { ...primary.bounds };
@@ -4679,7 +4767,9 @@ function createOverlayWindow() {
   overlayWindow = new BrowserWindow(windowOptions.overlayWindowOptions(primary.bounds, PRELOAD_PATH));
 
   overlayWindow.setAlwaysOnTop(true, "screen-saver", 1);
-  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWindow.setVisibleOnAllWorkspaces(true, allWorkspacesOptions());
+  // After setVisibleOnAllWorkspaces, which rewrites the collection behaviour.
+  windowOptions.keepOutOfMissionControl(overlayWindow);
   overlayWindow.setIgnoreMouseEvents(true);
   overlayWindow.webContents.on("render-process-gone", () => {
     setOverlayClosedState();
@@ -4701,11 +4791,22 @@ function createStudioWindow(initialTab = "wheel") {
     return;
   }
 
+  dockVisibility.onStudioShown(null);
   studioWindow = new BrowserWindow(
     windowOptions.studioWindowOptions({ iconPath: getWindowIconPath(), preloadPath: PRELOAD_PATH })
   );
 
   loadWindowView(studioWindow, "studio");
+
+  studioWindow.on("minimize", () => {
+    dockVisibility.onStudioMinimized(studioWindow);
+  });
+  studioWindow.on("restore", () => {
+    dockVisibility.onStudioShown(studioWindow);
+  });
+  studioWindow.on("show", () => {
+    dockVisibility.onStudioShown(studioWindow);
+  });
 
   studioWindow.webContents.once("did-finish-load", () => {
     if (studioWindow && !studioWindow.isDestroyed()) {
@@ -4737,6 +4838,7 @@ function createStudioWindow(initialTab = "wheel") {
   });
   studioWindow.on("closed", () => {
     studioWindow = null;
+    if (!isQuitting) dockVisibility.onStudioGone();
   });
 }
 
@@ -4744,6 +4846,7 @@ function openOrFocusStudio(tab = null) {
   if (!studioWindow || studioWindow.isDestroyed()) {
     createStudioWindow(tab || "wheel");
   } else {
+    dockVisibility.onStudioShown(studioWindow);
     if (studioWindow.isMinimized()) studioWindow.restore();
     studioWindow.show();
     studioWindow.setAlwaysOnTop(true);
@@ -4888,7 +4991,8 @@ function openOrUpdateShelfWindow({ autoShow = true } = {}) {
     }
     shelfWindow = new BrowserWindow(windowOptions.shelfWindowOptions(targetBounds, PRELOAD_PATH));
     shelfWindow.setAlwaysOnTop(true, "floating", 1);
-    shelfWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    shelfWindow.setVisibleOnAllWorkspaces(true, allWorkspacesOptions());
+    windowOptions.keepOutOfMissionControl(shelfWindow);
     shelfWindow.on("closed", () => {
       shelfWindow = null;
     });
@@ -5021,6 +5125,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Active",
     autoProfile: "Automatic (by active window)",
     openStudio: "Open Studio",
+    settings: "Settings",
     testWheel: "Test Wheel now",
     pauseWheel: "Pause Kaona Wheel",
     activeProfile: "Active profile",
@@ -5033,6 +5138,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Actif",
     autoProfile: "Automatique (selon fenêtre active)",
     openStudio: "Ouvrir le Studio",
+    settings: "Paramètres",
     testWheel: "Tester la Roue maintenant",
     pauseWheel: "Mettre en pause Kaona Wheel",
     activeProfile: "Profil actif",
@@ -5045,6 +5151,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Activo",
     autoProfile: "Automático (según ventana activa)",
     openStudio: "Abrir Studio",
+    settings: "Ajustes",
     testWheel: "Probar la Rueda ahora",
     pauseWheel: "Pausar Kaona Wheel",
     activeProfile: "Perfil activo",
@@ -5057,6 +5164,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Aktiv",
     autoProfile: "Automatisch (nach aktivem Fenster)",
     openStudio: "Studio öffnen",
+    settings: "Einstellungen",
     testWheel: "Rad jetzt testen",
     pauseWheel: "Kaona Wheel pausieren",
     activeProfile: "Aktives Profil",
@@ -5069,6 +5177,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Attivo",
     autoProfile: "Automatico (finestra attiva)",
     openStudio: "Apri Studio",
+    settings: "Impostazioni",
     testWheel: "Prova la Ruota ora",
     pauseWheel: "Metti in pausa Kaona Wheel",
     activeProfile: "Profilo attivo",
@@ -5081,6 +5190,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Ativo",
     autoProfile: "Automático (janela ativa)",
     openStudio: "Abrir Studio",
+    settings: "Definições",
     testWheel: "Testar a Roda agora",
     pauseWheel: "Pausar Kaona Wheel",
     activeProfile: "Perfil ativo",
@@ -5093,6 +5203,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Actief",
     autoProfile: "Automatisch (actief venster)",
     openStudio: "Studio openen",
+    settings: "Instellingen",
     testWheel: "Wiel nu testen",
     pauseWheel: "Kaona Wheel pauzeren",
     activeProfile: "Actief profiel",
@@ -5105,6 +5216,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Aktywne",
     autoProfile: "Automatycznie (aktywne okno)",
     openStudio: "Otwórz Studio",
+    settings: "Ustawienia",
     testWheel: "Przetestuj koło teraz",
     pauseWheel: "Wstrzymaj Kaona Wheel",
     activeProfile: "Aktywny profil",
@@ -5117,6 +5229,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Активно",
     autoProfile: "Автоматически (по активному окну)",
     openStudio: "Открыть Studio",
+    settings: "Настройки",
     testWheel: "Проверить колесо",
     pauseWheel: "Приостановить Kaona Wheel",
     activeProfile: "Активный профиль",
@@ -5129,6 +5242,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — 有効",
     autoProfile: "自動 (アクティブウィンドウ)",
     openStudio: "Studio を開く",
+    settings: "設定",
     testWheel: "ホイールをテスト",
     pauseWheel: "Kaona Wheel を一時停止",
     activeProfile: "アクティブプロファイル",
@@ -5141,6 +5255,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — 运行中",
     autoProfile: "自动 (按当前窗口)",
     openStudio: "打开 Studio",
+    settings: "设置",
     testWheel: "立即测试轮盘",
     pauseWheel: "暂停 Kaona Wheel",
     activeProfile: "当前配置",
@@ -5153,6 +5268,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — 활성",
     autoProfile: "자동 (활성 창 기준)",
     openStudio: "Studio 열기",
+    settings: "설정",
     testWheel: "지금 휠 테스트",
     pauseWheel: "Kaona Wheel 일시 중지",
     activeProfile: "활성 프로필",
@@ -5165,6 +5281,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Etkin",
     autoProfile: "Otomatik (etkin pencereye göre)",
     openStudio: "Studio'yu Aç",
+    settings: "Ayarlar",
     testWheel: "Çarkı Şimdi Test Et",
     pauseWheel: "Kaona Wheel'i Duraklat",
     activeProfile: "Etkin profil",
@@ -5177,6 +5294,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — نشط",
     autoProfile: "تلقائي (حسب النافذة النشطة)",
     openStudio: "فتح Studio",
+    settings: "الإعدادات",
     testWheel: "تجربة العجلة الآن",
     pauseWheel: "إيقاف Kaona Wheel مؤقتًا",
     activeProfile: "الملف النشط",
@@ -5189,6 +5307,7 @@ const TRAY_STRINGS = {
     activeTip: "Kaona Wheel — Aktiv",
     autoProfile: "Automatisk (aktivt fönster)",
     openStudio: "Öppna Studio",
+    settings: "Inställningar",
     testWheel: "Testa hjulet nu",
     pauseWheel: "Pausa Kaona Wheel",
     activeProfile: "Aktiv profil",
@@ -5261,6 +5380,10 @@ function rebuildTrayMenu() {
       click: () => openOrFocusStudio("wheel"),
     },
     {
+      label: tr.settings || TRAY_STRINGS.en.settings,
+      click: () => openOrFocusStudio("settings"),
+    },
+    {
       label: tr.testWheel,
       click: () => {
         const pt = screen.getCursorScreenPoint();
@@ -5310,6 +5433,25 @@ function rebuildTrayMenu() {
   tray.setContextMenu(menu);
 }
 
+/** macOS menu bar: monochrome Template glyph (the system tints it); null when missing. */
+function loadMacTrayTemplate() {
+  const candidates = [
+    path.join(process.resourcesPath || "", "app.asar.unpacked", "build", "trayTemplate.png"),
+    path.join(ROOT_DIR, "build", "trayTemplate.png"),
+  ];
+  for (const p of candidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      // trayTemplate@2x.png next to it is picked up for Retina screens.
+      const img = nativeImage.createFromPath(p);
+      if (img.isEmpty()) continue;
+      img.setTemplateImage(true);
+      return img;
+    } catch {}
+  }
+  return null;
+}
+
 function createSystemTray() {
   try {
     const unpackedPng = path.join(process.resourcesPath || "", "app.asar.unpacked", "build", "icon.png");
@@ -5319,10 +5461,14 @@ function createSystemTray() {
       : fs.existsSync(rootPng)
         ? rootPng
         : getWindowIconPath();
-    let img = nativeImage.createFromPath(iconPath);
-    if (!img.isEmpty()) {
-      const traySize = process.platform === "win32" ? 16 : process.platform === "darwin" ? 18 : 22;
-      img = img.resize({ width: traySize, height: traySize });
+    let img = process.platform === "darwin" ? loadMacTrayTemplate() : null;
+    if (!img) {
+      // Windows notification area (.ico, sharp at 16 px) and Linux: the colour app icon.
+      img = nativeImage.createFromPath(process.platform === "win32" ? getWindowIconPath() : iconPath);
+      if (!img.isEmpty()) {
+        const traySize = process.platform === "win32" ? 16 : process.platform === "darwin" ? 18 : 22;
+        img = img.resize({ width: traySize, height: traySize });
+      }
     }
     tray = new Tray(img);
     tray.on("click", () => openOrFocusStudio());
@@ -5347,7 +5493,7 @@ function setLaunchAtStartup(enabled) {
           "[Desktop Entry]",
           "Type=Application",
           "Name=Kaona Wheel",
-          "Comment=Kaona Wheel Radial Launcher & MX Master 3 Driver",
+          "Comment=Kaona Wheel radial launcher",
           `Exec=${execBin} --minimized`,
           "Icon=kaona-wheel",
           "Terminal=false",
@@ -5378,6 +5524,7 @@ function registerIpcHandlers() {
   registerWindowIpc(ipcMain, {
     getStudioWindow: () => studioWindow,
     shouldQuitOnClose: () => Boolean(currentConfig && currentConfig.settings && currentConfig.settings.closeBehavior === "quit"),
+    minimizeStudio: (win) => dockVisibility.minimizeStudio(win),
     quitApp: () => {
       isQuitting = true;
       app.quit();
@@ -5437,6 +5584,8 @@ function registerIpcHandlers() {
       persistConfig();
       syncDaemonConfig();
       rebuildTrayMenu();
+      const studioWin = studioWindow && !studioWindow.isDestroyed() ? studioWindow : null;
+      dockVisibility.onSettingChanged({ studioWin, studioVisible: Boolean(studioWin && studioWin.isVisible()) });
       broadcast("config:updated", currentConfig);
     },
     buildBootstrap: () => ({
@@ -5596,6 +5745,7 @@ function registerIpcHandlers() {
   macroIpc = registerMacroIpc(ipcMain, {
     // Every command here comes from the user: ends a first-run deferral.
     sendToDaemon: sendToDaemonForUser,
+    triggerCapture,
     broadcast,
     msgLocale: (fr, en) => msgLocale(fr, en),
     ensureMacroApproved: (macro) => ensureSensitiveApproved(configGuard.describeMacro(macro)),
@@ -6084,6 +6234,21 @@ function registerIpcHandlers() {
           axTrusted = axTrusted || systemPreferences.isTrustedAccessibilityClient(false);
         }
       } catch {}
+      // Granted since the daemon started without its event tap: restart it so
+      // the wheel and trigger capture work without quitting the app.
+      // One automatic attempt until a daemon reports its hooks (no restart loop
+      // when the tap keeps failing); a click on "Capture" may still retry.
+      if (
+        axTrusted &&
+        daemonReady &&
+        daemonHookState &&
+        daemonHookState.mouseHook === false &&
+        daemonHookState.keyboardHook === false &&
+        !autoHookRestartTried
+      ) {
+        autoHookRestartTried = true;
+        restartDaemonForNewHooks().catch(() => {});
+      }
       return {
         platform: "darwin",
         daemonReady: Boolean(daemonReady && hookProc),
@@ -6877,6 +7042,8 @@ app.whenReady().then(async () => {
     process.argv.includes("--hidden");
   if (!startHidden) {
     createStudioWindow("wheel");
+  } else {
+    dockVisibility.onStudioGone();
   }
   createSystemTray();
   startNativeDaemon();

@@ -570,6 +570,8 @@ export interface WheelSettings {
   launchAtStartup: boolean;
   startMinimized?: boolean;
   closeBehavior?: "tray" | "quit";
+  /** Studio minimized or closed: no Dock icon (macOS) / no taskbar button (Windows). */
+  hideDockWhenMinimized?: boolean;
   pauseInFullscreen?: boolean;
   excludedExes?: string[];
   openAtCenterOfScreen?: boolean;
@@ -798,10 +800,15 @@ export interface SelectionContextHint {
   slices?: WheelSlice[];
 }
 
+/** Why the Studio cannot listen for a trigger (electron/trigger-capture.cjs). */
+export type TriggerCaptureFailure = "permission" | "input_group" | "hook" | "daemon";
+
 export interface KaonaAccountUser {
   id: string;
   email: string;
   handle?: string;
+  /** Kaona ID administrator, from GET /v1/auth/me (true only when the API says so). */
+  isAdmin?: boolean;
 }
 
 export interface KaonaAccountState {

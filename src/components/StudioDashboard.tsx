@@ -21,6 +21,7 @@ import type {
   StudioFocusSlicePayload,
   ThumbWheelMode,
   TriggerBinding,
+  TriggerCaptureFailure,
   UpdateProgressState,
   WheelAction,
   WheelProfile,
@@ -28,6 +29,11 @@ import type {
   WheelSkinId,
   WheelSlice,
 } from "../types/wheel";
+import {
+  PREVIEW_NON_ADMIN_STORAGE_KEY,
+  personalFeaturesVisible,
+  ts,
+} from "../core/i18nShell";
 import { wheelBridge } from "../bridge/wheelBridge";
 import { ACTION_CATALOG, inferSliceMetadata } from "../core/actionCatalog";
 import { haptics } from "../core/haptics";
@@ -108,7 +114,7 @@ const THEMES: Array<{
     desc: "Turquoise boréal & verre dépoli",
     descEn: "Boreal teal & frosted dark glass",
     swatch: "#2aa6a0",
-    bgPreview: "#0d1218",
+    bgPreview: "#0b1517",
   },
   {
     id: "amber",
@@ -287,6 +293,46 @@ export const StudioDashboard: React.FC = () => {
     [config?.settings.language, systemLocale]
   );
 
+  // Kaona ID administrator (GET /v1/auth/me, read by the main process): the raw
+  // flag decides whether the preview toggle exists; the effective one, whether
+  // the personal features (F14 preset, Logi Options+ / MX Master 3) are shown.
+  const accountIsAdmin = Boolean(kaonaAccount.signedIn && kaonaAccount.user?.isAdmin === true);
+  const [previewNonAdmin, setPreviewNonAdmin] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PREVIEW_NON_ADMIN_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const updatePreviewNonAdmin = (on: boolean) => {
+    setPreviewNonAdmin(on);
+    try {
+      if (on) localStorage.setItem(PREVIEW_NON_ADMIN_STORAGE_KEY, "1");
+      else localStorage.removeItem(PREVIEW_NON_ADMIN_STORAGE_KEY);
+    } catch {}
+  };
+  const showPersonal = personalFeaturesVisible(accountIsAdmin, previewNonAdmin);
+  const isMac = wheelBridge.platform === "darwin";
+  // Why the last trigger capture could not start (null: none).
+  const [captureIssue, setCaptureIssue] = useState<TriggerCaptureFailure | "timeout" | null>(null);
+
+  const localeRef = useRef(locale);
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
+
+  // Opening Settings is a user action: the Kaona ID role is read now rather than
+  // after the quiet minutes that follow the launch (one request per session).
+  useEffect(() => {
+    if (activeTab !== "settings" || !kaonaAccount.signedIn || !wheelBridge.refreshKaonaAccountRole) return;
+    wheelBridge
+      .refreshKaonaAccountRole()
+      .then((st) => {
+        if (st && "signedIn" in st) setKaonaAccount(st);
+      })
+      .catch(() => {});
+  }, [activeTab, kaonaAccount.signedIn]);
+
   useEffect(() => {
     configRef.current = config;
   }, [config]);
@@ -298,6 +344,22 @@ export const StudioDashboard: React.FC = () => {
   useEffect(() => {
     applyDocumentLocale(locale);
   }, [locale]);
+
+  /** "Press your button or shortcut": says why when the daemon cannot listen. */
+  const beginTriggerCapture = async (slot: 1 | 2) => {
+    setCaptureIssue(null);
+    setCapturingSlot(slot);
+    try {
+      const res = await wheelBridge.startTriggerCapture();
+      if (res && res.ok === false) {
+        setCapturingSlot((cur) => (cur === slot ? null : cur));
+        setCaptureIssue(res.reason || "daemon");
+      }
+    } catch {
+      setCapturingSlot((cur) => (cur === slot ? null : cur));
+      setCaptureIssue("daemon");
+    }
+  };
 
   const showToast = (msg: string) => {
     setStatusToast(msg);
@@ -529,11 +591,26 @@ export const StudioDashboard: React.FC = () => {
       wheelBridge.onEvent<AppRuntimeInfo>("update:available", (info) => {
         if (info) setAppInfo(info);
       }),
+      wheelBridge.onEvent<{ reason: string }>("trigger:captureEnded", () => {
+        if (!capturingSlotRef.current) return;
+        setCapturingSlot(null);
+        setCaptureIssue("timeout");
+      }),
       wheelBridge.onEvent<
         Partial<TriggerBinding> & { kind: "mouse" | "key"; label: string }
-      >("trigger:captured", (cap) => {
+      >("trigger:captured", (rawCap) => {
         const slot = capturingSlotRef.current;
         if (!slot) return;
+        // The daemons name mouse buttons in one language: label them in the Studio's.
+        const mouseKey =
+          rawCap.mouseButton === "Mouse5"
+            ? "capture.mouse5"
+            : rawCap.mouseButton === "Mouse4"
+              ? "capture.mouse4"
+              : "capture.middle";
+        const cap =
+          rawCap.kind === "mouse" ? { ...rawCap, label: ts(localeRef.current, mouseKey) } : rawCap;
+        setCaptureIssue(null);
         setCapturingSlot(null);
         setConfig((prev) => {
           if (!prev) return prev;
@@ -1568,7 +1645,7 @@ export const StudioDashboard: React.FC = () => {
             )}
           </div>
 
-          {!compact && isGlobal && logiSync?.foundLogiOptions && (
+          {!compact && isGlobal && showPersonal && logiSync?.foundLogiOptions && (
             <button
               type="button"
               disabled={syncingLogi}
@@ -1889,12 +1966,12 @@ export const StudioDashboard: React.FC = () => {
 
       {/* ─── LEFT SIDEBAR (Orb Soft Transparent PNG + Clean Kaona Header) ─── */}
       <aside className="kaona__side">
-        {/* Same corner as Kaona Flow: orb at 28 px, 10 px gap, wordmark. */}
+        {/* Suite header (as in Kaona Capture): the Kaona Wheel logo at 28 px, 10 px gap, wordmark. */}
         <div className="flex items-center gap-2.5 px-2.5 pt-0.5 pb-3.5 app-drag-region">
           <img
-            src="./orb-soft.png"
-            alt="Kaona Wheel"
-            className="w-7 h-7 object-contain shrink-0 select-none pointer-events-none"
+            src="./kaona-wheel-icon.png"
+            alt=""
+            className="kaona-side-logo w-7 h-7 object-contain shrink-0 select-none pointer-events-none"
           />
           <div className="min-w-0 flex-1">
             <div className="kaona-brand-wordmark truncate">
@@ -1924,8 +2001,8 @@ export const StudioDashboard: React.FC = () => {
                     : "text-[var(--k-muted)] hover:text-[var(--k-fg)] hover:bg-[var(--k-panel)]"
                 }`}
               >
-                <KaonaIcon name={item.icon} size={16} />
-                <span>{item.label}</span>
+                <KaonaIcon name={item.icon} size={16} className="shrink-0" />
+                <span className="whitespace-nowrap">{item.label}</span>
                 {item.id === "settings" && appInfo?.upToDate === false && (
                   <span className="ml-auto w-2 h-2 rounded-full bg-amber-400 shrink-0" />
                 )}
@@ -2051,6 +2128,11 @@ export const StudioDashboard: React.FC = () => {
                 ? t(locale, "tab.settings")
                 : navItems.find((n) => n.id === activeTab)?.label}
             </span>
+            {accountIsAdmin && previewNonAdmin && (
+              <span className="px-2 py-0.5 rounded-md border border-[var(--k-line-strong)] text-[10.5px] text-[var(--k-muted)] whitespace-nowrap">
+                {ts(locale, "preview.badge")}
+              </span>
+            )}
           </div>
 
           {statusToast && (
@@ -3489,7 +3571,8 @@ export const StudioDashboard: React.FC = () => {
 
                       {isGlobal ? (
                         <div className="text-xs text-[var(--k-dim)]">
-                          {t(locale, "profiles.globalBadge")} — MX Master 3 & Kaona Suite
+                          {t(locale, "profiles.globalBadge")}
+                          {showPersonal ? " — MX Master 3 & Kaona Suite" : ""}
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -4565,7 +4648,7 @@ export const StudioDashboard: React.FC = () => {
                               </code>
                             </>
                           )}
-                          {logiSync?.foundLogiOptions && " · Logi Options+ Ready"}
+                          {showPersonal && logiSync?.foundLogiOptions && " · Logi Options+ Ready"}
                         </p>
                       </div>
 
@@ -4584,22 +4667,24 @@ export const StudioDashboard: React.FC = () => {
                           <span>{locale === "fr" ? "Assistant OS" : "OS Wizard"}</span>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            applyMxMasterPreset("f14_gesture", 1);
-                            setBindCountdown(3);
-                            wheelBridge.emitLogiBindKey("F14", 3);
-                          }}
-                          className="px-3 py-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line-strong)] text-xs font-medium text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <KaonaIcon name="Command" size={13} className="text-[var(--k-accent)]" />
-                          <span>
-                            {bindCountdown !== null
-                              ? `F14 (${bindCountdown}s)…`
-                              : t(locale, "settings.logiHelper")}
-                          </span>
-                        </button>
+                        {showPersonal && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applyMxMasterPreset("f14_gesture", 1);
+                              setBindCountdown(3);
+                              wheelBridge.emitLogiBindKey("F14", 3);
+                            }}
+                            className="px-3 py-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line-strong)] text-xs font-medium text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <KaonaIcon name="Command" size={13} className="text-[var(--k-accent)]" />
+                            <span>
+                              {bindCountdown !== null
+                                ? `F14 (${bindCountdown}s)…`
+                                : t(locale, "settings.logiHelper")}
+                            </span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -4608,8 +4693,7 @@ export const StudioDashboard: React.FC = () => {
                               setCapturingSlot(null);
                               wheelBridge.stopTriggerCapture();
                             } else {
-                              setCapturingSlot(1);
-                              wheelBridge.startTriggerCapture();
+                              void beginTriggerCapture(1);
                             }
                           }}
                           className={`px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer ${
@@ -4619,13 +4703,52 @@ export const StudioDashboard: React.FC = () => {
                           }`}
                         >
                           {capturingSlot === 1
-                            ? locale === "fr"
-                              ? "Appuyez (#1)…"
-                              : "Press key/mouse (#1)…"
+                            ? `#1 · ${ts(locale, "capture.pressing")}`
                             : t(locale, "settings.captureTrigger")}
                         </button>
                       </div>
                     </div>
+
+                    {captureIssue && (
+                      <div
+                        role="alert"
+                        className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/40 text-[11.5px] text-[var(--k-fg)] flex flex-wrap items-center justify-between gap-2.5"
+                      >
+                        <span className="flex items-start gap-2 min-w-0 flex-1">
+                          <KaonaIcon name="Shield" size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            {captureIssue === "permission"
+                              ? ts(locale, "capture.permission")
+                              : captureIssue === "input_group"
+                                ? ts(locale, "capture.inputGroup")
+                                : captureIssue === "hook"
+                                  ? ts(locale, "capture.hook")
+                                  : captureIssue === "timeout"
+                                    ? ts(locale, "capture.timeout")
+                                    : ts(locale, "capture.daemon")}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {captureIssue === "permission" && isMac && (
+                            <button
+                              type="button"
+                              onClick={() => wheelBridge.requestOsPermission("accessibility").catch(() => {})}
+                              className="px-2.5 py-1.5 rounded-lg k-btn-accent text-[11px] font-medium cursor-pointer"
+                            >
+                              {ts(locale, "capture.openSettings")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setCaptureIssue(null)}
+                            className="h-7 w-7 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[var(--k-dim)] hover:text-[var(--k-fg)] flex items-center justify-center cursor-pointer"
+                            aria-label={t(locale, "topbar.close")}
+                          >
+                            <KaonaIcon name="X" size={12} />
+                          </button>
+                        </span>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <button
@@ -4649,23 +4772,25 @@ export const StudioDashboard: React.FC = () => {
                         </div>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => applyMxMasterPreset("f14_gesture", 1)}
-                        className={`p-3 rounded-xl border text-left cursor-pointer ${
-                          config.settings.trigger.kind === "key" &&
-                          config.settings.trigger.key === "F14"
-                            ? "bg-[var(--k-panel-2)] border-[var(--k-accent)]"
-                            : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)]"
-                        }`}
-                      >
-                        <div className="text-xs font-semibold text-[var(--k-fg)]">
-                          MX Master 3 Thumb → `F14`
-                        </div>
-                        <div className="text-[11px] text-[var(--k-dim)] mt-0.5">
-                          Hold = Wheel · Tap = Dictation
-                        </div>
-                      </button>
+                      {showPersonal && (
+                        <button
+                          type="button"
+                          onClick={() => applyMxMasterPreset("f14_gesture", 1)}
+                          className={`p-3 rounded-xl border text-left cursor-pointer ${
+                            config.settings.trigger.kind === "key" &&
+                            config.settings.trigger.key === "F14"
+                              ? "bg-[var(--k-panel-2)] border-[var(--k-accent)]"
+                              : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)]"
+                          }`}
+                        >
+                          <div className="text-xs font-semibold text-[var(--k-fg)]">
+                            MX Master 3 Thumb → `F14`
+                          </div>
+                          <div className="text-[11px] text-[var(--k-dim)] mt-0.5">
+                            Hold = Wheel · Tap = Dictation
+                          </div>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -4678,11 +4803,13 @@ export const StudioDashboard: React.FC = () => {
                         }`}
                       >
                         <div className="text-xs font-semibold text-[var(--k-fg)]">
-                          Middle Click (`MB3`)
+                          {ts(locale, "capture.middle")}
                         </div>
-                        <div className="text-[11px] text-[var(--k-dim)] mt-0.5">
-                          Zero Logi Options+ setup needed
-                        </div>
+                        {showPersonal && (
+                          <div className="text-[11px] text-[var(--k-dim)] mt-0.5">
+                            Zero Logi Options+ setup needed
+                          </div>
+                        )}
                       </button>
 
                       <button
@@ -4759,8 +4886,7 @@ export const StudioDashboard: React.FC = () => {
                                 setCapturingSlot(null);
                                 wheelBridge.stopTriggerCapture();
                               } else {
-                                setCapturingSlot(2);
-                                wheelBridge.startTriggerCapture();
+                                void beginTriggerCapture(2);
                               }
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
@@ -4770,9 +4896,7 @@ export const StudioDashboard: React.FC = () => {
                             }`}
                           >
                             {capturingSlot === 2
-                              ? locale === "fr"
-                                ? "Appuyez (#2)…"
-                                : "Press key/mouse (#2)…"
+                              ? `#2 · ${ts(locale, "capture.pressing")}`
                               : locale === "fr"
                               ? "Capturer #2…"
                               : "Capture #2…"}
@@ -4791,7 +4915,9 @@ export const StudioDashboard: React.FC = () => {
                               { id: "f14_gesture", label: "F14" },
                               { id: "ctrl_alt_tab", label: "Ctrl+Alt+Tab" },
                             ] as const
-                          ).map((p) => (
+                          )
+                            .filter((p) => showPersonal || p.id !== "f14_gesture")
+                            .map((p) => (
                             <button
                               key={p.id}
                               type="button"
@@ -4859,7 +4985,8 @@ export const StudioDashboard: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* MX Master 3 Thumb Chords (F14 + Left / Middle Click) */}
+                    {/* MX Master 3 Thumb Chords (F14 + Left / Middle Click): administrator only */}
+                    {showPersonal && (
                     <div className="p-3.5 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-xs font-semibold text-[var(--k-fg)]">
@@ -4884,6 +5011,7 @@ export const StudioDashboard: React.FC = () => {
                         }
                       />
                     </div>
+                    )}
                   </div>
 
                   {/* Global Mouse Buttons Remapping (Back / Forward / MiddleClick + Logi Options+ Import) */}
@@ -5125,7 +5253,8 @@ export const StudioDashboard: React.FC = () => {
                       </div>
                     </div>
 
-                    {wheelBridge.platform === "linux" && (
+                    {/* Logitech HID++ DPI (MX Master 3): administrator only */}
+                    {wheelBridge.platform === "linux" && showPersonal && (
                       <div className="pt-3 border-t border-[var(--k-line)] flex items-center justify-between gap-3">
                         <span className="text-xs text-[var(--k-fg)]">
                           Linux HID++ DPI ({linuxDpi})
@@ -5156,23 +5285,57 @@ export const StudioDashboard: React.FC = () => {
               {/* ─── 3. GÉNÉRAL & SYSTÈME (STARTUP, FULLSCREEN GAME GUARD & BACKUP) ─── */}
               {settingsCategory === "general" && (
                 <div className="space-y-4">
+                  {/* Kaona ID administrator only (isAdmin from /v1/auth/me): raw flag, so the
+                      toggle stays reachable while the preview hides the personal features. */}
+                  {accountIsAdmin && (
+                    <div className="k-card p-5">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[var(--k-fg)] flex items-center gap-2">
+                            <KaonaIcon name="Eye" size={13.5} className="text-[var(--k-accent)]" />
+                            <span>{ts(locale, "preview.title")}</span>
+                          </div>
+                          <div className="text-[10.5px] text-[var(--k-dim)] mt-0.5">
+                            {ts(locale, "preview.desc")}
+                          </div>
+                        </div>
+                        <KaonaToggle
+                          label={ts(locale, "preview.title")}
+                          checked={previewNonAdmin}
+                          onChange={(on) => updatePreviewNonAdmin(on)}
+                        />
+                      </label>
+                    </div>
+                  )}
                   <div className="k-card p-5 space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <label className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-between gap-3 cursor-pointer">
-                        <span className="text-xs font-medium text-[var(--k-fg)]">
-                          {t(locale, "settings.startup")}
-                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[var(--k-fg)]">
+                            {ts(locale, "startup.launchAtStartup")}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--k-dim)]">
+                            {ts(locale, "startup.launchAtStartupDesc")}
+                          </div>
+                        </div>
                         <KaonaToggle
+                          label={ts(locale, "startup.launchAtStartup")}
                           checked={config.settings.launchAtStartup}
                           onChange={(on) => wheelBridge.setLaunchAtLogin(on)}
                         />
                       </label>
 
                       <label className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-between gap-3 cursor-pointer">
-                        <span className="text-xs font-medium text-[var(--k-fg)]">
-                          {t(locale, "settings.startMinimized")}
-                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[var(--k-fg)]">
+                            {ts(locale, "startup.startMinimized")}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--k-dim)]">
+                            {ts(locale, "startup.startMinimizedDesc")}
+                          </div>
+                        </div>
                         <KaonaToggle
+                          label={ts(locale, "startup.startMinimized")}
                           checked={!!config.settings.startMinimized}
                           onChange={(on) =>
                             persistNextConfig({
@@ -5182,6 +5345,50 @@ export const StudioDashboard: React.FC = () => {
                           }
                         />
                       </label>
+
+                      <label className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-between gap-3 cursor-pointer">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[var(--k-fg)]">
+                            {ts(locale, "startup.closeKeepsRunning")}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--k-dim)]">
+                            {ts(locale, "startup.closeKeepsRunningDesc")}
+                          </div>
+                        </div>
+                        <KaonaToggle
+                          label={ts(locale, "startup.closeKeepsRunning")}
+                          checked={config.settings.closeBehavior !== "quit"}
+                          onChange={(on) =>
+                            persistNextConfig({
+                              ...config,
+                              settings: { ...config.settings, closeBehavior: on ? "tray" : "quit" },
+                            })
+                          }
+                        />
+                      </label>
+
+                      {wheelBridge.platform !== "linux" && (
+                        <label className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-between gap-3 cursor-pointer">
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-[var(--k-fg)]">
+                              {ts(locale, isMac ? "startup.hideDockMac" : "startup.hideDockWin")}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--k-dim)]">
+                              {ts(locale, isMac ? "startup.hideDockMacDesc" : "startup.hideDockWinDesc")}
+                            </div>
+                          </div>
+                          <KaonaToggle
+                            label={ts(locale, isMac ? "startup.hideDockMac" : "startup.hideDockWin")}
+                            checked={!!config.settings.hideDockWhenMinimized}
+                            onChange={(on) =>
+                              persistNextConfig({
+                                ...config,
+                                settings: { ...config.settings, hideDockWhenMinimized: on },
+                              })
+                            }
+                          />
+                        </label>
+                      )}
 
                       <label className="p-3 rounded-xl bg-[var(--k-panel)] border border-[var(--k-line)] flex items-center justify-between gap-3 cursor-pointer">
                         <div>
@@ -5223,28 +5430,6 @@ export const StudioDashboard: React.FC = () => {
                           }
                         />
                       </label>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] text-[var(--k-dim)] mb-1">
-                        {t(locale, "settings.closeBehavior")}
-                      </label>
-                      <GlassSelect
-                        value={config.settings.closeBehavior || "tray"}
-                        onChange={(e) =>
-                          persistNextConfig({
-                            ...config,
-                            settings: {
-                              ...config.settings,
-                              closeBehavior: e.target.value as "tray" | "quit",
-                            },
-                          })
-                        }
-                        className="w-full"
-                      >
-                        <option value="tray">{t(locale, "settings.closeTray")}</option>
-                        <option value="quit">{t(locale, "settings.closeQuit")}</option>
-                      </GlassSelect>
                     </div>
 
                     {/* Clipboard Privacy Guard & Lossless Full-Resolution PNG Storage */}
@@ -5628,7 +5813,7 @@ export const StudioDashboard: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5">
                       <img
-                        src="./orb-soft.png"
+                        src="./kaona-wheel-icon.png"
                         alt="Kaona Wheel"
                         className="w-11 h-11 object-contain shrink-0 select-none"
                       />
@@ -5892,6 +6077,7 @@ export const StudioDashboard: React.FC = () => {
           locale={locale}
           onSaveConfig={(next) => persistNextConfig(next)}
           onClose={() => setOnboardingOpen(false)}
+          showPersonal={showPersonal}
         />
       )}
 
@@ -5995,9 +6181,33 @@ export const StudioDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Top-Right Frameless Window Controls (Windows, macOS & Linux) */}
+      {/* Top-Right Frameless Window Controls (Windows, macOS & Linux): the only set of
+          window buttons; the Studio window has no native title bar on any platform. */}
       <div className="k-winbar">
         <div className="k-winbtns">
+          {appInfo?.upToDate === false && !isStoreBuild && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("settings");
+                setSettingsCategory("updates");
+              }}
+              className="k-winbtn k-winbtn--update"
+              title={`${ts(locale, "update.badge")}${appInfo.latestVersion ? ` · v${appInfo.latestVersion}` : ""}`}
+              aria-label={ts(locale, "update.badge")}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.4" stroke="currentColor" strokeWidth="1.2" />
+                <path
+                  d="M8 4.9v5.2M5.7 7.9 8 10.2l2.3-2.3"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => wheelBridge.minimizeWindow()}

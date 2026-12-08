@@ -31,11 +31,16 @@ function registerMacroIpc(ipcMain, deps) {
     }
   }
 
+  // With deps.triggerCapture (trigger-capture.cjs): answers { ok: false, reason }
+  // when the daemon cannot capture (permission missing, no hook), and times out.
+  const triggerCapture = deps.triggerCapture || null;
   ipcMain.handle("trigger:captureStart", () => {
+    if (triggerCapture) return triggerCapture.start();
     sendToDaemon({ cmd: "capture_trigger_start" });
     return { ok: true };
   });
   ipcMain.handle("trigger:captureStop", () => {
+    if (triggerCapture) return triggerCapture.stop();
     sendToDaemon({ cmd: "capture_trigger_stop" });
     return { ok: true };
   });
