@@ -26,15 +26,17 @@
    8 Visual Themes: glass | amber | oled | violet | emerald | rose | cobalt | frost
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* Default theme: the suite's dark base, slightly tinted with the teal of the
+   Kaona Wheel logo (#2aa39c). --k-bg matches STUDIO_BACKGROUND in electron/window-options.cjs. */
 :root,
 html[data-theme="glass"] {
-  --k-bg: #080b10;
-  --k-bg-2: rgba(15, 20, 28, 0.72);
-  --k-surface: rgba(18, 24, 34, 0.84);
-  --k-panel: rgba(255, 255, 255, 0.045);
-  --k-panel-2: rgba(255, 255, 255, 0.08);
-  --k-line: rgba(255, 255, 255, 0.08);
-  --k-line-strong: rgba(255, 255, 255, 0.15);
+  --k-bg: #070d0e;
+  --k-bg-2: rgba(12, 24, 26, 0.72);
+  --k-surface: rgba(14, 27, 30, 0.84);
+  --k-panel: rgba(214, 255, 250, 0.045);
+  --k-panel-2: rgba(214, 255, 250, 0.08);
+  --k-line: rgba(204, 255, 248, 0.08);
+  --k-line-strong: rgba(204, 255, 248, 0.15);
   --k-fg: #f3f6f8;
   --k-muted: rgba(243, 246, 248, 0.72);
   --k-dim: rgba(243, 246, 248, 0.48);
@@ -46,10 +48,10 @@ html[data-theme="glass"] {
   --k-lc-1: 56, 138, 178;
   --k-lc-2: 74, 196, 182;
   --k-lc-strength: 0.22;
-  --k-wheel-bg: rgba(11, 15, 22, 0.84);
-  --k-wheel-slice: rgba(255, 255, 255, 0.045);
+  --k-wheel-bg: rgba(9, 18, 20, 0.84);
+  --k-wheel-slice: rgba(214, 255, 250, 0.045);
   --k-wheel-slice-hover: rgba(94, 234, 212, 0.18);
-  --k-wheel-hub: rgba(9, 13, 19, 0.92);
+  --k-wheel-hub: rgba(7, 15, 17, 0.92);
   --k-font: "Kaona Inter", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --k-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -433,7 +435,8 @@ html[data-platform="darwin"] .is-scrolling::-webkit-scrollbar-thumb {
 .kaona-shell {
   position: relative;
   display: grid;
-  grid-template-columns: 242px minmax(0, 1fr);
+  /* Wide enough for the longest navigation label of the 15 languages (Turkish, 19 characters). */
+  grid-template-columns: 256px minmax(0, 1fr);
   height: 100vh;
   width: 100vw;
   background-color: var(--k-bg);
@@ -549,48 +552,20 @@ html[dir="rtl"] .k-winbtns {
   color: var(--k-fg);
 }
 
-.k-winbtn--bug {
+/* "Update available": small icon just before Minimize, only while an update
+   is waiting to be installed. Same width as the window buttons' neighbours. */
+.k-winbtn--update {
   width: 40px;
-  height: 31px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--k-muted);
-  background: transparent;
-  border: 0;
+  color: var(--k-accent);
   border-right: 1px solid var(--k-line);
-  -webkit-app-region: no-drag;
-  transition: background-color 120ms ease, color 120ms ease;
-  cursor: pointer;
 }
 
-.k-winbtn--bug:hover,
-.k-winbtn--bug-active {
-  background: rgba(251, 113, 133, 0.14);
-  color: #fb7185;
+html[dir="rtl"] .k-winbtn--update {
+  border-right: 0;
+  border-left: 1px solid var(--k-line);
 }
 
-.k-winbtn--settings {
-  width: 44px;
-  height: 31px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--k-muted);
-  background: transparent;
-  border: 0;
-  border-right: 1px solid var(--k-line);
-  -webkit-app-region: no-drag;
-  transition: background-color 120ms ease, color 120ms ease;
-  cursor: pointer;
-}
-
-.k-winbtn--settings:hover {
-  background: var(--k-panel-2);
-  color: var(--k-fg);
-}
-
-.k-winbtn--settings-active {
+.k-winbtn--update:hover {
   background: rgba(var(--k-accent-rgb), 0.14);
   color: var(--k-accent);
 }

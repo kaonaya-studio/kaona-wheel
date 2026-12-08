@@ -16,6 +16,7 @@ const DEVICE_ONLY_SETTINGS = [
   "launchAtStartup",
   "startMinimized",
   "closeBehavior",
+  "hideDockWhenMinimized",
   "excludedExes",
   "manualProfileOverride",
   "bugReportWebhookUrl",

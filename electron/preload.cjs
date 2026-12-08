@@ -166,6 +166,7 @@ contextBridge.exposeInMainWorld("kaonaWheel", {
       "macro:recordStep",
       "macro:recordStopped",
       "trigger:captured",
+      "trigger:captureEnded",
       "clipboard:updated",
       "color:picked",
       "logi:updated",

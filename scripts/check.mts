@@ -4247,6 +4247,156 @@ async function main() {
     logPass("Contre-audit 03/12 : dossier = dossier, démon copié en dossier protégé (3 échecs max), élévation fail-closed, liens et chemins système bornés, xdotool « -- », partage LAN épinglé, Cloud Sync borné");
   }
 
+  // 4y. UI/macOS pass (08/12): Mission Control, Dock, trigger capture, administrator preview, 15 languages.
+  {
+    const opts = require("../electron/window-options.cjs");
+    const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+    const studioSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
+    const onboardingSrc = fs.readFileSync(path.join(root, "src", "components", "OnboardingModal.tsx"), "utf8");
+    const css = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
+
+    // 1. No ghost window in Mission Control: helper windows flagged, flag applied again
+    //    after every setVisibleOnAllWorkspaces(), and hidden with hide(), never opacity.
+    const hiddenCalls: boolean[] = [];
+    const fakeWin = { isDestroyed: () => false, setHiddenInMissionControl: (h: boolean) => hiddenCalls.push(h) };
+    assert.equal(opts.keepOutOfMissionControl(fakeWin, "darwin"), true);
+    assert.equal(opts.keepOutOfMissionControl(fakeWin, "win32"), false);
+    assert.equal(opts.keepOutOfMissionControl({ isDestroyed: () => true, setHiddenInMissionControl: () => hiddenCalls.push(false) }, "darwin"), false);
+    assert.deepEqual(hiddenCalls, [true]);
+    assert.equal(opts.shelfWindowOptions({ x: 0, y: 0, width: 1, height: 1 }, "/p.cjs").hiddenInMissionControl, true, "Étagère absente de Mission Control");
+    assert.equal(opts.overlayWindowOptions({ x: 0, y: 0, width: 1, height: 1 }, "/p.cjs").hiddenInMissionControl, true);
+    const workspaceCalls = mainSrc.split(".setVisibleOnAllWorkspaces(").length - 1;
+    const keepCalls = mainSrc.split("windowOptions.keepOutOfMissionControl(").length - 1;
+    assert.ok(workspaceCalls >= 3 && keepCalls === workspaceCalls, "Mission Control : drapeau réappliqué après chaque setVisibleOnAllWorkspaces");
+    assert.ok(!/\.setOpacity\(/.test(mainSrc), "Aucune fenêtre cachée par opacité");
+
+    // 2. One set of window buttons on macOS: frameless Studio, no traffic lights, no settings button.
+    const studioMac = opts.studioWindowOptions({ platform: "darwin", iconPath: "i.png", preloadPath: "/p.cjs" });
+    assert.ok(studioMac.frame === false && studioMac.titleBarStyle === undefined && studioMac.trafficLightPosition === undefined);
+    assert.ok(!css.includes("k-winbtn--settings") && !css.includes("k-winbtn--bug"), "CSS des anciens boutons Paramètres / bug retiré");
+    assert.ok(css.includes(`--k-bg: ${opts.STUDIO_BACKGROUND};`), "Fond de la fenêtre Studio = --k-bg du thème par défaut");
+    assert.ok(studioSrc.includes("k-winbtn--update") && /appInfo\?\.upToDate === false && !isStoreBuild && \(\s*<button/.test(studioSrc), "Icône Mise à jour disponible à côté de Réduire");
+    assert.ok(studioSrc.includes('src="./kaona-wheel-icon.png"') && !studioSrc.includes('src="./orb-soft.png"'), "Logo Kaona Wheel dans l'en-tête de la barre latérale");
+    assert.ok(css.includes("grid-template-columns: 256px"), "Barre latérale assez large (libellés des 15 langues)");
+
+    // 3. Dock / taskbar of a minimized Studio.
+    const { createDockVisibility } = require("../electron/dock-visibility.cjs");
+    let dockSettings: { hideDockWhenMinimized: boolean } = { hideDockWhenMinimized: false };
+    const dockLog: string[] = [];
+    const fakeApp = { dock: { hide: () => dockLog.push("dock.hide"), show: () => { dockLog.push("dock.show"); return Promise.resolve(); } } };
+    const studioWin = {
+      hide: () => dockLog.push("win.hide"),
+      setSkipTaskbar: (v: boolean) => dockLog.push(`skip:${v}`),
+      isDestroyed: () => false,
+      isMinimized: () => true,
+    };
+    const macDock = createDockVisibility({ platform: "darwin", app: fakeApp, getSettings: () => dockSettings });
+    macDock.onStudioGone();
+    assert.equal(macDock.minimizeStudio(studioWin), false, "Réglage coupé : réduction normale");
+    assert.deepEqual(dockLog, [], "Réglage coupé par défaut : le Dock ne bouge pas");
+    dockSettings = { hideDockWhenMinimized: true };
+    assert.equal(macDock.minimizeStudio(studioWin), true);
+    macDock.onStudioGone();
+    assert.deepEqual(dockLog, ["win.hide", "dock.hide"], "macOS : fenêtre cachée, Dock masqué une seule fois");
+    macDock.onStudioShown(studioWin);
+    assert.deepEqual(dockLog.slice(-1), ["dock.show"]);
+    const winDock = createDockVisibility({ platform: "win32", app: {}, getSettings: () => dockSettings });
+    dockLog.length = 0;
+    assert.equal(winDock.minimizeStudio(studioWin), false, "Windows : la fenêtre se réduit");
+    winDock.onStudioMinimized(studioWin);
+    winDock.onStudioShown(studioWin);
+    dockSettings = { hideDockWhenMinimized: false };
+    winDock.onSettingChanged({ studioWin, studioVisible: true });
+    assert.deepEqual(dockLog, ["skip:true", "skip:false", "skip:false"], "Windows : skipTaskbar le temps de la réduction");
+    const defaults = require("../electron/default-config.cjs").DEFAULT_CONFIG.settings;
+    assert.ok(defaults.launchAtStartup === false && defaults.hideDockWhenMinimized === false, "Lancer au démarrage et Masquer du Dock décochés par défaut");
+
+    // 4. Trigger capture: clear answer when the hook is missing, restart after a grant, time limit.
+    const { createTriggerCapture } = require("../electron/trigger-capture.cjs");
+    const sent: string[] = [];
+    let pendingTimer: (() => void) | null = null;
+    let ended: unknown = null;
+    const fakeTimers = {
+      setTimeout: (fn: () => void) => { pendingTimer = fn; return 1; },
+      clearTimeout: () => { pendingTimer = null; },
+    };
+    let hooks: { mouseHook: boolean; keyboardHook: boolean } = { mouseHook: false, keyboardHook: false };
+    let trusted = false;
+    let restarts = 0;
+    const capture = createTriggerCapture({
+      platform: "darwin",
+      sendToDaemon: (c: { cmd: string }) => { sent.push(c.cmd); return true; },
+      ensureDaemonReady: async () => true,
+      getHookState: () => hooks,
+      isAccessibilityTrusted: () => trusted,
+      restartDaemon: async () => { restarts += 1; hooks = { mouseHook: true, keyboardHook: true }; return true; },
+      onEnded: (info: unknown) => { ended = info; },
+      timers: fakeTimers,
+    });
+    assert.deepEqual(await capture.start(), { ok: false, reason: "permission" }, "macOS sans Accessibilité : raison claire");
+    assert.deepEqual(sent, [], "Rien n'est envoyé au démon sans écoute");
+    trusted = true;
+    const started = await capture.start();
+    assert.equal(started.ok, true);
+    assert.equal(restarts, 1, "Autorisation donnée après le démarrage : démon relancé pour créer l'écoute");
+    assert.deepEqual(sent, ["capture_trigger_start"]);
+    (pendingTimer as unknown as () => void)();
+    assert.deepEqual(ended, { reason: "timeout" });
+    assert.deepEqual(sent, ["capture_trigger_start", "capture_trigger_stop"], "Délai dépassé : capture arrêtée côté démon");
+    await capture.start();
+    capture.captured();
+    assert.ok(pendingTimer === null && capture.isActive() === false, "Touche reçue : délai annulé");
+    const linuxCapture = createTriggerCapture({ platform: "linux", sendToDaemon: () => true, ensureDaemonReady: async () => true, getHookState: () => ({ mouseHook: false }), timers: fakeTimers });
+    assert.deepEqual(await linuxCapture.start(), { ok: false, reason: "input_group" });
+    const deadCapture = createTriggerCapture({ platform: "win32", sendToDaemon: () => true, ensureDaemonReady: async () => false, getHookState: () => null, timers: fakeTimers });
+    assert.deepEqual(await deadCapture.start(), { ok: false, reason: "daemon" });
+    const { registerMacroIpc } = require("../electron/ipc/macro-ipc.cjs");
+    const macroHandlers: Record<string, (...a: unknown[]) => unknown> = {};
+    registerMacroIpc({ handle: (ch: string, fn: (...a: unknown[]) => unknown) => { macroHandlers[ch] = fn; } }, {
+      sendToDaemon: () => true,
+      broadcast: () => {},
+      msgLocale: (fr: string) => fr,
+      triggerCapture: deadCapture,
+    });
+    assert.deepEqual(await macroHandlers["trigger:captureStart"](), { ok: false, reason: "daemon" }, "IPC : la raison remonte au Studio");
+    assert.ok(mainSrc.includes("daemonHookState = {") && mainSrc.includes("triggerCapture.captured();"), "État des hooks lu au ready, délai annulé à la capture");
+    const swiftSrc = fs.readFileSync(path.join(root, "native", "wheel-hook-macos.swift"), "utf8");
+    assert.ok(swiftSrc.includes("if btn != 2 && btn != 3 && btn != 4 {"), "macOS : un 6e bouton n'est plus enregistré comme clic molette");
+
+    // 5. Administrator only features, standard user preview.
+    const { readAccountIsAdmin } = require("../electron/kaona-sync.cjs");
+    assert.equal(readAccountIsAdmin({ user: { id: "u", isAdmin: true } }), true);
+    assert.equal(readAccountIsAdmin({ isAdmin: true }), true);
+    for (const v of [null, {}, { user: {} }, { user: { isAdmin: "true" } }, { isAdmin: 1 }, { user: { role: "admin" } }]) {
+      assert.equal(readAccountIsAdmin(v), false, `isAdmin strict : ${JSON.stringify(v)}`);
+    }
+    const shell = await import("../src/core/i18nShell.ts");
+    assert.equal(shell.PREVIEW_NON_ADMIN_STORAGE_KEY, "kaona:previewNonAdmin");
+    assert.equal(shell.personalFeaturesVisible(true, false), true);
+    assert.equal(shell.personalFeaturesVisible(true, true), false, "Aperçu utilisateur standard : features perso masquées");
+    assert.equal(shell.personalFeaturesVisible(false, false), false);
+    assert.equal(shell.personalFeaturesVisible(undefined, false), false);
+    assert.ok(/\{accountIsAdmin && \(\s*<div className="k-card p-5">/.test(studioSrc), "Toggle d'aperçu visible pour l'administrateur seulement (drapeau brut)");
+    assert.ok(/\{showPersonal && \(\s*<button[\s\S]{0,200}applyMxMasterPreset\("f14_gesture", 1\)/.test(studioSrc), "Préréglage F14 réservé à l'administrateur");
+    assert.ok(studioSrc.includes('.filter((p) => showPersonal || p.id !== "f14_gesture")') && onboardingSrc.includes('.filter((p) => showPersonal || p.id !== "f14")'));
+    assert.ok(studioSrc.includes("isGlobal && showPersonal && logiSync?.foundLogiOptions"), "Import Logi Options+ réservé à l'administrateur");
+    assert.ok(!/@(lucasmoreau|uppwind)\.|contact@/i.test(studioSrc + onboardingSrc), "Aucun e-mail en dur pour décider qui est administrateur");
+
+    // 6. New texts: 15 languages, no emoji; tray menu Open / Settings / Quit in 15 languages.
+    const emoji = /\p{Extended_Pictographic}/u;
+    for (const loc of SUPPORTED_LOCALES) {
+      for (const key of shell.SHELL_TEXT_KEYS) {
+        const v = shell.SHELL_TEXTS[loc][key];
+        assert.ok(typeof v === "string" && v.trim().length > 0, `${loc}.${key} manquant`);
+        assert.ok(!emoji.test(v), `${loc}.${key} contient un emoji`);
+      }
+    }
+    const trayBlock = mainSrc.slice(mainSrc.indexOf("const TRAY_STRINGS = {"), mainSrc.indexOf("function rebuildTrayMenu()"));
+    assert.equal(trayBlock.split("\n    settings: ").length - 1, SUPPORTED_LOCALES.length, "Menu de la zone de notification : Paramètres en 15 langues");
+    assert.ok(fs.existsSync(path.join(root, "build", "trayTemplate.png")) && fs.existsSync(path.join(root, "build", "trayTemplate@2x.png")) && mainSrc.includes("img.setTemplateImage(true)"), "Icône Template de la barre des menus macOS");
+    logPass("Passe UI/macOS : Mission Control, une seule barre de boutons, Dock/barre des tâches, capture expliquée, aperçu utilisateur standard, 15 langues");
+  }
+
   // 4z. Kaona ID: sign in with the browser (HANDOFFS/39 bis)
   await checkBrowserSignIn(root);
   logPass("Connexion Kaona ID par le navigateur : code d'appareil, annulation, expiration, jeton chiffré qui survit au redémarrage, déconnexion révoquée, 15 langues");

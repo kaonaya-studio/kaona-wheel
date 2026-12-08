@@ -25,6 +25,7 @@ const DEFAULT_CONFIG = {
     launchAtStartup: false,
     startMinimized: false,
     closeBehavior: "tray", // "tray" | "quit"
+    hideDockWhenMinimized: false, // Studio minimized/closed: no Dock icon (macOS) / taskbar button (Windows)
     pauseInFullscreen: true,
     excludedExes: [], // Blacklisted executables/bundles where Kaona Wheel passes triggers through untouched
     openAtCenterOfScreen: false,

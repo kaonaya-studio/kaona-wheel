@@ -1605,6 +1605,12 @@ func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
     if state.capturingTrigger {
         if type == .otherMouseDown {
             let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            // Only the buttons a trigger can use (2 middle, 3 back, 4 forward). Any
+            // other one (6th, 7th button...) used to be saved as "MiddleClick" by
+            // mistake: it now passes through and the capture keeps listening.
+            if btn != 2 && btn != 3 && btn != 4 {
+                return Unmanaged.passUnretained(event)
+            }
             let name = btn == 4 ? "Mouse5" : btn == 3 ? "Mouse4" : "MiddleClick"
             state.capturingTrigger = false
             state.swallowRemapButtonUp = btn
