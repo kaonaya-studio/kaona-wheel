@@ -14,8 +14,8 @@
 // Address and token: scripts/publish-endpoint.mjs (HANDOFFS/31). KAONA_API_ADMIN_URL (admin port,
 // tailnet, e.g. https://<NAS>.<tailnet>.ts.net:3081) takes every PUT; without it, the public
 // address (KAONA_API_URL, else kaona-api.lucasmoreau.fr), refused once UPDATES_PUBLIC_PUT=0.
-// Token: KAONA_UPDATES_TOKEN (Wheel's own), else UPDATES_TOKEN, else ~/.tauri/kaona-updates-token.txt;
-// never printed. Through the public address, files over 95 MB go to the NAS by scp and are handed to
+// Token: KAONA_UPDATES_TOKEN_WHEEL (Wheel's own), else KAONA_UPDATES_TOKEN, else the shared one with
+// a warning (UPDATES_TOKEN, then ~/.tauri/kaona-updates-token.txt); never printed. Through the public address, files over 95 MB go to the NAS by scp and are handed to
 // kaona-api on the NAS itself (127.0.0.1:3080), the token going through stdin.
 // Nothing is sent unless every installer carries a valid .sig of this version: the app refuses
 // unsigned updates. A published name is never reused with other bytes: a new build means a new version.
@@ -101,7 +101,7 @@ async function main(argv, env) {
     for (const line of describeTarget(APP, target, tokenInfo)) console.log(line);
   } else {
     if (!TOKEN) {
-      console.error("Jeton de publication absent (KAONA_UPDATES_TOKEN, UPDATES_TOKEN ou ~/.tauri/kaona-updates-token.txt).");
+      console.error("Jeton de publication absent (KAONA_UPDATES_TOKEN_WHEEL, KAONA_UPDATES_TOKEN, UPDATES_TOKEN ou ~/.tauri/kaona-updates-token.txt).");
       return 1;
     }
     if (!notes) {
@@ -116,6 +116,7 @@ async function main(argv, env) {
         return 1;
       }
     }
+    if (tokenInfo.warning) console.warn(`⚠ ${tokenInfo.warning}`);
     console.log(`Publication sur ${API_BASE} (${target.via === "admin" ? "port admin" : "adresse publique"}), jeton : ${tokenInfo.source}`);
   }
 
