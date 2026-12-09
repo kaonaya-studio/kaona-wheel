@@ -1874,6 +1874,85 @@ async function main() {
     assert.equal(badShaRes.ok, false);
 
     logPass("Mises à jour OTA (electron/updater.cjs) : payload appInfo, blocage hôte non autorisé et SHA-256 obligatoire validés");
+    // Non-regression: mixed answer (Microsoft Store catalog link + kaona-api platforms) must
+    // pick the direct installer and never surface "Untrusted update download host."
+    {
+      const usig = require("../electron/update-signature.cjs");
+      const { Readable } = require("node:stream");
+      const { KAONA_UPDATER_CHECK_ENDPOINT } = require("../electron/updater.cjs");
+      assert.equal(KAONA_UPDATER_CHECK_ENDPOINT, "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check");
+      const filesBase = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/";
+      const winFile = "KaonaWheel_9.0.0_windows-x86_64.exe";
+      const macFile = "KaonaWheel_9.0.0_darwin-aarch64.zip";
+      const winSha = "b".repeat(64);
+      const macSha = "c".repeat(64);
+      const store = "https://get.microsoft.com/installer/download/9XXXX?referrer=appbadge&mode=direct";
+      const mixed = {
+        latestVersion: "9.0.0",
+        files: [{ platform: "windows", url: store, sha256: null }],
+        catalogFiles: { windows: store, macos: store },
+        platformsList: [{ id: "windows", url: store }],
+        platforms: {
+          "windows-x86_64": { file: winFile, signature: `sha256:${winSha}`, sha256: winSha, version: "9.0.0" },
+          "darwin-aarch64": { file: macFile, signature: `sha256:${macSha}`, sha256: macSha, version: "9.0.0" },
+        },
+      };
+      const run = async (platform: string, arch: string, payload: any) => {
+        const reqs: string[] = [];
+        const httpsModule = {
+          get(url: string, _o: unknown, cb: (res: any) => void) {
+            reqs.push(url);
+            const req: any = { on: () => req, destroy: () => {} };
+            setImmediate(() => {
+              const res: any = Readable.from([Buffer.from(JSON.stringify(payload))]);
+              res.statusCode = 200;
+              res.headers = {};
+              cb(res);
+            });
+            return req;
+          },
+        };
+        const desc = (k: string) => Object.getOwnPropertyDescriptor(process, k)!;
+        const [dp, da] = [desc("platform"), desc("arch")];
+        Object.defineProperty(process, "platform", { value: platform });
+        Object.defineProperty(process, "arch", { value: arch });
+        try {
+          const u = createUpdaterService({
+            app: { isPackaged: false }, shell: { openPath: async () => "" }, ROOT_DIR: root, APP_BOOT_VERSION: "2.5.9",
+            APP_STARTED_AT: "x", getDataDir: () => root, getLiveState: () => ({}), getProcessElevatedSnapshot: () => false,
+            getHookProc: () => null, getDaemonReady: () => true, getIsQuitting: () => true,
+            isTrustedUpdateApiHost: (x: URL) => x.protocol === "https:" && ["kaona-api.lucasmoreau.fr", "os.lucasmoreau.fr"].includes(x.hostname),
+            isTrustedUpdateHost: (x: URL) => usig.isTrustedUpdateDownloadUrl(x),
+            resolveUpdateAssetUrl: (x: string) => x, formatReleaseChangelog: () => "", readLatestAvailableVersion: () => "2.5.9",
+            compareSemver: (a: string, b: string) => { const pa = a.split(".").map(Number), pb = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1; return 0; },
+            broadcast: () => {}, msgLocale: (fr: string) => fr, httpsModule, storeManaged: false,
+          });
+          const rel = await u.fetchRemoteReleaseInfo();
+          return { rel, reqs, dl: await u.downloadAndInstallUpdate() };
+        } finally {
+          Object.defineProperty(process, "platform", dp);
+          Object.defineProperty(process, "arch", da);
+        }
+      };
+      const w = await run("win32", "x64", mixed);
+      assert.ok(w.reqs[0].startsWith("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check?"), "Endpoint direct interrogé en premier");
+      assert.equal(w.rel.downloadUrl, filesBase + winFile);
+      assert.equal(w.rel.sha256, winSha);
+      assert.ok(!/Untrusted|non autoris/i.test(String(w.dl.error || "")), `Hôte accepté : ${w.dl.error}`);
+      const m = await run("darwin", "arm64", mixed);
+      assert.equal(m.rel.downloadUrl, filesBase + macFile);
+      assert.equal(m.rel.sha256, macSha);
+      assert.ok(!/Untrusted|non autoris/i.test(String(m.dl.error || "")), `Hôte accepté : ${m.dl.error}`);
+      // Store link only: never kept as a download URL.
+      const onlyStore = await run("win32", "x64", { latestVersion: "9.0.0", catalogFiles: { windows: store }, files: [{ platform: "windows", url: store }] });
+      assert.equal(onlyStore.rel.downloadUrl, "");
+      assert.ok(!onlyStore.reqs.some((r: string) => r.includes("get.microsoft.com")));
+      // Direct endpoint shape (top-level url + signature "sha256:…").
+      const top = await run("win32", "x64", { latestVersion: "9.0.0", url: filesBase + winFile, signature: `sha256:${winSha}` });
+      assert.equal(top.rel.downloadUrl, filesBase + winFile);
+      assert.equal(top.rel.sha256, winSha);
+      logPass("Mises à jour : réponse mixte (lien Store + kaona-api) → installeur direct Windows/macOS, jamais « Untrusted update download host »");
+    }
   }
 
   // 4g. Clipboard manager (electron/clipboard-manager.cjs)
