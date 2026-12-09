@@ -7,7 +7,27 @@ const updateSignature = require("./update-signature.cjs");
 const { verifyMacUpdateArchive } = require("./mac-update-verify.cjs");
 
 const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
-const KAONA_UPDATER_CHECK_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/updates/check";
+// Direct manifest of kaona-api: the only source of installer URLs + SHA-256. The os.lucasmoreau.fr
+// catalog (updates/check) lists the Microsoft Store link for Windows and is deliberately not used.
+const KAONA_UPDATER_CHECK_ENDPOINT = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check";
+const KAONA_UPDATE_FILES_BASE = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/";
+
+/** Keys of `platforms` (kaona-api manifest) that fit this OS/arch, best first. */
+function wheelPlatformKeys(platform, arch, available) {
+  const a = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : String(arch);
+  if (platform === "win32") return [`windows-${a}`, "windows-x86_64"];
+  if (platform === "darwin") return [`darwin-${a}`];
+  const linux = Object.keys(available || {}).filter((k) => k.startsWith(`linux-${a}`));
+  return linux.sort((x, y) => Number(y.endsWith("-deb")) - Number(x.endsWith("-deb")));
+}
+
+function sha256Of(...values) {
+  for (const v of values) {
+    const m = /^(?:sha256:)?([a-f0-9]{64})$/i.exec(String(v || "").trim());
+    if (m) return m[1].toLowerCase();
+  }
+  return "";
+}
 
 /**
  * True when Kaona Wheel runs from its Microsoft Store (MSIX) package.
@@ -138,7 +158,7 @@ function createUpdaterService({
     const data =
       (await httpsJsonGet(
         `${KAONA_UPDATER_CHECK_ENDPOINT}?current=${encodeURIComponent(APP_BOOT_VERSION)}&os=${platKey}&arch=${process.arch}`,
-        1600
+        2800
       )) ||
       (await httpsJsonGet(
         `${KAONA_RELEASES_ENDPOINT}?app=kaona-wheel&platform=${platKey}&arch=${process.arch}`,
@@ -172,27 +192,59 @@ function createUpdaterService({
     const platFromFiles = matchPlatItem(entry.files);
     const platEntry = platFromList || platFromFiles || null;
 
-    const ver = String(
-      (platEntry && platEntry.version) || entry.latestVersion || entry.version || ""
-    ).trim();
+    // Installer candidates, best first. Only one whose URL passes isTrustedUpdateHost
+    // (kaona-api .../wheel/files/) is kept, so a catalog entry pointing at the Microsoft
+    // Store (get.microsoft.com) can never become the direct-download URL.
+    const candidates = [];
+    const platforms = entry.platforms && typeof entry.platforms === "object" ? entry.platforms : null;
+    if (platforms) {
+      for (const key of wheelPlatformKeys(process.platform, process.arch, platforms)) {
+        const p = platforms[key];
+        if (!p || typeof p !== "object") continue;
+        const file = typeof p.file === "string" && /^[A-Za-z0-9._-]+$/.test(p.file) ? p.file : "";
+        candidates.push({
+          url: p.url || p.downloadUrl || (file ? KAONA_UPDATE_FILES_BASE + file : ""),
+          sha256: sha256Of(p.sha256, p.signature),
+          size: Number(p.size) || 0,
+          version: p.version,
+        });
+      }
+    }
+    if (entry.url) candidates.push({ url: entry.url, sha256: sha256Of(entry.sha256, entry.signature), size: Number(entry.size) || 0 });
     const downloads = entry.downloads || entry.assets || {};
-    const rawDlUrl = String(
+    const legacyUrl =
       (platEntry && (platEntry.url || platEntry.downloadUrl)) ||
-        entry.downloadUrl ||
-        downloads[process.platform] ||
-        downloads[platKey] ||
-        (process.platform === "win32"
-          ? entry.windowsUrl
-          : process.platform === "darwin"
-            ? entry.macosUrl
-            : entry.linuxUrl) ||
-        ""
+      entry.downloadUrl ||
+      downloads[process.platform] ||
+      downloads[platKey] ||
+      (process.platform === "win32" ? entry.windowsUrl : process.platform === "darwin" ? entry.macosUrl : entry.linuxUrl);
+    candidates.push({
+      url: legacyUrl,
+      sha256: sha256Of(platEntry && platEntry.sha256, entry.sha256),
+      size: Number((platEntry && platEntry.size) || entry.size || 0) || 0,
+    });
+    const isTrustedUrl = (u) => {
+      try {
+        return isTrustedUpdateHost(new URL(u));
+      } catch {
+        return false;
+      }
+    };
+    let chosen = null;
+    for (const c of candidates) {
+      const u = resolveUpdateAssetUrl(String(c.url || "").trim());
+      if (u && isTrustedUrl(u)) {
+        chosen = { ...c, url: u };
+        break;
+      }
+    }
+    const platForVer = chosen && chosen.version ? chosen : null;
+    const ver = String(
+      (platForVer && platForVer.version) || (platEntry && platEntry.version) || entry.latestVersion || entry.version || ""
     ).trim();
-    const dlUrl = resolveUpdateAssetUrl(rawDlUrl);
-    const sha256 = String((platEntry && platEntry.sha256) || entry.sha256 || "")
-      .trim()
-      .toLowerCase();
-    const size = Number((platEntry && platEntry.size) || entry.size || 0) || 0;
+    const dlUrl = chosen ? chosen.url : "";
+    const sha256 = chosen ? chosen.sha256 : "";
+    const size = chosen ? chosen.size : 0;
     const notes = formatReleaseChangelog(entry);
 
     if (ver) {
@@ -619,6 +671,7 @@ function createUpdaterService({
 module.exports = {
   KAONA_RELEASES_ENDPOINT,
   KAONA_UPDATER_CHECK_ENDPOINT,
+  wheelPlatformKeys,
   createUpdaterService,
   isWindowsStoreBuild,
   AUTO_UPDATE_CHECK_DELAY_MS,
