@@ -6,6 +6,7 @@
   "type": "module",
   "description": "Kaona Wheel",
   "author": "Lucas Moreau <contact@lucasmoreau.fr>",
+  "license": "FSL-1.1-ALv2",
   "main": "electron/main.cjs",
   "scripts": {
     "native:build": "node scripts/build-native.mjs",
