@@ -1,46 +1,101 @@
-# Kaona Wheel
+<p align="center">
+  <img src="public/app-icon.png" alt="Kaona Wheel" width="112" height="112">
+</p>
 
-**Kaona Wheel** (`v2.5.3`) est le menu radial ultra-rapide, gestionnaire de gestes **Logitech MX Master 3 / 3S**, **Studio de Macros**, **Drop Shelf** et hub de mini-outils productivité de la suite **Kaona** sur **Windows**, **macOS** et **Ubuntu / Linux**.
+<h1 align="center">Kaona Wheel</h1>
 
-## Fonctionnalités clés
+<p align="center">
+  Un menu circulaire qui s'ouvre sous votre curseur : vos applis, vos réglages et vos macros à un geste.
+</p>
 
-- **3 modes d’interaction instantanés (`0 ms`, sans voler le focus clavier)** :
-  - **Hold, Point, Release** : centré sous le curseur `(x, y)` (multi-écrans & DPI-aware PerMonitorV2, recalage intelligent aux bords).
-  - **Flick Éclair (`< 110 ms`, `> 38 px`)** : exécution immédiate en mémoire musculaire sans latence visuelle.
-  - **Tap-to-Lock (`< 180 ms`)** : verrouille la roue ouverte (clic, pavé `1`–`9`, flèches, `Tab` / molette verticale, `Échap`).
-- **Multi-anneaux concentriques & Push-Past** :
-  - **Anneau 1 (interne)** contextuel + **Anneau 2 (externe)** global (4 à 12 tranches configurables).
-  - **Push-Past** : sous-éventail d’actions (`sub_fan`) ou **Radial Arc Slider** temps réel (`arc_slider` : Volume CoreAudio, Luminosité, Scrub Média) pilotable au glisser ou via la **molette horizontale du pouce MX Master 3 (`WM_MOUSEHWHEEL`)**.
-- **Hub Central Vivant** : Now Playing Windows SMTC en direct (titre, artiste, Play/Pause/Précédent/Suivant), profil d’application détecté et aperçu de l’action survolée.
-- **Studio de Macros (Record & Replay)** : capture bas niveau (`KeyDown`/`KeyUp`, clics souris, molettes, délais réels), timeline drag & drop, normalisation Turbo `15 ms`, snippets dynamiques (`{clipboard}`, `{date}`, `{time}`, `{enter}`) et modes `1×`, `N×`, `Tant que maintenu` ou `Boucle Toggle` (coupe-circuit matériel `Échap` / `Pause`).
-- **Mini-Outils Productivité & Pont Kaona** : Presse-papiers intelligent (60 entrées texte + images, épinglage, collage direct), Window Snapper Win32 DWM, Pipette couleur écran (`HEX` / `RGB` / `OKLCH`), Scratchpad, Pomodoro, Calculatrice express et raccourcis directs vers **Kaona Capture**, **Kaona Speech**, **Kaona PDF**, **Kaona Music**, **Kaona Video** et **Kaona Darkroom**.
+<p align="center">
+  <img alt="Windows | macOS | Ubuntu" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Ubuntu-2b2b2b?style=flat-square">
+  <img alt="Electron 45" src="https://img.shields.io/badge/electron-45-2b2b2b?style=flat-square">
+  <img alt="React + TypeScript" src="https://img.shields.io/badge/react-typescript-2b2b2b?style=flat-square">
+  <a href="LICENSE.md"><img alt="Licence FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-2b2b2b?style=flat-square"></a>
+</p>
 
-## Commandes
+<p align="center">
+  <a href="https://kaona.lucasmoreau.fr/kaona-wheel"><b>Télécharger</b></a> ·
+  <a href="#compiler-depuis-le-code">Compiler</a> ·
+  <a href="#english">English</a>
+</p>
+
+![La roue ouverte au-dessus du Studio](docs/screenshots/roue-ouverte.webp)
+
+| Roue et gestes | Macros |
+| --- | --- |
+| ![Réglage des tranches de la roue et catalogue d'actions](docs/screenshots/roue-et-gestes.webp) | ![Studio de macros avec sa séquence d'étapes](docs/screenshots/macros.webp) |
+| **Profils par logiciel** | **Mini-outils** |
+| ![Profils qui changent la roue selon l'appli au premier plan](docs/screenshots/profils.webp) | ![Presse-papiers, pipette et accès aux autres applis Kaona](docs/screenshots/mini-outils.webp) |
+
+<sub>Captures prises avec des données de démonstration.</sub>
+
+---
+
+## Ce qu'elle fait
+
+- **S'ouvre sous le curseur** : maintenez un raccourci ou un bouton de souris, visez, relâchez. Un geste rapide suffit une fois la roue apprise.
+- **Deux anneaux** : jusqu'à 12 tranches par anneau, des sous-menus en éventail et des curseurs en arc (volume, luminosité, lecture).
+- **Une roue par logiciel** : la roue change selon l'appli au premier plan, avec des préréglages en un clic.
+- **Macros** : enregistrez clavier et souris, réordonnez les étapes, rejouez une fois, en boucle ou tant que la touche est tenue.
+- **Gestes de souris** : boutons latéraux et molette du pouce des souris Logitech MX Master 3 et 3S.
+- **Mini-outils** : presse-papiers avec historique, pipette de couleur, ancrage des fenêtres, notes, minuteur, calculatrice.
+- **Six apparences** et plusieurs thèmes, en 15 langues.
+- **Sur votre machine** : ni compte ni réseau nécessaires ; la synchronisation Kaona ID est facultative.
+
+![Réglages : langue, apparences de la roue et thèmes](docs/screenshots/apparence.webp)
+
+## Installer
+
+Téléchargez la dernière version sur **[kaona.lucasmoreau.fr/kaona-wheel](https://kaona.lucasmoreau.fr/kaona-wheel)** (Windows, macOS, Ubuntu).
+
+## Compiler depuis le code
 
 ```bash
-# Développement en direct (Vite + démon C# natif + Electron)
+git clone https://github.com/kaonaya-studio/kaona-wheel.git
+cd kaona-wheel
+npm ci
 npm run dev
-
-# Suite de vérification complète (géométrie radiale, profils, démon Win32 SMTC, TypeScript)
-npm run check
-
-# Build de production
-npm run build
-
-# Installeur Windows NSIS + app.asar (release/Kaona Wheel_2.5.3_x64-setup.exe)
-npm run dist:win
-
-# Bundle macOS .app + .zip (release/mac/Kaona-Wheel-2.5.3-macOS.zip)
-npm run dist:mac
-
-# Paquet Debian / Ubuntu .deb (release/linux/kaona-wheel_2.5.3_amd64.deb)
-npm run dist:deb
 ```
+
+Il faut Node.js 22 ou plus. Le petit programme natif qui capte le raccourci se prépare tout seul : avec le
+compilateur C# fourni par Windows, avec `swiftc` (Xcode) sur macOS, en Python sur Ubuntu.
+
+| Commande | Rôle |
+| --- | --- |
+| `npm run dev` | Lance l'appli en développement |
+| `npm run check` | Tests (géométrie de la roue, profils, macros, programme natif) |
+| `npm run build` | Construit l'appli |
+| `npm run dist:win` | Installateur Windows |
+| `npm run dist:mac` | Appli macOS (`.app` dans un `.zip`) |
+| `npm run dist:deb` | Paquet Ubuntu (`.deb`) |
 
 ## Licence
 
-Kaona Wheel est publié sous la **Functional Source License 1.1, avec Apache 2.0 comme licence future** (`FSL-1.1-ALv2`, voir [LICENSE.md](LICENSE.md)). Vous pouvez lire, compiler, modifier et utiliser le code, chez vous comme au travail. Vous ne pouvez pas vous en servir pour un produit ou un service concurrent. Deux ans après sa publication, chaque version passe sous Apache 2.0.
+[Functional Source License 1.1, Apache 2.0 Future License](LICENSE.md) (`FSL-1.1-ALv2`). Vous pouvez lire,
+compiler, modifier et utiliser le code, chez vous comme au travail, mais pas pour en faire un produit
+concurrent. Deux ans après sa sortie, chaque version passe sous Apache 2.0.
 
-Kaona Wheel is licensed under the Functional Source License 1.1, Apache 2.0 Future License (`FSL-1.1-ALv2`). See [LICENSE.md](LICENSE.md).
+Le nom et le logo « Kaona » ne sont pas couverts par cette licence. Failles de sécurité :
+[SECURITY.md](SECURITY.md).
 
-Le nom et le logo « Kaona » ne sont pas couverts par cette licence. / The Kaona name and logo are not licensed.
+---
+
+## English
+
+**Kaona Wheel** is a radial menu that opens under your pointer: hold a shortcut or a mouse button, aim, release.
+
+- Two rings of up to 12 slices, fan-out sub-menus and arc sliders (volume, brightness, playback).
+- A different wheel for each app, with one-click presets.
+- A macro studio: record keyboard and mouse, reorder the steps, replay once, in a loop or while held.
+- Logitech MX Master 3 / 3S side buttons and thumb wheel.
+- Mini-tools: clipboard history, color picker, window snapping, notes, timer, calculator.
+- Windows, macOS and Ubuntu. Works offline; Kaona ID sync is optional.
+
+Download it from [kaona.lucasmoreau.fr/kaona-wheel](https://kaona.lucasmoreau.fr/kaona-wheel), or build it
+with `npm ci && npm run dev` (Node.js 22+).
+
+Licensed under the [Functional Source License 1.1, Apache 2.0 Future License](LICENSE.md): free to use,
+modify and run, but not to build a competing product. Each release becomes Apache 2.0 two years after it
+ships. The Kaona name and logo are not licensed.
