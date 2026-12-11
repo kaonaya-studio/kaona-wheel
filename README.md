@@ -36,3 +36,11 @@ npm run dist:mac
 # Paquet Debian / Ubuntu .deb (release/linux/kaona-wheel_2.5.3_amd64.deb)
 npm run dist:deb
 ```
+
+## Licence
+
+Kaona Wheel est publié sous la **Functional Source License 1.1, avec Apache 2.0 comme licence future** (`FSL-1.1-ALv2`, voir [LICENSE.md](LICENSE.md)). Vous pouvez lire, compiler, modifier et utiliser le code, chez vous comme au travail. Vous ne pouvez pas vous en servir pour un produit ou un service concurrent. Deux ans après sa publication, chaque version passe sous Apache 2.0.
+
+Kaona Wheel is licensed under the Functional Source License 1.1, Apache 2.0 Future License (`FSL-1.1-ALv2`). See [LICENSE.md](LICENSE.md).
+
+Le nom et le logo « Kaona » ne sont pas couverts par cette licence. / The Kaona name and logo are not licensed.
