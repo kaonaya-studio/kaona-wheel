@@ -1,4 +1,4 @@
-// "Sign in with your browser" (Kaona ID, kaona-studio HANDOFFS/39 bis), Wheel side.
+// "Sign in with your browser" (Kaona ID), Wheel side.
 //
 // Device-code flow: Wheel asks kaona-api for a code, opens Kaona ID's approval
 // page in the default browser, then polls until the person approves there. No
@@ -11,7 +11,8 @@
 // tested without Electron and without a server.
 
 const APP_ID = "kaona-wheel";
-const APPROVE_PAGE = "kaona.lucasmoreau.fr/id/approve";
+const { getServices } = require("./services.cjs");
+const APPROVE_PAGE = getServices().idApprovePage;
 // kaona-api's alphabet (src/pairing.js): eight letters and digits that do not look alike.
 const CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-?[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
 const POLL_TOKEN_RE = /^[A-Za-z0-9_-]{16,200}$/;
@@ -20,9 +21,10 @@ const POLL_TOKEN_RE = /^[A-Za-z0-9_-]{16,200}$/;
 const CODE_TTL_MS = 5 * 60 * 1000;
 
 /** The page only exists in English and French. The code stays in the fragment, out of server logs. */
-function approvalUrl(code, locale) {
+function approvalUrl(code, locale, page = APPROVE_PAGE) {
+  if (!page) return "";
   const lang = locale === "fr" ? "?lang=fr" : "";
-  return `https://${APPROVE_PAGE}${lang}#code=${code}`;
+  return `https://${page}${lang}#code=${code}`;
 }
 
 /**
@@ -144,6 +146,8 @@ function createBrowserSignIn({
     const attempt = { code: null, pollToken: null, url: null, browserOpened: null, timer: null };
     current = attempt;
     onChange();
+    // No approval page configured: no code is requested at all.
+    if (!APPROVE_PAGE) return fail("unavailable");
 
     let res;
     try {

@@ -1108,9 +1108,6 @@ async function executeAiAgentCommand(action, helpers) {
       sendToDaemon({ cmd: "send_chord", keys: ["Ctrl", "`"], delayBeforeMs: 25 });
       return { ok: true };
 
-    case "agy_dictate_architect":
-      return await executeWheelAction({ type: "kaona_speech", mode: "prompt_architect" });
-
     case "agy_slash_plan":
     case "agy_slash_boost":
     case "agy_slash_goal":
@@ -1244,9 +1241,6 @@ async function executeAiAgentCommand(action, helpers) {
         sendToDaemon({ cmd: "type_text", text: "claude --worktree ", delayBeforeMs: 25 });
       }
       return { ok: true };
-
-    case "claude_dictate_architect":
-      return await executeWheelAction({ type: "kaona_speech", mode: "prompt_architect" });
 
     default:
       void rgbToOklch;

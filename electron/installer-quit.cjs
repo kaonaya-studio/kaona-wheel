@@ -1,4 +1,4 @@
-// Clean stop asked by the Windows installer / uninstaller (HANDOFFS/25 §3.3).
+// Clean stop asked by the Windows installer / uninstaller.
 // The setup never kills a process: it drops a "quit-request" file in the data
 // folder, the running app sees it and quits by itself (pending writes flushed,
 // wheel-hook stopped), then the setup waits until the executables are free.
@@ -20,12 +20,19 @@ function watchInstallerQuitRequest({ dataDir, onQuit, platform = process.platfor
   } catch {}
   let fired = false;
   try {
-    return fs.watch(dataDir, (_eventType, filename) => {
+    const watcher = fs.watch(dataDir, (_eventType, filename) => {
       if (fired || String(filename || "") !== QUIT_REQUEST_FILE) return;
       if (!fs.existsSync(requestPath)) return;
       fired = true;
       onQuit();
     });
+    // An unreadable folder must never surface as an error dialog.
+    watcher.on("error", () => {
+      try {
+        watcher.close();
+      } catch {}
+    });
+    return watcher;
   } catch {
     return null;
   }

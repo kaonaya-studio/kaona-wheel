@@ -28,3 +28,8 @@ data/
 native/*.dll
 native/__pycache__/
 *.tsbuildinfo
+
+# Addresses of the services this build talks to (see .env.example)
+!.env.example
+.env.local
+electron/services.local.json

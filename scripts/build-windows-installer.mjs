@@ -328,13 +328,13 @@ VIAddVersionKey /LANG=0 "ProductVersion" "${pkg.version}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-; kaona-os HANDOFFS/19 R2 (same rule as Kaona Flow, approved by Lucas 26/11): on a first
+; On a first
 ; install "Run Kaona Wheel" is unchecked (the app starts global mouse/keyboard hooks and
 ; several processes); it stays checked for an update, which closes Kaona Wheel first.
 ; In silent mode (/S) this page does not exist: nothing is launched.
 Var IsUpdate
 
-; Clean stop, no process is ever killed (HANDOFFS/25 §3.3).
+; Clean stop, no process is ever killed.
 ; 1. Ask a running Kaona Wheel to quit by itself: it watches for this request file.
 ; 2. Wait until its executables are no longer in use (an .exe that runs cannot be opened for writing).
 ; 3. Still in use after 10 s (older version, or busy): ask the user to quit it; in silent mode, give up.

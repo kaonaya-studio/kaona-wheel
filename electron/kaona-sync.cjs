@@ -7,15 +7,15 @@ const configGuard = require("./config-guard.cjs");
 const localSecrets = require("./local-secrets.cjs");
 const { createBrowserSignIn } = require("./kaona-browser-signin.cjs");
 
-const PRODUCTION_API_BASE = "https://kaona-api.lucasmoreau.fr";
+const { getServices } = require("./services.cjs");
 
 /**
- * KAONA_API_URL may point the app at another server (development, tests), but
- * only over HTTPS, or plain HTTP on this machine. Any other value disables
- * Cloud Sync instead of silently falling back to the production server.
+ * The server comes from the services configuration. KAONA_API_URL may point the app at
+ * another one (development, tests), but only over HTTPS, or plain HTTP on this machine.
+ * Any other value, or no configured server at all, disables Cloud Sync.
  */
-function resolveApiBase(envValue) {
-  if (envValue === undefined || envValue === null || envValue === "") return PRODUCTION_API_BASE;
+function resolveApiBase(envValue, configured = getServices().apiBase) {
+  if (envValue === undefined || envValue === null || envValue === "") return configured || null;
   try {
     const u = new URL(String(envValue));
     const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
@@ -29,8 +29,7 @@ function resolveApiBase(envValue) {
 const DEFAULT_API_BASE = resolveApiBase(process.env.KAONA_API_URL);
 // Kaona Wheel only ever uses its own Kaona ID session (userData/kaona-session.json,
 // signed in from Wheel). It never reads the session files or databases of the
-// other Kaona apps: that looked like credential theft (kaona-wheel a-lire/
-// inventaire-hook-defender.md) and let one app reuse another app's token.
+// other Kaona apps, so one app never reuses another app's token.
 const FORBIDDEN_KEY_RE = /key|token|secret|password|passwd|session|salt|cookie/i;
 const VALID_KEY_RE = /^[a-z][a-zA-Z0-9:_.-]{0,63}$/;
 const MAX_ENTRY_BYTES = 15200; // Strictly under kaona-api's 16384-byte per-key limit
@@ -352,9 +351,9 @@ function dropFutureEntries(values, now) {
   return out;
 }
 
-// No automatic network request in the first minutes after launch (startup, config push,
-// periodic sync). Only what the user triggers (button, sign-in) goes out at once.
-const AUTO_NETWORK_DELAY_MS = 5 * 60 * 1000;
+// Automatic requests (startup, config push, periodic sync) wait for the app to finish opening
+// (ACCOUNT_SYNC_AFTER_MS). What the user triggers (button, sign-in) goes out at once.
+const { afterStartup, ACCOUNT_SYNC_AFTER_MS } = require("./after-startup.cjs");
 
 /** kaona-api sends `expiresAt` in milliseconds; older session files may hold a date string. */
 function expiryMs(value) {
@@ -377,10 +376,10 @@ function createKaonaCloudSync({
   safeStorage,
   openExternal,
   signInTimers,
-  autoNetworkDelayMs = AUTO_NETWORK_DELAY_MS,
+  startupSettleMs = ACCOUNT_SYNC_AFTER_MS,
   now = Date.now,
 }) {
-  const autoNetworkAllowedAt = now() + autoNetworkDelayMs;
+  const autoNetworkAllowedAt = now() + startupSettleMs;
   let deferredAutoTimer = null;
   const userDataDir = app.getPath("userData");
   const sessionFile = path.join(userDataDir, "kaona-session.json");
@@ -505,7 +504,7 @@ function createKaonaCloudSync({
 
   /**
    * Asks the role once per session. Like the automatic sync, never by itself
-   * during the quiet first minutes after launch; a user action (sign-in, sync
+   * before the app has finished opening; a user action (sign-in, sync
    * button, opening the Studio settings) asks at once.
    */
   function refreshAccountRoleOnce() {
@@ -772,13 +771,13 @@ function createKaonaCloudSync({
     // automatic sync is switched off; "auto", "startup" and "periodic" do not.
     const userInitiated = reason === "manual" || reason === "signin";
     if (!userInitiated && now() < autoNetworkAllowedAt) {
-      // Too early for an automatic request: try again once the quiet period is over.
+      // Too early for an automatic request: try again once the app has finished opening.
       if (!deferredAutoTimer) {
-        deferredAutoTimer = setTimeout(() => {
+        afterStartup(() => {
           deferredAutoTimer = null;
           syncNow(reason).catch(() => {});
         }, Math.max(0, autoNetworkAllowedAt - now()) + 50);
-        if (deferredAutoTimer.unref) deferredAutoTimer.unref();
+        deferredAutoTimer = true;
       }
       return { ok: true, skipped: true, deferred: true, state: getState() };
     }
@@ -1016,13 +1015,12 @@ function createKaonaCloudSync({
   async function init() {
     await loadLocalFiles();
     emitState();
-    // Role of an already open session: after the quiet period, like the automatic sync.
+    // Role of an already open session: once the app has finished opening, like the automatic sync.
     if (session && session.token) {
       if (now() >= autoNetworkAllowedAt) {
         refreshAccountRoleOnce();
       } else {
-        const roleTimer = setTimeout(refreshAccountRoleOnce, Math.max(0, autoNetworkAllowedAt - now()) + 50);
-        if (roleTimer && roleTimer.unref) roleTimer.unref();
+        afterStartup(refreshAccountRoleOnce, Math.max(0, autoNetworkAllowedAt - now()) + 50);
       }
     }
 
@@ -1093,7 +1091,7 @@ module.exports = {
   MAX_RESPONSE_BYTES,
   readResponseTextCapped,
   createKaonaCloudSync,
-  AUTO_NETWORK_DELAY_MS,
+  ACCOUNT_SYNC_AFTER_MS,
   resolveApiBase,
   findWithheldKeys,
   dropFutureEntries,

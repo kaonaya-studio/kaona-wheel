@@ -326,6 +326,8 @@ const SETTING_READERS = {
   dropToWheelEnabled: bool,
   magicSelectionRingAuto: bool,
   livingCover: bool,
+  livingCoverReset: bool,
+  accentColor: (v) => (typeof v === "string" && (v === "" || /^#[0-9a-f]{6}$/i.test(v)) ? v : undefined),
   soundHaptics: bool,
   soundVolume: numIn(0, 1),
   startMinimized: bool,
@@ -382,7 +384,7 @@ function sanitizeTrigger(v) {
   if (!isObj(v)) return undefined;
   const out = {};
   if (typeof v.enabled === "boolean") out.enabled = v.enabled;
-  out.kind = v.kind === "mouse" ? "mouse" : "key";
+  out.kind = v.kind === "mouse" || v.kind === "mods" ? v.kind : "key";
   out.mouseButton = ["Mouse4", "Mouse5", "MiddleClick"].includes(v.mouseButton) ? v.mouseButton : "Mouse5";
   out.key = str(v.key, 40) || str(v.charName, 40) || "";
   if (num(v.vk) !== undefined) out.vk = v.vk;

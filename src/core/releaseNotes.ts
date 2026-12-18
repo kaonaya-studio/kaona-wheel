@@ -1,5 +1,5 @@
 /**
- * HANDOFFS/24 §2.3: release notes shown as 3–4 short bullets at most, never a dense block.
+ * Release notes shown as 3–4 short bullets at most, never a dense block.
  * Accepts what the updater returns: a sentence joined by " ; ", lines starting with "•" / "-",
  * or several "vX.Y.Z — title" blocks (only the first version is kept).
  */

@@ -60,15 +60,18 @@ function overlayWindowOptions(bounds, preloadPath) {
   };
 }
 
-/** Same colour as --k-bg of the default theme (src/index.css), so no flash at load. */
-const STUDIO_BACKGROUND = "#070d0e";
+/** Same colour as the Studio's --k-bg in the default theme (src/index.css), so no flash at load. */
+const STUDIO_BACKGROUND = "#101117";
 
 /**
  * Studio (settings) window. One set of window buttons only, on every platform
  * (macOS included): frameless, no titleBarStyle, so macOS draws no traffic
  * lights at top left; the page draws minimize/maximize/close at top right.
  */
-function studioWindowOptions({ iconPath, preloadPath }) {
+function studioWindowOptions({ iconPath, preloadPath, platform = process.platform }) {
+  // Windows 10 draws no rounded corner on a frameless window: the Studio is transparent there
+  // and the page draws the rounded shape (and its own resize handles, see window-ipc.cjs).
+  const roundedByPage = platform === "win32";
   return {
     width: 1300,
     height: 840,
@@ -77,7 +80,9 @@ function studioWindowOptions({ iconPath, preloadPath }) {
     frame: false,
     minimizable: true,
     maximizable: true,
-    backgroundColor: STUDIO_BACKGROUND,
+    ...(roundedByPage
+      ? { transparent: true, backgroundColor: "#00000000", hasShadow: false }
+      : { backgroundColor: STUDIO_BACKGROUND }),
     icon: iconPath,
     show: true,
     webPreferences: secureWebPreferences(preloadPath),

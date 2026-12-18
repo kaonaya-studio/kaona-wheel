@@ -1,4 +1,4 @@
-// HANDOFFS/19 rule R3 and HANDOFFS/25: on a first run, no global hook before
+// On a first run, no global hook before
 // the user does something. Until then the keyboard triggers go through
 // Electron's globalShortcut (fallback-shortcuts.cjs: Alt+Space and F14 by
 // default), and the native daemon starts on the first press, or as soon as the
@@ -8,11 +8,28 @@
 // Wayland, so the daemon is still started at once there.
 
 const { toAccelerator } = require("./fallback-shortcuts.cjs");
+const { DEFAULT_CONFIG, DEFAULT_SECONDARY_TRIGGER } = require("./default-config.cjs");
 
 const DEFERRABLE_PLATFORMS = new Set(["win32", "darwin"]);
 
 function isKeyboardOnly(trigger) {
   return Boolean(trigger && trigger.kind === "key" && toAccelerator(trigger));
+}
+
+// A mouse-button trigger needs the daemon, while the default Alt+Space does not; until the
+// welcome screen is done Electron's Alt+Space stands in, so the first run still starts without a hook.
+function isUntouchedDefault(trigger, defaults) {
+  return Boolean(
+    trigger &&
+      defaults &&
+      trigger.kind === defaults.kind &&
+      (trigger.mouseButton || "") === (defaults.mouseButton || "") &&
+      (trigger.key || "") === (defaults.key || "") &&
+      !!trigger.ctrl === !!defaults.ctrl &&
+      !!trigger.alt === !!defaults.alt &&
+      !!trigger.shift === !!defaults.shift &&
+      !!trigger.win === !!defaults.win
+  );
 }
 
 /**
@@ -23,9 +40,9 @@ function isKeyboardOnly(trigger) {
 function needsNativeHook(settings) {
   if (!settings || typeof settings !== "object") return true;
   if (settings.onboardingCompleted !== false) return true;
-  if (!isKeyboardOnly(settings.trigger)) return true;
+  if (!isKeyboardOnly(settings.trigger) && !isUntouchedDefault(settings.trigger, DEFAULT_CONFIG.settings.trigger)) return true;
   const sec = settings.secondaryTrigger;
-  if (sec && sec.enabled && !isKeyboardOnly(sec)) return true;
+  if (sec && sec.enabled && !isKeyboardOnly(sec) && !isUntouchedDefault(sec, DEFAULT_SECONDARY_TRIGGER)) return true;
   if (settings.thumbChordsEnabled) return true;
   return false;
 }

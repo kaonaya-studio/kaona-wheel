@@ -314,10 +314,10 @@ export function renderStyledWheelRing(opts: {
             )}
 
             <foreignObject
-              x={iconPos.x - 42 * sizeScale}
-              y={iconPos.y - 24 * sizeScale}
-              width={84 * sizeScale}
-              height={48 * sizeScale}
+              x={iconPos.x - 50 * sizeScale}
+              y={iconPos.y - 30 * sizeScale}
+              width={100 * sizeScale}
+              height={60 * sizeScale}
               className="pointer-events-none"
             >
               <div className="w-full h-full flex flex-col items-center justify-center text-center">
@@ -343,8 +343,9 @@ export function renderStyledWheelRing(opts: {
                 )}
                 {!hideLabels && (
                   <span
+                    dir="auto"
                     style={{ fontSize: `${Math.max(8, (isOuterRing ? 9.5 : 10.5) * sizeScale)}px` }}
-                    className={`mt-1 leading-tight font-medium max-w-[76px] truncate ${
+                    className={`mt-0.5 w-full px-0.5 text-center leading-[1.1] font-medium break-words line-clamp-2 ${
                       isSelected
                         ? "text-[var(--k-fg)]"
                         : isOuterRing

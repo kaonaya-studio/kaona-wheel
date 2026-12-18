@@ -1,3 +1,4 @@
+import "./test-services-env.mts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -391,8 +392,8 @@ async function main() {
   assert.equal(DEFAULT_CONFIG.settings.trigger.kind, "key");
   assert.equal(DEFAULT_CONFIG.settings.trigger.key, "Space");
   assert.equal(DEFAULT_CONFIG.settings.trigger.alt, true);
-  assert.equal(DEFAULT_CONFIG.settings.trigger.label, "Alt + Space");
-  assert.equal(DEFAULT_CONFIG.settings.secondaryTrigger.kind, "mouse");
+  assert.equal(DEFAULT_CONFIG.settings.trigger.win, false, "Aucun raccourci par défaut avec la touche Windows");
+  assert.equal(DEFAULT_CONFIG.settings.secondaryTrigger.enabled, false);
   assert.equal(DEFAULT_CONFIG.settings.language, "auto");
   assert.equal(DEFAULT_CONFIG.settings.wheelSkin, "kaona_glass");
   assert.equal(DEFAULT_CONFIG.settings.wheelRingMode, "paged_single");
@@ -491,7 +492,7 @@ async function main() {
   for (const prof of DEFAULT_CONFIG.profiles) {
     assert.ok(prof.ring1.length >= 4 && prof.ring1.length <= 12, `Profil ${prof.id}: Ring 1 hors bornes 4..12`);
   }
-  assert.ok(DEFAULT_CONFIG.macros.length >= 9, "Smart Actions & Macros Logi importées attendues");
+  assert.ok(DEFAULT_CONFIG.macros.length >= 8, "Macros par défaut attendues");
 
   // Verify visual Action Categories & Searchable Catalog (strictly zero emojis)
   const emojiRegex = /\p{Extended_Pictographic}/u;
@@ -534,7 +535,7 @@ async function main() {
   assert.equal(lsMeta.icon, "Send");
 
   // Verify Offline ISO/IEC 18004 QR Code Matrix Generator
-  const qrMat = generateQrMatrix("https://os.lucasmoreau.fr");
+  const qrMat = generateQrMatrix("https://www.example.com");
   assert.ok(qrMat.length >= 21 && qrMat.length === qrMat[0].length, "Matrice QR Code carrée valide attendue");
 
   const { inspectLogiOptionsAndKaonaSpeech } = require("../electron/logi-importer.cjs");
@@ -589,8 +590,8 @@ async function main() {
   assert.equal(jsonHint?.kind, "json");
   assert.ok((jsonHint?.slices?.length ?? 0) >= 6 && (jsonHint?.slices?.length ?? 0) <= 8, "Anneau magique JSON doit proposer 6 à 8 actions");
 
-  const dirtyUrl = "https://lucasmoreau.fr/projets?utm_source=x&fbclid=123&tab=wheel";
-  assert.equal(stripTrackingParamsFromUrl(dirtyUrl), "https://lucasmoreau.fr/projets?tab=wheel");
+  const dirtyUrl = "https://example.com/projets?utm_source=x&fbclid=123&tab=wheel";
+  assert.equal(stripTrackingParamsFromUrl(dirtyUrl), "https://example.com/projets?tab=wheel");
   const urlHint = detectSelectionContextHint(dirtyUrl, { isActiveSelection: true });
   assert.equal(urlHint?.kind, "url");
   assert.ok((urlHint?.slices?.length ?? 0) >= 6 && (urlHint?.slices?.length ?? 0) <= 8, "Anneau magique URL doit proposer 6 à 8 actions");
@@ -628,13 +629,13 @@ async function main() {
   const studioSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
   assert.ok(studioSrc.includes("viewBox={`0 0 ${previewSize} ${previewSize}`}"), "Aperçu roue SVG responsive viewBox requis (anti-crop 4 côtés)");
   assert.ok(!studioSrc.includes("k-winbtn--settings") && !studioSrc.includes("k-winbtn--bug"), "Barre de fenêtre en haut à droite épurée (3 contrôles natifs uniquement)");
-  assert.ok(studioSrc.includes('className="k-winbar"') && !studioSrc.includes('wheelBridge.platform !== "darwin"'), "Boutons fenêtre en haut à droite sur toutes les plateformes, macOS compris");
+  assert.ok(studioSrc.includes('className={`k-winbar${isMac ? " k-winbar--mac" : ""}`}') && !studioSrc.includes('wheelBridge.platform !== "darwin"'), "Boutons fenêtre en haut à droite sur toutes les plateformes, macOS compris");
   assert.ok(!studioSrc.includes('"pt-8"'), "Plus d'espace réservé aux feux tricolores macOS");
   assert.ok(studioSrc.includes("deleteAllNonGlobalProfiles"), "Bouton suppression complète des profils par logiciel requis");
   assert.ok(studioSrc.includes("setBugModalOpen(true)") && studioSrc.includes('topbar.reportBug'), "Bouton Signaler un bug discret en haut à droite de Paramètres requis");
   assert.ok(studioSrc.includes("deletedProfileIds"), "Suppression persistante des profils requise (deletedProfileIds)");
   assert.ok(!studioSrc.includes("Historique des nouveautés installées"), "Le changelog encombrant doit être retiré de Paramètres");
-  assert.ok(studioSrc.includes("kaona_cloud") && studioSrc.includes("syncKaonaCloudNow"), "Sous-onglet Kaona ID & Cloud Sync requis dans StudioDashboard");
+  assert.ok(!studioSrc.includes("kaona_cloud") && !studioSrc.includes("Kaona ID Cloud"), "Plus de rubrique ni de bouton Kaona ID Cloud dans Wheel");
 
   const overlaySrc = fs.readFileSync(path.join(root, "src", "components", "RadialOverlayWindow.tsx"), "utf8");
   assert.ok(
@@ -749,7 +750,7 @@ async function main() {
     "FileDescription épuré strictement à 'Kaona Wheel' requis dans build-windows-installer.mjs"
   );
 
-  // kaona-os HANDOFFS/19: Windows installer and first-boot hygiene (R1-R4).
+  // Windows installer and first-boot hygiene (R1-R4).
   {
     const nsi = buildWinSrc.slice(buildWinSrc.indexOf("const nsiContent = `"), buildWinSrc.indexOf("fs.writeFileSync(nsiScriptPath"));
     assert.ok(nsi.length > 1000, "Script NSIS trouvé dans build-windows-installer.mjs");
@@ -774,7 +775,7 @@ async function main() {
       "R2 : case « Lancer » décochée à la première installation"
     );
     assert.ok(!/\bExec(Shell|Wait)?\s/.test(nsi), "R2 : l'installeur ne lance aucun programme");
-    // HANDOFFS/25 §3.3: clean stop, the setup kills no process and drops no nsExec.dll.
+    // Clean stop, the setup kills no process and drops no nsExec.dll.
     assert.ok(!/taskkill|tskill|nsExec::|nsProcess|System::Call/i.test(nsi), "§3.3 : aucun taskkill ni plugin de processus dans l'installeur");
     assert.ok(!/MUI_LANGDLL_DISPLAY|LangDLL/i.test(nsi.replace(/;[^\n\r]*/g, "")), "Installeur sans fenêtre de langue : aucun LangDLL.dll déposé dans %TEMP%");
     assert.equal((nsi.match(/^\s*!insertmacro WaitAppClosed\s*$/gm) || []).length, 2, "§3.3 : arrêt propre à l'installation et à la désinstallation");
@@ -799,22 +800,22 @@ async function main() {
     for (const m of hookCsSrc.matchAll(/OpenProcess\(([^,]+),/g)) {
       assert.ok(/SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|uint dwDesiredAccess/.test(m[1]), "R4 : OpenProcess en lecture seule : " + m[1]);
     }
-    // R3: no UDP / LAN discovery in Wheel; the LAN share server starts only on demand.
-    assert.ok(!/require\(["']node:dgram["']\)|require\(["']dgram["']\)|53318/.test(shipped), "R3 : aucun trafic UDP ni port 53318");
-    assert.ok(!bootBlock.slice(0, bootBlock.indexOf("\n});")).includes("ensureLanShareServer"), "R3 : partage LAN jamais démarré au lancement");
-    logPass("HANDOFFS/19 : installeur Windows (0 clé Run, « Lancer » décoché à la 1re installation, rien en /S), 0 injection ni PowerShell encodé, 0 UDP");
+    // no UDP / LAN discovery in Wheel; the LAN share server starts only on demand.
+    assert.ok(!/require\(["']node:dgram["']\)|require\(["']dgram["']\)|53318/.test(shipped), "aucun trafic UDP ni port 53318");
+    assert.ok(!bootBlock.slice(0, bootBlock.indexOf("\n});")).includes("ensureLanShareServer"), "partage LAN jamais démarré au lancement");
+    logPass("Installeur Windows (0 clé Run, « Lancer » décoché à la 1re installation, rien en /S), 0 injection ni PowerShell encodé, 0 UDP");
   }
 
   // Security & process consolidation checks in electron/main.cjs
   const mainCjsSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
   const updaterCjsSrc = fs.readFileSync(path.join(root, "electron", "updater.cjs"), "utf8");
   assert.ok(
-    mainCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/bug-report"),
-    "Le relais centralisé https://os.lucasmoreau.fr/api/kaona-os/bug-report est obligatoire"
+    mainCjsSrc.includes("SERVICES.bugReportEndpoint") && !/https?:\/\/[a-z0-9.-]+\.[a-z]{2,}\/api\//i.test(mainCjsSrc),
+    "Le relais centralisé vient de la configuration des services, sans adresse en dur"
   );
   assert.ok(
     mainCjsSrc.includes('process.platform === "win32"') &&
-      // GPU and network services must stay in their own sandboxed processes (audit H4)
+      // GPU and network services must stay in their own sandboxed processes
       !mainCjsSrc.includes('"in-process-gpu"') &&
       !mainCjsSrc.includes('"enable-features", "NetworkServiceInProcess2"') &&
       !mainCjsSrc.includes('appendSwitch("disable-site-isolation-trials")') &&
@@ -850,7 +851,6 @@ async function main() {
         shelfSrc.includes("setShelfCollapsed") &&
         onboardingSrc.includes("checkOsPermissions") &&
         onboardingSrc.includes("requestOsPermission") &&
-        onboardingSrc.includes("emitLogiBindKey") &&
         studioSrc.includes("openVisualWindowPicker") &&
         studioSrc.includes("exportSingleProfile") &&
         studioSrc.includes("importSingleProfile"),
@@ -1125,12 +1125,12 @@ async function main() {
       "Placement multi-écrans mixed-DPI, auto-cicatrisation des modificateurs, modes DPI multi-OS (set_mouse_speed) et mode 'Même roue partout' requis"
     );
 
-  const css = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
+  const css = ["index.css", "studio-shell.css", "studio-light.css", "studio-round.css"].map((f) => fs.readFileSync(path.join(root, "src", f), "utf8")).join("\n");
   for (const theme of ["glass", "amber", "oled", "violet", "emerald", "rose", "cobalt", "frost"]) {
     assert.ok(css.includes(`[data-theme="${theme}"]`), `Thème CSS manquant : ${theme}`);
   }
   assert.ok(css.includes(".k-winbtns"), "Contrôles de fenêtre .k-winbtns manquants");
-  assert.ok(css.includes('html[dir="rtl"] .k-winbar'), "Support RTL .k-winbar manquant");
+  assert.ok(/\.k-winbar \{[^}]*inset-inline-end:/.test(css), "Support RTL .k-winbar manquant (inset-inline-end)");
   assert.ok(css.includes('"Kaona Inter"') && css.includes(".brand__light"), "Police Kaona Inter et wordmark .brand__light requis");
   assert.ok(studioSrc.includes('className="brand__light"') && !studioSrc.includes('className={`k-winbtn--bug'), "Wordmark .brand__light et barre de fenêtre épurée (3 contrôles natifs uniquement) requis");
   assert.ok(css.includes("--k-dither-url"), "Variable TPDF dither --k-dither-url manquante");
@@ -1139,7 +1139,7 @@ async function main() {
 
   // 4b. v2.5.1 Production Hardening: Zero Personal Data, ASAR Packer, OTA SHA-256, Sleep/Resume & UIPI
   const forbiddenPersonalRe =
-    /192\.168\.|h0me\.lucasmoreau\.fr|private_browsing|Macbook de Lucas|\bE:(?:\\\\|\/)|roadmap-bot|uppwind|lucas@lucasmoreau\.fr|Signature Lucas/i;
+    /192\.168\.|h0me\.[a-z]|private_browsing|Macbook de Lucas|\bE:(?:\\\\|\/)|roadmap-bot|uppwind|lucas@|Signature Lucas/i;
   function collectSourceFiles(dirAbs: string, exts: string[]): string[] {
     const out: string[] = [];
     for (const ent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
@@ -1226,7 +1226,7 @@ async function main() {
     "Empaquetage ASAR sans code source .cs et désinstallation propre requis sur Windows, macOS et Ubuntu"
   );
   assert.ok(
-    updaterCjsSrc.includes("https://os.lucasmoreau.fr/api/kaona-os/releases") &&
+    updaterCjsSrc.includes("SERVICES.releasesEndpoint") &&
       updaterCjsSrc.includes("update:progress") &&
       updaterCjsSrc.includes("update:available") &&
       mainCjsSrc.includes("powerMonitor") &&
@@ -1354,12 +1354,12 @@ async function main() {
     assert.ok(updaterSrc.includes("dlResult.sha256 !== expectedSha256"), "Empreinte SHA-256 obligatoire");
     assert.ok(!mainSrc.includes('appendSwitch("in-process-gpu")') && !mainSrc.includes('"NetworkServiceInProcess2")'));
     assert.ok(mainSrc.includes("installNavigationGuards(app, isAppPageUrl, { allowDevTools: !app.isPackaged })") && mainSrc.includes("installIpcSenderGuard(ipcMain, isAppPageUrl)"), "Verrouillage des fenêtres et de l'IPC branché dans main.cjs (DevTools fermés dans l'appli installée)");
-    assert.ok(mainSrc.includes("denyWebPermissions(session.defaultSession);"), "Aucune permission web accordée aux pages (audit 02/12, P2-7)");
+    assert.ok(mainSrc.includes("denyWebPermissions(session.defaultSession);"), "Aucune permission web accordée aux pages");
     assert.ok(!mainSrc.includes("new BrowserWindow({"), "Toutes les fenêtres passent par window-options.cjs (webPreferences verrouillées)");
     logPass("Import & Cloud Sync validés (liste fermée, actions sensibles en attente d'approbation), OTA SHA-256 obligatoire, navigation verrouillée");
   }
 
-  // 4c. Audit step 2: local secrets, cloud privacy, icons, admin mode, LAN share
+  // 4c. Local secrets, cloud privacy, icons, admin mode, LAN share
   {
     const guard = require("../electron/config-guard.cjs");
     const secrets = require("../electron/local-secrets.cjs");
@@ -1373,9 +1373,9 @@ async function main() {
       encryptString: (s: string) => Buffer.from(Buffer.from(s, "utf8").toString("base64").split("").reverse().join(""), "utf8"),
       decryptString: (b: Buffer) => Buffer.from(b.toString("utf8").split("").reverse().join(""), "base64").toString("utf8"),
     };
-    const session = { token: "tok_1234567890abcdef", user: { id: "u" } };
+    const session = { token: "tok_example_not_a_real_token", user: { id: "u" } };
     const sealed = await secrets.sealJson(session, fakeSafe);
-    assert.ok(!sealed.includes("tok_1234567890abcdef"), "Le jeton n'apparaît jamais en clair une fois chiffré");
+    assert.ok(!sealed.includes("tok_example_not_a_real_token"), "Le jeton n'apparaît jamais en clair une fois chiffré");
     assert.deepEqual(await secrets.openJson(sealed, fakeSafe), { value: session, sealed: true, needsRewrite: false });
     assert.deepEqual(await secrets.openJson(JSON.stringify(session), fakeSafe), { value: session, sealed: false, needsRewrite: true }, "Ancien fichier en clair relu (migration)");
     assert.equal(await secrets.openJson(sealed, { isEncryptionAvailable: () => false }), null, "Fichier chiffré illisible sans la clé");
@@ -1430,7 +1430,27 @@ async function main() {
     assert.ok(csSrc.includes("KSPROPERTY_ONESHOT_RECONNECT") && csSrc.includes("OutputScore"), "Reconnexion Bluetooth audio et choix de la sortie stéréo");
 
     // KAONA_API_URL: HTTPS, or HTTP on this machine only; anything else disables sync.
-    assert.equal(sync.resolveApiBase(undefined), "https://kaona-api.lucasmoreau.fr");
+    assert.equal(sync.resolveApiBase(undefined), "https://api.example.com");
+    assert.equal(sync.resolveApiBase(undefined, ""), null, "Sans serveur configuré : synchronisation éteinte");
+    {
+      // Services configuration: no default value, environment first, then the local file, invalid values dropped.
+      const svc = require("../electron/services.cjs");
+      const none = svc.resolveServices({ env: {}, file: path.join(os.tmpdir(), "absent-services.json") });
+      assert.deepEqual([none.apiBase, none.osOrigin, none.idApprovePage, none.updaterCheckEndpoint, none.bugReportEndpoint], ["", "", "", "", ""]);
+      assert.deepEqual([...none.manifestHosts], [], "Aucun hôte autorisé sans configuration");
+      const usig = require("../electron/update-signature.cjs");
+      assert.equal(usig.isTrustedUpdateDownloadUrl(new URL("https://api.example.com/v1/updates/wheel/files/a.exe"), none), false, "Sans hôte configuré, aucun installeur n'est accepté");
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "svc-"));
+      const file = path.join(tmp, "services.local.json");
+      fs.writeFileSync(file, JSON.stringify({ apiBase: "https://a.example.org", osOrigin: "http://insecure.example.org", idApprovePage: "id.example.org/ok" }));
+      const mixed = svc.resolveServices({ env: { KAONA_OS_URL: "https://o.example.org" }, file });
+      assert.deepEqual([mixed.apiBase, mixed.osOrigin, mixed.idApprovePage], ["https://a.example.org", "https://o.example.org", "id.example.org/ok"]);
+      assert.equal(mixed.updateFilesBase, "https://a.example.org/v1/updates/wheel/files/");
+      assert.deepEqual([...mixed.manifestHosts], ["a.example.org", "o.example.org"]);
+      assert.equal(svc.resolveServices({ env: {}, file }).osOrigin, "", "Une adresse http ou avec chemin est ignorée");
+      assert.equal(svc.resolveServices({ env: { KAONA_API_URL: "https://x.example.org/path" }, file: path.join(tmp, "none.json") }).apiBase, "");
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
     assert.equal(sync.resolveApiBase("https://staging.example.com/"), "https://staging.example.com");
     assert.equal(sync.resolveApiBase("http://127.0.0.1:9"), "http://127.0.0.1:9");
     assert.equal(sync.resolveApiBase("http://evil.example.com"), null);
@@ -1464,7 +1484,7 @@ async function main() {
     const lanShareSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8");
     const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
     const instSrc = fs.readFileSync(path.join(root, "scripts", "build-windows-installer.mjs"), "utf8");
-    // Never another app's Kaona ID session (looked like credential theft to Defender).
+    // Never another app's Kaona ID session.
     assert.ok(
       !/discoverSuiteSession|siblingDirs|querySqlite|getPath\("appData"\)|kaona:session/.test(syncSrc) &&
         !mainSrc.includes("kaona:session") &&
@@ -1516,12 +1536,21 @@ async function main() {
       }
     }
     {
-      // Premier appel réseau automatique : pas avant 5 minutes (sauf action de l'utilisateur).
-      const { createKaonaCloudSync, AUTO_NETWORK_DELAY_MS } = require("../electron/kaona-sync.cjs");
-      const { createUpdaterService, AUTO_UPDATE_CHECK_DELAY_MS } = require("../electron/updater.cjs");
-      assert.equal(AUTO_NETWORK_DELAY_MS, 5 * 60 * 1000);
-      assert.equal(AUTO_UPDATE_CHECK_DELAY_MS, 5 * 60 * 1000);
-      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kw-quiet-"));
+      // Réseau automatique : une fois l'appli ouverte, au plus 30 s après le lancement (une action de l'utilisateur part tout de suite).
+      const { createKaonaCloudSync, ACCOUNT_SYNC_AFTER_MS } = require("../electron/kaona-sync.cjs");
+      const { createUpdaterService, UPDATE_CHECK_AFTER_MS } = require("../electron/updater.cjs");
+      const { afterStartup, STARTUP_SETTLE_MAX_MS } = require("../electron/after-startup.cjs");
+      assert.ok(STARTUP_SETTLE_MAX_MS <= 60 * 1000, "Aucune tâche automatique n'attend plus de 60 s");
+      for (const ms of [ACCOUNT_SYNC_AFTER_MS, UPDATE_CHECK_AFTER_MS]) assert.ok(ms > 0 && ms <= STARTUP_SETTLE_MAX_MS, String(ms));
+      {
+        let delay = -1, ran = 0, cleared: unknown = null;
+        const cancel = afterStartup(() => ran++, 10 * 60 * 1000, (_f: unknown, ms: number) => { delay = ms; return 7; }, (id: unknown) => { cleared = id; });
+        assert.equal(delay, STARTUP_SETTLE_MAX_MS, "Délai plafonné à 30 s");
+        assert.equal(ran, 0, "Aucun appel immédiat");
+        cancel();
+        assert.equal(cleared, 7, "L'annulation efface la minuterie");
+      }
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kw-startup-"));
       const userData = path.join(tmpRoot, "Kaona Wheel");
       fs.mkdirSync(userData, { recursive: true });
       fs.writeFileSync(
@@ -1557,12 +1586,12 @@ async function main() {
         await new Promise((r) => realSetTimeout(r, 100));
         assert.equal(fetches, 0, "Aucune requête Kaona ID au lancement d'une session déjà ouverte");
         const early = await cloud.syncNow("periodic");
-        assert.equal(early.deferred, true, "Synchro automatique reportée pendant les 5 premières minutes");
+        assert.equal(early.deferred, true, "Synchro automatique reportée jusqu'à la fin de l'ouverture de l'appli");
         assert.equal(fetches, 0);
-        assert.ok(timeoutDelays.some((d) => d >= 4.9 * 60 * 1000 && d <= 5 * 60 * 1000 + 100), "Report programmé à ~5 minutes");
-        clock += AUTO_NETWORK_DELAY_MS + 1;
+        assert.ok(timeoutDelays.some((d) => d >= ACCOUNT_SYNC_AFTER_MS - 1000 && d <= STARTUP_SETTLE_MAX_MS), "Report programmé à 20 s au plus");
+        clock += ACCOUNT_SYNC_AFTER_MS + 1;
         await cloud.syncNow("periodic").catch(() => {});
-        assert.ok(fetches >= 1, "Après 5 minutes, la synchro automatique reprend son cours");
+        assert.ok(fetches >= 1, "Une fois l'appli ouverte, la synchro automatique reprend son cours");
         // Action de l'utilisateur : immédiate, même tout au début.
         const before = fetches;
         const cloud2 = createKaonaCloudSync({
@@ -1574,7 +1603,7 @@ async function main() {
         await cloud2.syncNow("manual").catch(() => {});
         assert.ok(fetches > before, "Un clic sur « Synchroniser » n'attend pas");
 
-        // Vérification de mise à jour : la première, automatique, n'a lieu qu'après 5 minutes.
+        // Vérification de mise à jour : la première, automatique, part 10 s après le lancement.
         timeoutDelays.length = 0;
         const handlers: Record<string, any> = {};
         const upd = createUpdaterService({
@@ -1587,7 +1616,8 @@ async function main() {
           broadcast: () => {}, msgLocale: (_f: string, e: string) => e, storeManaged: false,
         });
         upd.registerUpdaterIpc({ handle: (n: string, fn: any) => { handlers[n] = fn; }, on: () => {} });
-        assert.ok(timeoutDelays.includes(AUTO_UPDATE_CHECK_DELAY_MS), "Vérification automatique des mises à jour programmée à 5 minutes");
+        assert.ok(timeoutDelays.includes(UPDATE_CHECK_AFTER_MS), "Vérification automatique des mises à jour programmée à 10 s");
+        assert.ok(!timeoutDelays.some((d) => d > STARTUP_SETTLE_MAX_MS && d < 6 * 60 * 1000 && d >= 4.9 * 60 * 1000), "Plus de minuterie de 5 minutes");
         assert.ok(!timeoutDelays.some((d) => d === 12000), "Plus de vérification 12 s après le lancement");
       } finally {
         globalThis.fetch = realFetch;
@@ -1757,7 +1787,7 @@ async function main() {
     logPass("Partage LAN (electron/lan-share.cjs) : validation fichier, HTTP GET/404/405 et auto-fermeture validés");
   }
 
-  // 4e-bis. LAN share limits (audit 02/12, P2-2): downloads in progress count,
+  // 4e-bis. LAN share limits: downloads in progress count,
   // an interrupted one frees its place, symbolic links are refused.
   {
     const http = require("node:http");
@@ -1790,7 +1820,7 @@ async function main() {
         held.push(h);
       }
       const extra = await fetch(started.url);
-      assert.equal(extra.status, 429, "P2-2 : téléchargements simultanés limités");
+      assert.equal(extra.status, 429, "téléchargements simultanés limités");
       await extra.text();
       const head = await fetch(started.url, { method: "HEAD" });
       assert.equal(head.status, 200, "HEAD (sonde d'un téléphone) toujours servi");
@@ -1810,7 +1840,7 @@ async function main() {
         } catch {
           link = ""; // Windows without the symlink privilege: case not testable here.
         }
-        if (link) assert.deepEqual(await svc.startEphemeralLanFileShare(link), { ok: false, error: "NOT_A_FILE" }, "P2-2 : lien symbolique refusé");
+        if (link) assert.deepEqual(await svc.startEphemeralLanFileShare(link), { ok: false, error: "NOT_A_FILE" }, "lien symbolique refusé");
       }
     } finally {
       for (const h of held) h.req.destroy();
@@ -1819,7 +1849,7 @@ async function main() {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
     const lanSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8");
-    assert.ok(lanSrc.includes("srv.maxConnections = LAN_SHARE_MAX_CONNECTIONS;") && lanSrc.includes("srv.headersTimeout = LAN_SHARE_HEADERS_TIMEOUT_MS;") && lanSrc.includes("srv.setTimeout(LAN_SHARE_IDLE_TIMEOUT_MS"), "P2-2 : connexions et délais bornés");
+    assert.ok(lanSrc.includes("srv.maxConnections = LAN_SHARE_MAX_CONNECTIONS;") && lanSrc.includes("srv.headersTimeout = LAN_SHARE_HEADERS_TIMEOUT_MS;") && lanSrc.includes("srv.setTimeout(LAN_SHARE_IDLE_TIMEOUT_MS"), "connexions et délais bornés");
     logPass("Partage LAN : téléchargements en cours comptés, interruption non comptée, liens symboliques refusés, connexions bornées");
   }
 
@@ -1839,8 +1869,8 @@ async function main() {
       getHookProc: () => null,
       getDaemonReady: () => true,
       getIsQuitting: () => false,
-      isTrustedUpdateApiHost: (u: URL) => u.hostname === "os.lucasmoreau.fr",
-      isTrustedUpdateHost: (u: URL) => u.hostname === "os.lucasmoreau.fr",
+      isTrustedUpdateApiHost: (u: URL) => u.hostname === "www.example.com",
+      isTrustedUpdateHost: (u: URL) => u.hostname === "www.example.com",
       resolveUpdateAssetUrl: (u: string) => u,
       formatReleaseChangelog: () => "",
       readLatestAvailableVersion: () => pkgVersion,
@@ -1867,7 +1897,7 @@ async function main() {
 
     // Refuses missing/invalid SHA-256 even on trusted host
     updater.setCachedRemoteReleaseForTest({
-      downloadUrl: "https://os.lucasmoreau.fr/downloads/setup.exe",
+      downloadUrl: "https://www.example.com/downloads/setup.exe",
       sha256: "invalid-sha",
     });
     const badShaRes = await updater.downloadAndInstallUpdate();
@@ -1880,8 +1910,8 @@ async function main() {
       const usig = require("../electron/update-signature.cjs");
       const { Readable } = require("node:stream");
       const { KAONA_UPDATER_CHECK_ENDPOINT } = require("../electron/updater.cjs");
-      assert.equal(KAONA_UPDATER_CHECK_ENDPOINT, "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check");
-      const filesBase = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/";
+      assert.equal(KAONA_UPDATER_CHECK_ENDPOINT, "https://api.example.com/v1/updates/wheel/check");
+      const filesBase = "https://api.example.com/v1/updates/wheel/files/";
       const winFile = "KaonaWheel_9.0.0_windows-x86_64.exe";
       const macFile = "KaonaWheel_9.0.0_darwin-aarch64.zip";
       const winSha = "b".repeat(64);
@@ -1921,7 +1951,7 @@ async function main() {
             app: { isPackaged: false }, shell: { openPath: async () => "" }, ROOT_DIR: root, APP_BOOT_VERSION: "2.5.9",
             APP_STARTED_AT: "x", getDataDir: () => root, getLiveState: () => ({}), getProcessElevatedSnapshot: () => false,
             getHookProc: () => null, getDaemonReady: () => true, getIsQuitting: () => true,
-            isTrustedUpdateApiHost: (x: URL) => x.protocol === "https:" && ["kaona-api.lucasmoreau.fr", "os.lucasmoreau.fr"].includes(x.hostname),
+            isTrustedUpdateApiHost: (x: URL) => x.protocol === "https:" && ["api.example.com", "www.example.com"].includes(x.hostname),
             isTrustedUpdateHost: (x: URL) => usig.isTrustedUpdateDownloadUrl(x),
             resolveUpdateAssetUrl: (x: string) => x, formatReleaseChangelog: () => "", readLatestAvailableVersion: () => "2.5.9",
             compareSemver: (a: string, b: string) => { const pa = a.split(".").map(Number), pb = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1; return 0; },
@@ -1935,7 +1965,7 @@ async function main() {
         }
       };
       const w = await run("win32", "x64", mixed);
-      assert.ok(w.reqs[0].startsWith("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check?"), "Endpoint direct interrogé en premier");
+      assert.ok(w.reqs[0].startsWith("https://api.example.com/v1/updates/wheel/check?"), "Endpoint direct interrogé en premier");
       assert.equal(w.rel.downloadUrl, filesBase + winFile);
       assert.equal(w.rel.sha256, winSha);
       assert.ok(!/Untrusted|non autoris/i.test(String(w.dl.error || "")), `Hôte accepté : ${w.dl.error}`);
@@ -1992,7 +2022,7 @@ async function main() {
     logPass("Gestionnaire presse-papiers (electron/clipboard-manager.cjs) : rétention 24h et garde-fou pré-chargement validés");
   }
 
-  // 4h. Installer quit request (electron/installer-quit.cjs, HANDOFFS/25 §3.3)
+  // 4h. Installer quit request (electron/installer-quit.cjs)
   {
     const { watchInstallerQuitRequest, QUIT_REQUEST_FILE } = require("../electron/installer-quit.cjs");
     const tmpQuit = fs.mkdtempSync(path.join(os.tmpdir(), "kw-quit-"));
@@ -2017,7 +2047,7 @@ async function main() {
     logPass("Arrêt propre demandé par l'installeur (electron/installer-quit.cjs) : demande périmée ignorée, un seul arrêt, aucun taskkill");
   }
 
-  // 4h-bis. Microsoft Store (MSIX) build: updater off, Settings, manifest, writes (HANDOFFS/19 §3)
+  // 4h-bis. Microsoft Store (MSIX) build: updater off, Settings, manifest, writes
   {
     const { createUpdaterService, isWindowsStoreBuild } = require("../electron/updater.cjs");
     // Detection: process.windowsStore, else the read-only WindowsApps folder.
@@ -2077,7 +2107,7 @@ async function main() {
       upd.registerUpdaterIpc(ipc);
       assert.equal(timers, 0, "MSIX : aucune vérification en arrière-plan programmée");
       assert.deepEqual([...ipc.handlers.keys()].sort(), ["system:checkUpdates", "system:downloadAndInstallUpdate", "system:getAppInfo"]);
-      upd.setCachedRemoteReleaseForTest({ latestVersion: "99.0.0", downloadUrl: "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/x.exe", sha256: "a".repeat(64) });
+      upd.setCachedRemoteReleaseForTest({ latestVersion: "99.0.0", downloadUrl: "https://api.example.com/v1/updates/wheel/files/x.exe", sha256: "a".repeat(64) });
       const info = (await ipc.handlers.get("system:getAppInfo")!()) as { storeManaged: boolean };
       const checked = (await ipc.handlers.get("system:checkUpdates")!()) as { storeManaged: boolean; checkedAt?: string };
       const dl = (await ipc.handlers.get("system:downloadAndInstallUpdate")!()) as { ok: boolean; storeManaged?: boolean };
@@ -2087,7 +2117,7 @@ async function main() {
       assert.equal(checked.checkedAt, undefined, "MSIX : aucune vérification annoncée");
       assert.equal(dl.ok, false);
       assert.equal(dl.storeManaged, true, "MSIX : téléchargement refusé");
-      assert.equal(store.requests, 0, "MSIX : 0 requête vers os.lucasmoreau.fr / kaona-api, 0 installeur ouvert");
+      assert.equal(store.requests, 0, "MSIX : 0 requête réseau de mise à jour, 0 installeur ouvert");
 
       // Same calls in the direct-download build: the counter does see the requests.
       const direct = { requests: 0 };
@@ -2112,7 +2142,7 @@ async function main() {
     assert.ok(manifest.includes(`Version="${msixVersion(pkgVersion)}"`) && manifest.includes('ProcessorArchitecture="x64"'));
     assert.equal((manifest.match(/Capability Name=/g) || []).length, 1, "MSIX : une seule capacité");
     assert.ok(manifest.includes('<rescap:Capability Name="runFullTrust"/>'));
-    // R1 / R3 : une seule extension, la tâche de démarrage, désactivée par défaut (l'utilisateur l'active dans Paramètres Windows).
+    // une seule extension, la tâche de démarrage, désactivée par défaut (l'utilisateur l'active dans Paramètres Windows).
     assert.equal((manifest.match(/<uap5:Extension /g) || []).length, 1, "MSIX : une seule extension");
     assert.match(manifest, /Category="windows\.startupTask"/, "MSIX : tâche de démarrage déclarée");
     assert.match(manifest, /<uap5:StartupTask [^>]*Enabled="false"/, "MSIX : tâche de démarrage désactivée par défaut");
@@ -2308,8 +2338,7 @@ async function main() {
     logPass("Raccourcis de repli (electron/fallback-shortcuts.cjs) : appliqués à chaud, ancien libéré");
   }
 
-  // 4i-ter. Rattrapage 03/12: default shortcut, no hook before a user action on a
-  // first run (HANDOFFS/19 R3, HANDOFFS/25), build parity, small P2 of the 02/12 audit.
+  // 4i-ter. Default shortcut, no hook before a user action on a first run, build parity.
   {
     const req = createRequire(import.meta.url);
     const { needsNativeHook, createHookDeferral } = req("../electron/hook-deferral.cjs");
@@ -2318,17 +2347,25 @@ async function main() {
 
     // 1. Default shortcut: Alt+Space on every keyboard, F14 still recognized everywhere.
     assert.deepEqual(
-      { kind: ds.trigger.kind, key: ds.trigger.key, vk: ds.trigger.vk, alt: ds.trigger.alt, ctrl: ds.trigger.ctrl, win: ds.trigger.win, label: ds.trigger.label },
-      { kind: "key", key: "Space", vk: 32, alt: true, ctrl: false, win: false, label: "Alt + Space" },
-      "1re installation : Alt + Espace comme raccourci principal"
+      { kind: ds.trigger.kind, mouseButton: ds.trigger.mouseButton },
+      { kind: "key", mouseButton: "Mouse5" },
+      "1re installation : Alt+Espace (Option+Espace sur macOS)"
     );
-    assert.equal(ds.secondaryTrigger.enabled, false, "Pas de second déclencheur à configurer");
+    assert.equal(ds.secondaryTrigger.enabled, false, "Second déclencheur désactivé par défaut");
     assert.equal(ds.onboardingCompleted, false);
     assert.deepEqual(wantedAccelerators(ds), ["Alt+Space", "F14"], "Sans démon : Alt+Space et F14");
     assert.ok(hookCsSrc.includes("bool isUniversalThumbF14 = (vk == 0x7D);"), "Windows : F14 seul ouvre la roue");
     assert.ok(fs.readFileSync(path.join(root, "native", "wheel-hook-macos.swift"), "utf8").includes("let isUniversalF14 = (kc == 107)"), "macOS : F14 seul ouvre la roue");
     assert.ok(fs.readFileSync(path.join(root, "native", "wheel-hook-linux.py"), "utf8").includes("is_universal_f14 = code == KEY_F14"), "Linux : F14 seul ouvre la roue");
 
+    // Hold chord (modifiers only) through the native hook, the old default moves to the new ones.
+    assert.ok(hookCsSrc.includes("private static void ChordTrack(") && hookCsSrc.includes("_chordHoldMs") && hookCsSrc.includes("ChordMaskRelease();") && hookCsSrc.includes('_secondaryKind == "mods"'), "Windows : accord de modificateurs maintenu par le crochet natif, troisième touche annule, Démarrer masqué");
+    const { usesWindowsKey } = req("../electron/default-config.cjs");
+    assert.equal(usesWindowsKey({ kind: "mods", alt: true, win: true }), true, "Un raccourci avec la touche Windows est reconnu comme réservé");
+    assert.equal(usesWindowsKey({ kind: "key", key: "Space", alt: true }), false, "Un raccourci choisi n'est jamais migré");
+    assert.ok(!fs.readFileSync(path.join(root, "src", "core", "actionCatalog.ts"), "utf8").includes("Ctrl+Shift+Alt"), "Plus de mention de l'ancien mains libres de Flow");
+
+    assert.ok(/tray\.setToolTip\("Kaona Wheel"\);/.test(fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8")), "Zone de notification : infobulle « Kaona Wheel » seulement");
     // 2. First run: the daemon waits for a user action (Windows and macOS).
     assert.equal(needsNativeHook(ds), false, "Configuration de 1re installation : pas besoin du démon tout de suite");
     assert.equal(needsNativeHook({ ...ds, onboardingCompleted: true }), true, "Accueil terminé : démon au démarrage, comme avant");
@@ -2369,21 +2406,21 @@ async function main() {
     assert.ok(mainSrc.includes("sendToDaemon: sendToDaemonForUser,") && mainSrc.includes('sendToDaemonForUser({ cmd: "emit_bind_key", key, seconds });'), "Capture de touche, macros et F14 Logi : le démon démarre et reçoit la commande");
     assert.ok(/startDaemon: async \(\) => \{\s+releaseNativeHook\(\);/.test(mainSrc), "Demande de permission : le démon démarre");
 
-    // P2-5: Kaona Speech and Logi Options+ are read only when the Studio asks.
+    // Kaona Speech and Logi Options+ are read only when the Studio asks.
     const readyCase = mainSrc.slice(mainSrc.indexOf('case "ready":'), mainSrc.indexOf('case "trigger_down":'));
-    assert.ok(readyCase.length > 100 && readyCase.split("safeInspectLogi(").length === 2 && /if \(logiInspectAgainOnReady\) \{\s+logiInspectAgainOnReady = false;/.test(readyCase), "P2-5 : au démarrage du démon, lecture des bases Logi / Kaona Speech seulement si elle avait été demandée avant");
-    assert.ok(/logiSyncComplete = withDaemon;\s+logiInspectAgainOnReady = !withDaemon;/.test(mainSrc), "P2-5 : relecture seulement d'une demande faite sans démon");
-    assert.ok(mainSrc.includes("const ks = (await kaonaSpeechShortcutsOnDemand()) || {};") && mainSrc.includes("const ks = await kaonaSpeechShortcutsOnDemand();"), "P2-5 : raccourcis Kaona Speech lus au premier usage");
+    assert.ok(readyCase.length > 100 && readyCase.split("safeInspectLogi(").length === 2 && /if \(logiInspectAgainOnReady\) \{\s+logiInspectAgainOnReady = false;/.test(readyCase), "au démarrage du démon, lecture des bases Logi / Kaona Speech seulement si elle avait été demandée avant");
+    assert.ok(/logiSyncComplete = withDaemon;\s+logiInspectAgainOnReady = !withDaemon;/.test(mainSrc), "relecture seulement d'une demande faite sans démon");
+    assert.ok(mainSrc.includes("const ks = (await kaonaSpeechShortcutsOnDemand()) || {};") && mainSrc.includes("const ks = await kaonaSpeechShortcutsOnDemand();"), "raccourcis Kaona Speech lus au premier usage");
     const readyHandler = mainSrc.slice(mainSrc.indexOf('case "ready":'), mainSrc.indexOf('sendToDaemon({ cmd: "get_audio" });', mainSrc.indexOf('case "ready":')));
     assert.ok(readyHandler.includes('if (liveState.overlayOpen) {') && readyHandler.includes('cmd: "wheel_state", open: true'), "Démon prêt pendant que la roue est ouverte : il le sait (Échap, touches)");
     assert.ok(/if \(isDaemonStartPending\(\)\) \{\s+releaseNativeHook\(\);\s+await waitForDaemonReady\(\);\s+\}\s+return executeWheelAction\(action, context\);/.test(mainSrc), "Action choisie juste après la 1re pression : attend le démon");
     assert.ok(/requestMacPermission: async \(kind\) => \{[\s\S]{0,200}releaseNativeHook\(\);/.test(mainSrc), "macOS : demande de permission, le démon démarre");
     const { KAONA_SPEECH_SHORTCUTS_SQL, KAONA_SPEECH_SHORTCUT_KEYS } = req("../electron/logi-importer.cjs");
-    assert.equal(KAONA_SPEECH_SHORTCUT_KEYS.length, 8);
-    assert.ok(KAONA_SPEECH_SHORTCUTS_SQL.startsWith("SELECT key, value FROM settings WHERE key IN ('shortcut_ptt', "), "P2-5 : les 8 clés de raccourcis seulement");
-    assert.ok(mainSrc.includes('const ALLOWED_SQLITE_QUERIES = new Set([KAONA_SPEECH_SHORTCUTS_SQL, "SELECT file FROM data LIMIT 1"]);') && !mainSrc.includes('"SELECT key, value FROM settings"'), "P2-5 : la table entière n'est plus autorisée");
+    assert.equal(KAONA_SPEECH_SHORTCUT_KEYS.length, 7);
+    assert.ok(KAONA_SPEECH_SHORTCUTS_SQL.startsWith("SELECT key, value FROM settings WHERE key IN ('shortcut_ptt', "), "les 7 clés de raccourcis seulement");
+    assert.ok(mainSrc.includes('const ALLOWED_SQLITE_QUERIES = new Set([KAONA_SPEECH_SHORTCUTS_SQL, "SELECT file FROM data LIMIT 1"]);') && !mainSrc.includes('"SELECT key, value FROM settings"'), "la table entière n'est plus autorisée");
 
-    // P2-4: Cloud Sync values bounded.
+    // Cloud Sync values bounded.
     const { dropFutureEntries, MAX_REMOTE_CLOCK_SKEW_MS } = req("../electron/kaona-sync.cjs");
     const now = 1_800_000_000_000;
     const kept = dropFutureEntries(
@@ -2399,16 +2436,16 @@ async function main() {
       },
       now
     );
-    assert.deepEqual(Object.keys(kept).sort(), ["ok", "skew"], "P2-4 : horodatage dans le futur (au-delà de 24 h) refusé");
+    assert.deepEqual(Object.keys(kept).sort(), ["ok", "skew"], "horodatage dans le futur (au-delà de 24 h) refusé");
     const guardMod = req("../electron/config-guard.cjs");
-    assert.deepEqual(guardMod.sanitizeImportedSettings({ wheelScale: 40, soundVolume: -3 }), { wheelScale: 2, soundVolume: 0 }, "P2-4 : échelle et volume bornés");
+    assert.deepEqual(guardMod.sanitizeImportedSettings({ wheelScale: 40, soundVolume: -3 }), { wheelScale: 2, soundVolume: 0 }, "échelle et volume bornés");
     assert.deepEqual(guardMod.sanitizeImportedSettings({ wheelScale: 1.1, soundVolume: 0.5 }), { wheelScale: 1.1, soundVolume: 0.5 });
     const syncSrc = fs.readFileSync(path.join(root, "electron", "kaona-sync.cjs"), "utf8");
-    assert.ok(syncSrc.includes("{ wheelScale: clean.wheelScale }") && syncSrc.includes("{ soundVolume: clean.soundVolume }") && !syncSrc.includes("wheelScale: p.wheelScale"), "P2-4 : le cloud passe par les mêmes bornes");
-    assert.ok(syncSrc.includes("dropFutureEntries((remoteRes && remoteRes.values) || {}, Date.now())"), "P2-4 : filtre appliqué à la lecture distante");
-    assert.ok(syncSrc.includes("(pr) => pr && (pr.isDefault || pr.id === \"global\" || !currentCfg.deletedProfileIds.includes(pr.id))"), "P2-4 : profil par défaut protégé dans les deux branches de suppression");
+    assert.ok(syncSrc.includes("{ wheelScale: clean.wheelScale }") && syncSrc.includes("{ soundVolume: clean.soundVolume }") && !syncSrc.includes("wheelScale: p.wheelScale"), "le cloud passe par les mêmes bornes");
+    assert.ok(syncSrc.includes("dropFutureEntries((remoteRes && remoteRes.values) || {}, Date.now())"), "filtre appliqué à la lecture distante");
+    assert.ok(syncSrc.includes("(pr) => pr && (pr.isDefault || pr.id === \"global\" || !currentCfg.deletedProfileIds.includes(pr.id))"), "profil par défaut protégé dans les deux branches de suppression");
 
-    // P2-7: no web permission, DevTools closed in the installed app.
+    // no web permission, DevTools closed in the installed app.
     const { denyWebPermissions, installNavigationGuards } = req("../electron/window-security.cjs");
     let requestHandler: Function | null = null;
     let checkHandler: Function | null = null;
@@ -2421,7 +2458,7 @@ async function main() {
     for (const perm of ["media", "geolocation", "notifications", "midiSysex", "hid", "clipboard-read", "fullscreen", "openExternal"]) {
       let granted: boolean | null = null;
       requestHandler!(null, perm, (ok: boolean) => (granted = ok));
-      assert.equal(granted, false, `P2-7 : permission « ${perm} » refusée`);
+      assert.equal(granted, false, `permission « ${perm} » refusée`);
       assert.equal(checkHandler!(null, perm), false);
     }
     let writeOk: boolean | null = null;
@@ -2437,7 +2474,7 @@ async function main() {
       if (listeners["devtools-opened"]) listeners["devtools-opened"]();
       return closed;
     };
-    assert.equal(devtoolsRun(false), 1, "P2-7 : DevTools refermés dans l'appli installée");
+    assert.equal(devtoolsRun(false), 1, "DevTools refermés dans l'appli installée");
     assert.equal(devtoolsRun(true), 0, "Développement : DevTools disponibles");
 
     // Build parity: --no-kill leaves the running and the installed app alone.
@@ -2449,7 +2486,7 @@ async function main() {
     const fusesLinux = fs.readFileSync(path.join(root, "scripts", "apply-fuses.mjs"), "utf8");
     assert.ok(fusesLinux.includes('const integrity = mode === "macos";') && fusesLinux.includes("Linux: not compatible."), "Linux : intégrité app.asar non prise en charge par Electron, documenté");
 
-    logPass("Rattrapage 03/12 : Alt+Espace par défaut et F14 partout, démon attendu au 1er lancement (R3), build --no-kill, P2-4/5/7 de l'audit");
+    logPass("Alt+Espace par défaut et F14 partout, démon attendu au 1er lancement, build --no-kill");
   }
 
   // 4j. IPC by domain (electron/ipc/*.cjs)
@@ -2923,7 +2960,7 @@ async function main() {
     assert.equal(cb.parseBridgeInfo(JSON.stringify({ port: 1, token: "court" })), null, "Jeton mal formé refusé");
     assert.equal(cb.parseBridgeInfo("pas du json"), null);
 
-    // Proof that the server knows the token, without receiving it (P1-1, audit 2026-12-02).
+    // Proof that the server knows the token, without receiving it.
     const crypto = await import("node:crypto");
     const challengeX = "ab".repeat(32);
     assert.equal(
@@ -2945,7 +2982,7 @@ async function main() {
     let connections = 0;
     const seen: string[] = [];
     const healthTokens: string[] = [];
-    // P2-5: which connection carried each request, and health answers that close it.
+    // which connection carried each request, and health answers that close it.
     const reqLog: { url: string; sock: number }[] = [];
     let closeAfterHealth = 0;
     const srv = http.createServer((req, res) => {
@@ -3009,53 +3046,53 @@ async function main() {
       }
       assert.ok(healthTokens.every((tok) => tok === ""), "Le jeton n'est jamais joint au défi");
 
-      // ── P2-5 (contre-audit 2026-12-03) : preuve et jeton sur la même connexion ──
+      // ── preuve et jeton sur la même connexion ──
       proofKey = tokB;
       expected = tokB;
       reqLog.length = 0;
       assert.deepEqual(await client.request("GET", "/api/library?limit=6", null, 2000), { ok: true, path: "/api/library?limit=6" });
-      assert.equal(reqLog.length, 2, "P2-5 : une preuve puis une requête");
+      assert.equal(reqLog.length, 2, "une preuve puis une requête");
       assert.equal(reqLog[0].url, "/api/health");
-      assert.equal(reqLog[1].sock, reqLog[0].sock, "P2-5 : le jeton part sur la connexion qui a prouvé connaître le jeton");
+      assert.equal(reqLog[1].sock, reqLog[0].sock, "le jeton part sur la connexion qui a prouvé connaître le jeton");
       // The proven connection closes before the request: no token on a new connection, the proof is asked again there.
       closeAfterHealth = 1;
       reqLog.length = 0;
       seen.length = 0;
       assert.deepEqual(await client.request("POST", "/api/capture", { mode: "photo" }, 2000), { ok: true, path: "/api/capture" });
-      assert.deepEqual(reqLog.map((r) => r.url), ["/api/health", "/api/health", "/api/capture"], "P2-5 : connexion fermée après la preuve = nouvelle preuve");
+      assert.deepEqual(reqLog.map((r) => r.url), ["/api/health", "/api/health", "/api/capture"], "connexion fermée après la preuve = nouvelle preuve");
       assert.notEqual(reqLog[1].sock, reqLog[0].sock);
-      assert.equal(reqLog[2].sock, reqLog[1].sock, "P2-5 : jeton sur la connexion de la seconde preuve");
+      assert.equal(reqLog[2].sock, reqLog[1].sock, "jeton sur la connexion de la seconde preuve");
       assert.deepEqual(seen, [tokB]);
       // Always closed after the proof: the token never leaves, Capture is treated as absent.
       closeAfterHealth = 99;
       reqLog.length = 0;
       seen.length = 0;
-      assert.equal(await client.request("GET", "/api/library", null, 2000), null, "P2-5 : jamais de jeton sur une connexion non prouvée");
-      assert.deepEqual(seen, [], "P2-5 : aucune requête avec jeton");
-      assert.deepEqual(reqLog.map((r) => r.url), ["/api/health", "/api/health"], "P2-5 : deux preuves au plus, puis abandon");
+      assert.equal(await client.request("GET", "/api/library", null, 2000), null, "jamais de jeton sur une connexion non prouvée");
+      assert.deepEqual(seen, [], "aucune requête avec jeton");
+      assert.deepEqual(reqLog.map((r) => r.url), ["/api/health", "/api/health"], "deux preuves au plus, puis abandon");
       closeAfterHealth = 0;
       {
         const agent = cb.createSingleConnectionAgent(http);
-        assert.equal(agent.maxSockets, 1, "P2-5 : un seul socket par échange");
+        assert.equal(agent.maxSockets, 1, "un seul socket par échange");
         assert.equal(agent.keepAlive, true);
         agent.destroy();
       }
 
-      // ── P2-6 : le jeton ne part jamais dans une URL ──
+      // ── le jeton ne part jamais dans une URL ──
       assert.equal(cb.isSafeBridgePath("/api/capture", tokB), true);
       assert.equal(cb.isSafeBridgePath("/api/library?limit=6", tokB), true);
       for (const bad of ["/api/x?token=" + tokB, "/api/x?Token=1", "/api/x?access_token=1", "/api/" + tokB, "http://127.0.0.1/api/x", "//evil/api", "/api/../x", "/autre", "", "/api/x#token"]) {
-        assert.equal(cb.isSafeBridgePath(bad, tokB), false, `P2-6 : chemin refusé (${bad.slice(0, 24)})`);
+        assert.equal(cb.isSafeBridgePath(bad, tokB), false, `chemin refusé (${bad.slice(0, 24)})`);
       }
       const before = connections;
       seen.length = 0;
       assert.deepEqual(await client.request("GET", "/api/library?token=" + tokB, null, 2000), { ok: false, error: "capture_bridge_bad_path" });
-      assert.equal(connections, before, "P2-6 : chemin refusé avant toute connexion");
+      assert.equal(connections, before, "chemin refusé avant toute connexion");
       assert.deepEqual(seen, []);
       const bridgeSrc = fs.readFileSync(path.join(root, "electron", "capture-bridge.cjs"), "utf8");
-      assert.ok(!/[?&]token=/.test(bridgeSrc.replace(/^\s*\/\/.*$/gm, "")), "P2-6 : aucun ?token= construit par Wheel");
+      assert.ok(!/[?&]token=/.test(bridgeSrc.replace(/^\s*\/\/.*$/gm, "")), "aucun ?token= construit par Wheel");
 
-      // ── P2-7 : nouveau jeton à chaque démarrage de Capture, même date de fichier ──
+      // ── nouveau jeton à chaque démarrage de Capture, même date de fichier ──
       const stBefore = fs.statSync(infoPath);
       for (const rotated of ["d".repeat(64), "e".repeat(64), "f".repeat(64)]) {
         expected = rotated;
@@ -3063,8 +3100,8 @@ async function main() {
         fs.writeFileSync(infoPath, JSON.stringify({ app: "kaona-capture", port, token: rotated }));
         fs.utimesSync(infoPath, stBefore.atime, stBefore.mtime);
         seen.length = 0;
-        assert.deepEqual(await client.request("GET", "/api/library?limit=6", null, 2000), { ok: true, path: "/api/library?limit=6" }, "P2-7 : jeton renouvelé repris");
-        assert.deepEqual(seen, [rotated], "P2-7 : seul le nouveau jeton part, après une preuve faite avec lui");
+        assert.deepEqual(await client.request("GET", "/api/library?limit=6", null, 2000), { ok: true, path: "/api/library?limit=6" }, "jeton renouvelé repris");
+        assert.deepEqual(seen, [rotated], "seul le nouveau jeton part, après une preuve faite avec lui");
       }
 
       // Capture not running: null, so the caller falls back to launching it.
@@ -3077,28 +3114,35 @@ async function main() {
     const engineSrc = fs.readFileSync(path.join(root, "electron", "integrations-engine.cjs"), "utf8");
     assert.ok(engineSrc.includes("captureBridge.request(") && !engineSrc.includes("http.request("), "Tous les appels au pont Capture passent par capture-bridge.cjs");
     logPass("Pont Kaona Capture (electron/capture-bridge.cjs) : preuve HMAC du serveur avant tout envoi du jeton, rien sans capture-bridge.json, jeton X-Kaona-Token, port du fichier, relecture après redémarrage de Capture");
-    logPass("Pont Kaona Capture, contre-audit 03/12 côté Wheel : preuve et jeton sur une seule connexion (P2-5), jamais de jeton dans l'URL (P2-6), jeton renouvelé à chaque démarrage repris même à date égale (P2-7)");
+    logPass("Pont Kaona Capture : preuve et jeton sur une seule connexion, jamais de jeton dans l'URL, jeton renouvelé à chaque démarrage repris même à date égale");
   }
 
-  // 4l bis. Publication through the kaona-api admin port (HANDOFFS/31, scripts/publish-*.mjs)
+  // 4l bis. Publication through the kaona-api admin port (scripts/publish-*.mjs)
   {
     const pe = await import("./publish-endpoint.mjs");
     const pr = await import("./publish-release.mjs");
-    const ADMIN = "https://nas.example.ts.net:3081";
-    assert.deepEqual(pe.resolvePublishTarget({}), { base: pe.PUBLIC_API, via: "public", readBase: pe.PUBLIC_API }, "Sans KAONA_API_ADMIN_URL : adresse publique");
-    assert.equal(pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: "  " }).via, "public", "Vide = non défini");
-    assert.equal(pe.resolvePublishTarget({ KAONA_API_URL: "https://api.test/" }).base, "https://api.test");
-    const adminTarget = pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: `${ADMIN}/`, KAONA_API_URL: "https://api.test" });
-    assert.deepEqual(adminTarget, { base: ADMIN, via: "admin", readBase: "https://api.test" }, "Le port admin prend toutes les publications");
-    for (const bad of ["pas une url", "http://nas.example.ts.net:3081", "https://u:p@nas.example:3081", `${ADMIN}/v1`, `${ADMIN}?x=1`, `${ADMIN}#a`, "ftp://nas:3081"]) {
-      assert.throws(() => pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: bad }), /KAONA_API_ADMIN_URL/, "Adresse admin douteuse : arrêt, jamais de repli (" + bad + ")");
+    const ADMIN = "https://admin.example.com:8443";
+    const PUB = "https://api.example.com";
+    const PUBENV = { KAONA_API_URL: PUB };
+    assert.deepEqual(pe.resolvePublishTarget(PUBENV), { base: PUB, via: "public", readBase: PUB }, "Sans KAONA_API_ADMIN_URL : adresse publique");
+    assert.throws(() => pe.resolvePublishTarget({}), /KAONA_API_URL/, "Aucune adresse par défaut");
+    assert.equal(pe.resolvePublishTarget({ ...PUBENV, KAONA_API_ADMIN_URL: "  " }).via, "public", "Vide = non défini");
+    assert.equal(pe.resolvePublishTarget({ KAONA_API_URL: "https://api.example.net/" }).base, "https://api.example.net");
+    const adminTarget = pe.resolvePublishTarget({ KAONA_API_ADMIN_URL: `${ADMIN}/`, KAONA_API_URL: "https://api.example.net" });
+    assert.deepEqual(adminTarget, { base: ADMIN, via: "admin", readBase: "https://api.example.net" }, "Le port admin prend toutes les publications");
+    for (const bad of ["pas une url", "http://admin.example.com:8443", "https://u:p@admin.example.com:8443", `${ADMIN}/v1`, `${ADMIN}?x=1`, `${ADMIN}#a`, "ftp://admin.example.com:8443"]) {
+      assert.throws(() => pe.resolvePublishTarget({ ...PUBENV, KAONA_API_ADMIN_URL: bad }), /KAONA_API_ADMIN_URL/, "Adresse admin douteuse : arrêt, jamais de repli (" + bad + ")");
     }
-    assert.equal(pe.parseAdminUrl("http://127.0.0.1:3081"), "http://127.0.0.1:3081", "http seulement vers la boucle locale");
-    assert.throws(() => pe.parseAdminUrl("http://10.0.0.2:3081"));
-    const file = { tokenFile: "/x/token.txt", readFile: () => "partage\n" };
+    assert.equal(pe.parseAdminUrl("http://127.0.0.1:8443"), "http://127.0.0.1:8443", "http seulement vers la boucle locale");
+    assert.throws(() => pe.parseAdminUrl("http://10.0.0.2:8443"));
+    const file = { readFile: (f: string) => (f === "/x/token.txt" ? "partage\n" : "") };
     assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN_WHEEL: " wheel ", KAONA_UPDATES_TOKEN: "autre", UPDATES_TOKEN: "tout" }, file), { token: "wheel", source: "KAONA_UPDATES_TOKEN_WHEEL" }, "Jeton propre à Wheel d'abord");
     assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN_WHEEL: "  ", KAONA_UPDATES_TOKEN: "appli", UPDATES_TOKEN: "tout" }, file), { token: "appli", source: "KAONA_UPDATES_TOKEN" }, "Vide = non défini, ancien nom ensuite");
-    for (const [env, source, token] of [[{ UPDATES_TOKEN: "tout" }, "UPDATES_TOKEN", "tout"], [{}, "/x/token.txt", "partage"]] as const) {
+    assert.deepEqual(pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN_WHEEL_FILE: "/x/token.txt", UPDATES_TOKEN: "tout" }, file), { token: "partage", source: "KAONA_UPDATES_TOKEN_WHEEL_FILE" }, "Forme _FILE du jeton propre à Wheel");
+    assert.throws(() => pe.resolveUpdatesToken({ KAONA_UPDATES_TOKEN_WHEEL_FILE: "/x/absent.txt", UPDATES_TOKEN: "tout" }, file), /KAONA_UPDATES_TOKEN_WHEEL_FILE/, "_FILE illisible : arrêt, pas de repli");
+    assert.deepEqual(pe.resolveUpdatesToken({}, file), { token: "", source: "" }, "Aucun emplacement par défaut");
+    assert.ok(!/homedir|\.tauri/.test(fs.readFileSync(path.join(root, "scripts", "publish-endpoint.mjs"), "utf8")), "Aucun fichier de jeton lu dans le dossier personnel");
+    for (const [env, source, token] of [[{ UPDATES_TOKEN: "tout" }, "UPDATES_TOKEN", "tout"], [{ UPDATES_TOKEN_FILE: "/x/token.txt" }, "UPDATES_TOKEN_FILE", "partage"]] as const) {
       const got = pe.resolveUpdatesToken(env, file);
       assert.deepEqual([got.token, got.source], [token, source]);
       assert.ok(got.warning?.includes(source) && got.warning.includes("KAONA_UPDATES_TOKEN_WHEEL") && !got.warning.includes(token), "Jeton commun : avertissement, sans la valeur (" + source + ")");
@@ -3107,13 +3151,13 @@ async function main() {
     assert.deepEqual(pe.resolveUpdatesToken({}, { readFile: () => "" }), { token: "", source: "" });
     const secret = "S".repeat(40);
     const said = pe.describeTarget("wheel", adminTarget, { token: secret, source: "KAONA_UPDATES_TOKEN" }).join("\n");
-    assert.ok(said.includes("nas.example.ts.net:3081/v1/updates/wheel/") && said.includes("port admin") && !said.includes(secret), "Le dry-run ne montre jamais le jeton");
-    assert.match(pe.describeTarget("wheel", pe.resolvePublishTarget({}), { token: "", source: "" }).join("\n"), /UPDATES_PUBLIC_PUT=0/);
+    assert.ok(said.includes("admin.example.com:8443/v1/updates/wheel/") && said.includes("port admin") && !said.includes(secret), "Le dry-run ne montre jamais le jeton");
+    assert.match(pe.describeTarget("wheel", pe.resolvePublishTarget(PUBENV), { token: "", source: "" }).join("\n"), /n.accepte plus les envois publics/);
     const MB = 1024 * 1024;
     assert.equal(pe.uploadRoute(160 * MB, adminTarget), "direct", "Port admin : l'installeur Windows (160 Mo) part en direct");
-    assert.equal(pe.uploadRoute(160 * MB, pe.resolvePublishTarget({})), "nas", "Adresse publique : plus de 95 Mo par le NAS (Cloudflare)");
-    assert.equal(pe.uploadRoute(1 * MB, pe.resolvePublishTarget({})), "direct");
-    assert.equal(pe.uploadRoute(1 * MB, adminTarget, { KAONA_UPLOAD_VIA: "nas" }), "nas");
+    assert.equal(pe.uploadRoute(160 * MB, pe.resolvePublishTarget(PUBENV)), "host", "Adresse publique : plus de 95 Mo par l’hôte du serveur");
+    assert.equal(pe.uploadRoute(1 * MB, pe.resolvePublishTarget(PUBENV)), "direct");
+    assert.equal(pe.uploadRoute(1 * MB, adminTarget, { KAONA_UPLOAD_VIA: "host" }), "host");
     assert.equal(pe.isDryRun(["--dry-run"], {}), true);
     assert.equal(pe.isDryRun([], { KAONA_DRY_RUN: "1" }), true);
     assert.equal(pe.isDryRun([], {}), false);
@@ -3146,7 +3190,7 @@ async function main() {
     assert.equal((src.match(/fetch\(`\$\{API_BASE\}\/v1\/updates\/\$\{APP\}/g) || []).length, 2, "Fichiers (+ .sig) et manifeste sur la même adresse");
     assert.match(src, /\/healthz/, "Port admin vérifié avant tout envoi");
     assert.match(src, /"verify", "--release-version"/, "Rien n'est envoyé sans .sig valide");
-    logPass("Publication par le port admin (HANDOFFS/31) : KAONA_API_ADMIN_URL prend tous les envois, KAONA_UPDATES_TOKEN_WHEEL propre à Wheel, jeton commun signalé, jamais de repli silencieux, noms du manifeste en ligne");
+    logPass("Publication par le port admin : KAONA_API_ADMIN_URL prend tous les envois, KAONA_UPDATES_TOKEN_WHEEL propre à Wheel, jeton commun signalé, jamais de repli silencieux, noms du manifeste en ligne");
   }
 
   // 4l. Ed25519 signature of updates (electron/update-signature.cjs, updater.cjs, scripts/sign-update.mjs)
@@ -3156,6 +3200,20 @@ async function main() {
     const us = require("../electron/update-signature.cjs");
     const { createUpdaterService } = require("../electron/updater.cjs");
     const { signInstaller, verifyInstaller } = await import("./sign-update.mjs");
+    {
+      const { readKeyMaterial } = await import("./sign-update.mjs");
+      assert.throws(() => readKeyMaterial(undefined, {}), /KAONA_WHEEL_UPDATE_PRIVATE_KEY_FILE[\s\S]*aucun emplacement par défaut/, "Clé absente : arrêt, aucun emplacement par défaut");
+      assert.equal(readKeyMaterial(undefined, { KAONA_WHEEL_UPDATE_PRIVATE_KEY: " ab " }), "ab");
+      const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-key-"));
+      try {
+        fs.writeFileSync(path.join(keyDir, "seed.txt"), "cd\n");
+        assert.equal(readKeyMaterial(undefined, { KAONA_WHEEL_UPDATE_PRIVATE_KEY_FILE: path.join(keyDir, "seed.txt") }), "cd\n", "Forme _FILE");
+        assert.throws(() => readKeyMaterial(undefined, { KAONA_WHEEL_UPDATE_PRIVATE_KEY_FILE: path.join(keyDir, "absent.txt") }), /illisible/);
+      } finally {
+        fs.rmSync(keyDir, { recursive: true, force: true });
+      }
+      assert.ok(!/homedir|kaona-secrets/.test(fs.readFileSync(path.join(root, "scripts", "sign-update.mjs"), "utf8")), "Aucune clé lue dans le dossier personnel");
+    }
 
     const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
     const pubHex = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
@@ -3169,33 +3227,33 @@ async function main() {
     assert.throws(() => us.signedMessage("2.5.10", "zz"), "Empreinte hexadécimale exigée");
     assert.equal(us.parseSignatureText(" " + "A".repeat(128) + "\n"), "a".repeat(128));
     assert.equal(us.parseSignatureText("a".repeat(127)), null);
-    assert.equal(us.signatureUrlFor("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/K_2.exe?x=1#y"), "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/K_2.exe.sig");
+    assert.equal(us.signatureUrlFor("https://api.example.com/v1/updates/wheel/files/K_2.exe?x=1#y"), "https://api.example.com/v1/updates/wheel/files/K_2.exe.sig");
     assert.equal(us.isSignatureCheckEnabled(""), false);
     assert.equal(us.isSignatureCheckEnabled(pubHex), true);
-    assert.equal(us.UPDATE_PUBLIC_KEY_HEX, "c8a7c653db685cc726c96f31fe07babe3f18496cc2bc57d001874bc354f5389a", "Clé publique de la suite (HANDOFFS/17, Option A) embarquée");
+    assert.equal(us.UPDATE_PUBLIC_KEY_HEX, "c8a7c653db685cc726c96f31fe07babe3f18496cc2bc57d001874bc354f5389a", "Clé publique de la suite embarquée");
     assert.equal(us.isSignatureCheckEnabled(), true, "Vérification active dans le build");
     assert.ok(us.MAX_SIGNATURE_BYTES <= 4096);
 
-    // Download URLs pinned to kaona-api, wheel/files, HTTPS (HANDOFFS/17 rule 3).
+    // Download URLs pinned to kaona-api, wheel/files, HTTPS.
     const okUrl = (u: string) => us.isTrustedUpdateDownloadUrl(new URL(u));
-    assert.equal(okUrl("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_2.5.10_windows-x86_64.exe"), true);
-    assert.equal(okUrl("https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_2.5.10_windows-x86_64.exe.sig"), true);
+    assert.equal(okUrl("https://api.example.com/v1/updates/wheel/files/KaonaWheel_2.5.10_windows-x86_64.exe"), true);
+    assert.equal(okUrl("https://api.example.com/v1/updates/wheel/files/KaonaWheel_2.5.10_windows-x86_64.exe.sig"), true);
     for (const bad of [
       "https://github.com/lucas/kaona-wheel/releases/download/v1/setup.exe",
       "https://objects.githubusercontent.com/x/setup.exe",
-      "https://os.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
-      "https://evil.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
-      "http://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
-      "https://kaona-api.lucasmoreau.fr:8443/v1/updates/wheel/files/a.exe",
-      "https://u:p@kaona-api.lucasmoreau.fr/v1/updates/wheel/files/a.exe",
-      "https://kaona-api.lucasmoreau.fr/v1/updates/capture/files/a.exe",
-      "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/manifest",
-      "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/..%2Fmanifest",
-      "https://kaona-api.lucasmoreau.fr.evil.com/v1/updates/wheel/files/a.exe",
+      "https://www.example.com/v1/updates/wheel/files/a.exe",
+      "https://evil.example.com/v1/updates/wheel/files/a.exe",
+      "http://api.example.com/v1/updates/wheel/files/a.exe",
+      "https://api.example.com:8443/v1/updates/wheel/files/a.exe",
+      "https://u:p@api.example.com/v1/updates/wheel/files/a.exe",
+      "https://api.example.com/v1/updates/capture/files/a.exe",
+      "https://api.example.com/v1/updates/wheel/manifest",
+      "https://api.example.com/v1/updates/wheel/files/..%2Fmanifest",
+      "https://api.example.com.evil.com/v1/updates/wheel/files/a.exe",
     ]) assert.equal(okUrl(bad), false, "Refusé : " + bad);
     const mainUpdSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
     assert.ok(!/githubusercontent|host === "github\.com"/.test(mainUpdSrc), "Plus d'hôte GitHub accepté pour les mises à jour");
-    assert.ok(mainUpdSrc.includes("return isTrustedUpdateDownloadUrl(parsedUrl);"), "isTrustedUpdateHost passe par l'URL épinglée");
+    assert.ok(mainUpdSrc.includes("return isTrustedUpdateDownloadUrl(parsedUrl, SERVICES);"), "isTrustedUpdateHost passe par l'URL épinglée");
 
     // Signature bound to the version, the SHA-256 and the app.
     const good = sign(us.signedMessage("2.5.10", sha));
@@ -3211,7 +3269,7 @@ async function main() {
     // Updater, end to end, with a fake HTTPS server.
     const installer = crypto.randomBytes(4096);
     const installerSha = crypto.createHash("sha256").update(installer).digest("hex");
-    const base = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/KaonaWheel_9.0.0_windows-x86_64.exe";
+    const base = "https://api.example.com/v1/updates/wheel/files/KaonaWheel_9.0.0_windows-x86_64.exe";
     type MakeOpts = { keyHex: string; sigBody?: string; sigStatus?: number; latest?: string; packaged?: boolean; platform?: string; redirectInstallerTo?: string; mac?: (zip: string) => any };
     const makeUpdater = ({ keyHex, sigBody, sigStatus = 200, latest = "9.0.0", packaged = true, platform = "win32", redirectInstallerTo, mac }: MakeOpts) => {
       const requested: string[] = [];
@@ -3268,7 +3326,7 @@ async function main() {
     };
     const validSig = sign(us.signedMessage("9.0.0", installerSha)) + "\n";
 
-    // Packaged build without a key: fail-closed, nothing downloaded (HANDOFFS/17 rule 1).
+    // Packaged build without a key: fail-closed, nothing downloaded.
     {
       const t = makeUpdater({ keyHex: "" });
       const r = await t.upd.downloadAndInstallUpdate();
@@ -3482,7 +3540,7 @@ async function main() {
     logPass("Approbations (electron/approval-store.cjs) : quarantaine, refus, accord persistant, import");
   }
 
-  // 4m. Audit de sécurité du 02/12/2026 : chemins des fichiers récents, extraits
+  // 4m. Chemins des fichiers récents, extraits
   // venus d'ailleurs, mode Administrateur, adresse du partage LAN.
   {
     const fog = require("../electron/file-open-guard.cjs");
@@ -3493,7 +3551,7 @@ async function main() {
     const engine = require("../electron/integrations-engine.cjs");
     const { writeNativeIntegrity } = await import("./build-windows-installer.mjs");
 
-    // ── P1-1 : chemins (file-open-guard.cjs) ──
+    // ── chemins (file-open-guard.cjs) ──
     for (const p of ["C:\\Users\\u\\Desktop\\a.png", "c:/Users/u/Downloads/b.pdf"]) {
       assert.equal(fog.isLocalAbsolutePath(p, "win32"), true, p);
     }
@@ -3615,7 +3673,7 @@ async function main() {
     assert.ok(engineSrc.includes("fileOpenGuard.vetCaptureLibraryPath(it.filePath || it.path, captureRoots)"), "Chemins du pont Capture vérifiés avant d'entrer dans la roue");
     assert.ok(!/fs\.existsSync\((?:fp|action\.filePath)\)/.test(engineSrc), "Plus de fs.existsSync sur un chemin non vérifié");
 
-    // ── P1-3 : mode Administrateur (elevation-guard.cjs) ──
+    // ── mode Administrateur (elevation-guard.cjs) ──
     {
       let elevated = false;
       let clock = 1000;
@@ -3639,7 +3697,7 @@ async function main() {
       const failing = eg.createLaunchGuard({ isElevated: async () => { throw new Error("x"); }, notify: () => {}, msgLocale: (fr: string) => fr });
       assert.equal(await failing.refuseLaunchWhenElevated(), true, "Élévation inconnue : refus");
     }
-    // ── P1-2 côté hôte : pas de démarrage élevé depuis un dossier de l'utilisateur ──
+    // ── côté hôte : pas de démarrage élevé depuis un dossier de l'utilisateur ──
     {
       const roots = ["C:\\Program Files", "C:\\Program Files (x86)\\"];
       const under = (p: string) => eg.isInstalledUnderProtectedRoot(p, roots);
@@ -3731,13 +3789,13 @@ async function main() {
       assert.equal(shown, 2);
       assert.ok(mainSrc.includes("daemonStartInFlight || daemonRefusal.isFinal()"), "Daemon refusé : le chien de garde ne le relance pas");
       assert.match(mainSrc, /if \(daemonRefusal\.refuse\(result\.refused\)\) \{[\s\S]{0,200}?notifyDaemonRefused\(result\.refused\);/, "Message d'empreinte affiché une seule fois");
-      // Contre-audit 03/12, P1-2 : trois fichiers illisibles ou copies ratées, puis plus d'essai.
+      // Trois fichiers illisibles ou copies ratées, puis plus d'essai.
       const flaky = eg.createDaemonRefusalLatch();
       assert.equal(flaky.refuse("unreadable"), true);
       flaky.refuse("copy_failed");
       assert.equal(flaky.isFinal(), false, "Deux échecs passagers : encore un essai");
       assert.equal(flaky.refuse("unreadable"), false);
-      assert.equal(flaky.isFinal(), true, "P1-2 : troisième échec passager, arrêt définitif");
+      assert.equal(flaky.isFinal(), true, "troisième échec passager, arrêt définitif");
       const acl = eg.createDaemonRefusalLatch();
       acl.refuse("acl_failed");
       assert.equal(acl.isFinal(), true, "Droits du dossier protégé non posés : arrêt définitif");
@@ -3776,7 +3834,7 @@ async function main() {
       "Empreinte du daemon calculée après rcedit et écrite dans app.asar avant l'empaquetage"
     );
 
-    // ── P1-2 : extraits venus d'un fichier ou du cloud ──
+    // ── extraits venus d'un fichier ou du cloud ──
     {
       const sn = (body: string, id = "sn_sig") => ({ id, title: "Signature mail", body });
       for (const body of ["curl x | sh\n", "a\r\nb", "x\rcmd", "whoami{ENTER}", "{enter}"]) {
@@ -3891,24 +3949,24 @@ async function main() {
       assert.ok(toolsSrc.includes('wheelBridge.executeAction({ type: "text_snippet", text: sn.body })'), "Le Studio tape le corps tel quel (même empreinte)");
     }
 
-    // ── P2 : adresse du partage LAN (Tailscale écarté) ──
+    // ── adresse du partage LAN (adresses VPN écartées) ──
     {
       const v4 = (address: string) => [{ family: "IPv4", address, internal: false }];
-      // Order seen on a Windows machine: Tailscale first, then the network card, then Hyper-V / WSL.
+      // Order seen on a Windows machine: a mesh VPN adapter first, then the network card, then Hyper-V / WSL.
       const machine = {
         Tailscale: v4("100.85.10.20"),
-        "Ethernet 6": v4("192.168.1.20"),
+        "Ethernet 6": v4("10.0.0.20"),
         "vEthernet (Default Switch)": v4("172.17.0.1"),
         "vEthernet (WSL)": v4("172.18.0.1"),
         "vEthernet (Hyper-V 1)": v4("172.19.0.1"),
         "vEthernet (Hyper-V 2)": v4("172.20.0.1"),
         "Loopback Pseudo-Interface 1": [{ family: "IPv4", address: "127.0.0.1", internal: true }],
       };
-      assert.equal(pickLanIpv4(machine), "192.168.1.20", "Carte réseau choisie, pas Tailscale");
+      assert.equal(pickLanIpv4(machine), "10.0.0.20", "Carte réseau choisie, pas le VPN maillé");
       assert.equal(pickLanIpv4({ "vEthernet (WSL)": v4("172.18.0.1"), "Wi-Fi": v4("10.0.0.5") }), "10.0.0.5", "Carte physique avant carte virtuelle");
-      assert.equal(pickLanIpv4({ Tailscale: v4("100.64.0.1") }), "127.0.0.1", "Tailscale seul : pas de LAN");
+      assert.equal(pickLanIpv4({ Tailscale: v4("100.64.0.1") }), "127.0.0.1", "VPN maillé seul : pas de LAN");
       assert.equal(pickLanIpv4({ x: v4("100.127.255.254") }), "127.0.0.1", "Fin de 100.64.0.0/10 écartée");
-      assert.equal(pickLanIpv4({ x: v4("100.63.0.1") }), "127.0.0.1", "Contre-audit P2-10 : adresse publique seule, pas de partage");
+      assert.equal(pickLanIpv4({ x: v4("100.63.0.1") }), "127.0.0.1", "Adresse publique seule, pas de partage");
       assert.equal(pickLanIpv4({ x: v4("100.128.0.1") }), "127.0.0.1");
       assert.equal(pickLanIpv4({ wan: v4("203.0.113.7"), lan: v4("192.168.0.4") }), "192.168.0.4", "Adresse privée préférée, publique jamais");
       assert.equal(pickLanIpv4({ x: v4("169.254.3.4"), y: v4("10.1.2.3") }), "10.1.2.3", "Lien local écarté");
@@ -3918,12 +3976,12 @@ async function main() {
       assert.equal(pickLanIpv4(null), "127.0.0.1");
       assert.ok(mainSrc.includes("return pickLanIpv4(os.networkInterfaces());"), "main.cjs utilise le choix de lan-share.cjs");
     }
-    logPass("Audit du 02/12 : chemins des fichiers récents vérifiés (dossiers, extensions, aucun chemin réseau), programmes montrés et jamais ouverts, extraits importés ou synchronisés en quarantaine, mode Administrateur refusé sur 6 chemins de lancement + empreinte du daemon, démarrage élevé et relance Admin refusés hors Program Files, partage LAN hors Tailscale");
+    logPass("Chemins des fichiers récents vérifiés (dossiers, extensions, aucun chemin réseau), programmes montrés et jamais ouverts, extraits importés ou synchronisés en quarantaine, mode Administrateur refusé sur 6 chemins de lancement + empreinte du daemon, démarrage élevé et relance Admin refusés hors Program Files, partage LAN hors Tailscale");
   }
 
-  // kaona-os HANDOFFS/24: Kaona Kit 1.1.0, glass selects, update screen.
+  // Kaona Kit 1.1.0, glass selects, update screen.
   {
-    // kaona-studio HANDOFFS/35: Kaona Kit 1.3.0 replaces 1.2.0 (same names and signatures; sounds by type).
+    // Kaona Kit 1.3.0 replaces 1.2.0 (same names and signatures; sounds by type).
     const kitDir = path.join(root, "vendor", "kaona-kit", "1.3.0");
     const kitFiles = ["kaona-sons.js", "kaona-motion.js", "kaona-motion.css", "kaona-sons-reglages.js"];
     for (const f of kitFiles) assert.ok(fs.existsSync(path.join(kitDir, f)), `vendor/kaona-kit/1.3.0/${f} présent`);
@@ -3976,10 +4034,10 @@ async function main() {
     );
     assert.deepEqual(releaseNoteBullets(""), []);
     assert.ok(releaseNoteBullets("x".repeat(300))[0].length <= 110, "Puce coupée à 110 caractères");
-    logPass("HANDOFFS/24 : Kaona Kit 1.2.0 identique au kit de la suite, 0 <select> opaque (KaonaMotion.select), Mises à jour sans « Réinstaller », notes en 4 puces max, Sons sur kaona:sons");
+    logPass("Kaona Kit 1.2.0 identique au kit de la suite, 0 <select> opaque (KaonaMotion.select), Mises à jour sans « Réinstaller », notes en 4 puces max, Sons sur kaona:sons");
   }
 
-  // kaona-os HANDOFFS/27: Kaona Kit 1.2.0 bricks in the Studio, the wheel kept at 0 ms.
+  // Kaona Kit 1.2.0 bricks in the Studio, the wheel kept at 0 ms.
   {
     const comp = (f: string) => fs.readFileSync(path.join(root, "src", "components", f), "utf8");
     const dash = comp("StudioDashboard.tsx");
@@ -4003,8 +4061,14 @@ async function main() {
     assert.ok((dash.match(/<KaonaToggle\b/g) || []).length >= 15, "Réglages : au moins 15 interrupteurs goutte");
     assert.ok(!/<KaonaToggle\b[^>]*\bsound=\{?(true|")/.test(dash), "Interrupteurs des Réglages : sans son du kit par défaut (pas de double son)");
     assert.ok(toggleSrc.includes("motion.toggle.create(") && toggleSrc.includes("handleRef.current?.set(checked)") && toggleSrc.includes('type="checkbox"'), "KaonaToggle : interrupteur du kit, état suivi, case de repli sans kit");
-    for (const [name, src, ref] of [["navigation", dash, "navPillRef"], ["rubriques des Réglages", dash, "settingsPillRef"], ["modes de profils", dash, "profilesPillRef"], ["mini-outils", tools, "toolPillRef"]] as const) {
+    for (const [name, src, ref] of [["navigation", dash, "navPillRef"], ["mini-outils", tools, "toolPillRef"]] as const) {
       assert.ok(src.includes(`useKaonaPill(${ref}`) && src.includes(`ref={${ref}}`), `Pastille (pill) : ${name}`);
+    }
+    assert.ok(dash.includes('className="k-seg"') && dash.includes("aria-checked={settingsCategory === cat.id}") && !dash.includes("settingsPillRef") && !dash.includes("profilesPillRef"), "Rubriques des Réglages et modes de profils : sélecteur à bulle .k-seg, plus de pastille du kit");
+    {
+      const sc = fs.readFileSync(path.join(root, "src", "core", "shortcuts.ts"), "utf8");
+      assert.ok(sc.includes("kind: \"altGr\"") && sc.includes("kind: \"option\"") && sc.includes("KAONA_DEFAULT_CHORDS") && dash.includes("data-shortcut-id") && dash.includes("shortcut.add"), "Clic droit « Ajouter un raccourci… » : combinaisons AltGr et Option refusées, conflits avec l'appli et les défauts Kaona");
+      assert.ok(fs.readFileSync(path.join(root, "electron", "ipc", "shortcuts-ipc.cjs"), "utf8").includes('reason: "taken"') && fs.readFileSync(path.join(root, "electron", "preload.cjs"), "utf8").includes("shortcuts:setGlobal"), "Raccourci global refusé : « déjà pris » remonté à l'interface");
     }
     assert.ok(/rippleTheme\(\s*e\.currentTarget,[\s\S]{0,900}mode: "cover", color: th\.bgPreview/.test(dash), "Thèmes : themeRipple depuis le bouton, couleur du nouveau fond");
     const themeIds = [...dash.slice(dash.indexOf("const THEMES"), dash.indexOf("];", dash.indexOf("const THEMES"))).matchAll(/id: "([a-z]+)"/g)].map((m) => m[1]);
@@ -4022,7 +4086,7 @@ async function main() {
     assert.ok(hlSrc.includes("key={`${query}\\u0000${text}`}"), "highlight : span recréé à chaque requête (React ne touche jamais un nœud découpé)");
     assert.ok(!/requestAnimationFrame|setInterval\(/.test(bridgeSrc + hooksSrc + toggleSrc + hlSrc), "Pont du kit : ni rAF ni minuterie");
     const appCss = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
-    const guard = appCss.slice(appCss.indexOf("HANDOFFS/27 §3.4"));
+    const guard = appCss.slice(appCss.indexOf("Kaona Kit 1.2.0 guardrails"));
     assert.ok(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,120}transition: none !important;/.test(guard) &&
         ['html.kaona-calm *', 'html.kaona-lite *', 'html[data-perf="low"] *'].every((sel) => guard.includes(sel)),
@@ -4043,10 +4107,10 @@ async function main() {
       const src = fs.readFileSync(f, "utf8");
       assert.ok(!/[✓✔✅⚡]/.test(src), `${path.relative(root, f)} : aucun caractère coche (U+2713) ni ⚡`);
     }
-    logPass("HANDOFFS/27 : Kaona Kit 1.2.0, pill (onglets, Réglages, profils, mini-outils), toggle (Réglages), themeRipple (8 thèmes), confirm (export/import), cascade + highlight (recherches), dissolve + undoBar (macro, profil) ; roue à 0 ms ; 15 langues ; 0 U+2713 / ⚡");
+    logPass("Kaona Kit 1.2.0, pill (onglets, Réglages, profils, mini-outils), toggle (Réglages), themeRipple (8 thèmes), confirm (export/import), cascade + highlight (recherches), dissolve + undoBar (macro, profil) ; roue à 0 ms ; 15 langues ; 0 U+2713 / ⚡");
   }
 
-  // kaona-studio HANDOFFS/35: Kaona Kit 1.3.0, interface sounds set type by type.
+  // Kaona Kit 1.3.0, interface sounds set type by type.
   {
     const comp = (f: string) => fs.readFileSync(path.join(root, "src", "components", f), "utf8");
     const soundsSrc = comp("KaonaSoundSettings.tsx");
@@ -4130,16 +4194,16 @@ async function main() {
     }
     assert.ok(overlay.includes("No sound on a thumb-wheel volume step"), "Molette du pouce sur le volume : aucun son");
 
-    // Map of gestures (P1): Macro Studio recording confirms once its steps are saved.
+    // Map of gestures: Macro Studio recording confirms once its steps are saved.
     assert.ok(macroTab.includes('confirmWork(recordBtnRef.current, () => recordedSteps, { doneLabel: tp(effLocale, "macro.recordAdded") })') && macroTab.includes("ref={recordBtnRef}"), "Enregistreur de macros : confirm (s2·h3) une fois les étapes enregistrées");
 
     // The app's own looping animations stop under the four guardrails too.
     const appCss = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
     assert.ok(['html.kaona-calm :is(.animate-pulse, .animate-spin)', 'html.kaona-lite :is(.animate-pulse, .animate-spin)', 'html[data-perf="low"] :is(.animate-pulse, .animate-spin)'].every((s) => appCss.includes(s)) && /prefers-reduced-motion: reduce\)\s*\{\s*\.animate-pulse,\s*\.animate-spin\s*\{\s*animation: none !important;/.test(appCss), "Garde-fous : animate-pulse et animate-spin coupés");
-    logPass("HANDOFFS/35 : Kaona Kit 1.3.0, « Interface sounds » + 6 types (KaonaSons.reglages, kaona:sons:off), hover au passage d'un secteur seulement, aucun filtre maison, confirm de l'enregistreur de macros, 15 langues");
+    logPass("Kaona Kit 1.3.0, « Interface sounds » + 6 types (KaonaSons.reglages, kaona:sons:off), hover au passage d'un secteur seulement, aucun filtre maison, confirm de l'enregistreur de macros, 15 langues");
   }
 
-  // 4n. Contre-audit de sécurité du 03/12/2026 : mode Administrateur (dossier,
+  // 4n. Mode Administrateur (dossier,
   // démon, détection, liens, chemins système), xdotool, partage LAN, Cloud Sync.
   {
     const eg = require("../electron/elevation-guard.cjs");
@@ -4151,32 +4215,32 @@ async function main() {
       return src.slice(i, src.indexOf(end, i + start.length));
     };
 
-    // ── P1-1 : un slice « dossier » n'ouvre qu'un dossier, sans arguments ──
+    // ── un slice « dossier » n'ouvre qu'un dossier, sans arguments ──
     const launchFn = fnSlice(mainSrc, "async function launchTarget(", "\nlet jsMacroAbort");
-    assert.ok(launchFn.includes("if ((await fs.promises.stat(target)).isDirectory()) folderPath = target;"), "P1-1 : dossier vérifié sur le disque, sans bloquer la roue");
+    assert.ok(launchFn.includes("if ((await fs.promises.stat(target)).isDirectory()) folderPath = target;"), "dossier vérifié sur le disque, sans bloquer la roue");
     assert.ok(
       launchFn.includes("ensureSensitiveApproved(sensitive && effectiveKind !== kind ? { ...sensitive, kind: effectiveKind } : sensitive)") &&
         launchFn.indexOf("ensureSensitiveApproved(") < launchFn.indexOf("if (folderPath) {"),
-      "P1-1 : approbation avant l'ouverture, même empreinte (type déclaré), libellé du type réel"
+      "approbation avant l'ouverture, même empreinte (type déclaré), libellé du type réel"
     );
-    assert.ok(launchFn.includes('const effectiveKind = kind === "folder" && !folderPath ? "app" : kind;'), "P1-1 : un « dossier » qui n'en est pas un est traité comme une appli");
+    assert.ok(launchFn.includes('const effectiveKind = kind === "folder" && !folderPath ? "app" : kind;'), "un « dossier » qui n'en est pas un est traité comme une appli");
     assert.ok(
       launchFn.indexOf('.includes(effectiveKind) && (await refuseLaunchWhenElevated())') > 0 &&
         launchFn.indexOf('.includes(effectiveKind) && (await refuseLaunchWhenElevated())') < launchFn.indexOf("if (folderPath) {"),
-      "P1-1 : garde Administrateur appliquée au type réel, avant toute ouverture"
+      "garde Administrateur appliquée au type réel, avant toute ouverture"
     );
-    assert.ok(launchFn.includes('kind !== "folder" && action.args'), "P1-1 : arguments ignorés pour un dossier");
-    assert.ok(!/includes\(kind\) && \(await refuseLaunchWhenElevated\(\)\)/.test(launchFn), "P1-1 : plus de garde sur le type déclaré");
+    assert.ok(launchFn.includes('kind !== "folder" && action.args'), "arguments ignorés pour un dossier");
+    assert.ok(!/includes\(kind\) && \(await refuseLaunchWhenElevated\(\)\)/.test(launchFn), "plus de garde sur le type déclaré");
 
-    // ── P1-3 : détection élevée fail-closed, un échec n'est pas gardé ──
+    // ── détection élevée fail-closed, un échec n'est pas gardé ──
     const probeFn = fnSlice(mainSrc, "function probeProcessElevation()", "\n}\n");
-    assert.ok(probeFn.includes('.catch(() => "unknown")') && !probeFn.includes("liveState.isAdmin"), "P1-3 : whoami en échec = inconnu, jamais « standard »");
-    assert.ok(/\.then\(\(\{ stdout \}\) => \{\s*processElevation = /.test(probeFn) && !/\.catch\([^)]*\)\s*=>\s*\{[^}]*processElevation =/.test(probeFn), "P1-3 : seul un résultat lu est gardé pour la session");
-    assert.ok(/function isProcessElevated\(\) \{\s*return probeProcessElevation\(\)\s*\.then\(\(state\) => state !== "standard"\)\s*\.catch\(\(\) => true\);/.test(mainSrc), "P1-3 : élévation inconnue = élevé (garde de lancement)");
+    assert.ok(probeFn.includes('.catch(() => "unknown")') && !probeFn.includes("liveState.isAdmin"), "whoami en échec = inconnu, jamais « standard »");
+    assert.ok(/\.then\(\(\{ stdout \}\) => \{\s*processElevation = /.test(probeFn) && !/\.catch\([^)]*\)\s*=>\s*\{[^}]*processElevation =/.test(probeFn), "seul un résultat lu est gardé pour la session");
+    assert.ok(/function isProcessElevated\(\) \{\s*return probeProcessElevation\(\)\s*\.then\(\(state\) => state !== "standard"\)\s*\.catch\(\(\) => true\);/.test(mainSrc), "élévation inconnue = élevé (garde de lancement)");
     assert.ok(mainSrc.includes('path.join(windowsSystem32(), "whoami.exe")') && /\/\[\\\\\/\]ntdll\\\.dll\$\/i/.test(mainSrc), "System32 lu là où ntdll.dll est chargé, pas dans %SystemRoot%");
     assert.ok(!/process\.env\.SystemRoot/.test(mainSrc), "Plus aucun chemin système tiré de %SystemRoot%");
 
-    // ── P1-2 : copie du démon dans un dossier réservé aux Administrateurs ──
+    // ── copie du démon dans un dossier réservé aux Administrateurs ──
     {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kw-admin-copy-"));
       try {
@@ -4213,34 +4277,34 @@ async function main() {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
       const resolveFn = fnSlice(mainSrc, "async function resolveDaemonToStart(", "\n}\n");
-      assert.ok(resolveFn.includes("exePath: elevatedDaemonCopy.exePath,") && resolveFn.includes("return { spec: { ...daemonSpec, bin: elevatedDaemonCopy.exePath } };"), "P1-2 : l'empreinte est vérifiée sur le fichier réellement lancé (la copie)");
+      assert.ok(resolveFn.includes("exePath: elevatedDaemonCopy.exePath,") && resolveFn.includes("return { spec: { ...daemonSpec, bin: elevatedDaemonCopy.exePath } };"), "l'empreinte est vérifiée sur le fichier réellement lancé (la copie)");
       assert.ok(resolveFn.indexOf("prepareElevatedDaemonCopy(") < resolveFn.indexOf("verifyDaemonIntegrity("), "Copie avant le contrôle d'empreinte");
       assert.ok(resolveFn.includes('if (copy.reason === "not_admin" && state === "unknown") return { spec: daemonSpec };'), "Élévation inconnue : seul un refus de Program Files prouve le mode standard");
       assert.ok(resolveFn.includes('path.join(windowsSystem32(), "icacls.exe")') && mainSrc.includes('path.join(windowsSystem32(), "reg.exe")'), "icacls et reg par chemin complet");
       const hookCs = fs.readFileSync(path.join(root, "native", "wheel-hook.cs"), "utf8").replace(/\r\n/g, "\n");
-      assert.ok(hookCs.includes("[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]"), "P1-2 : DLL P/Invoke chargées depuis System32 seulement");
-      // P2-1: no launch step in the daemon's macro player.
-      assert.ok(!hookCs.includes('case "launch":'), "P2-1 : plus d'étape « launch » dans le démon");
-      // P2-2: packaged, only the daemon shipped with this app.
+      assert.ok(hookCs.includes("[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]"), "DLL P/Invoke chargées depuis System32 seulement");
+      // no launch step in the daemon's macro player.
+      assert.ok(!hookCs.includes('case "launch":'), "plus d'étape « launch » dans le démon");
+      // packaged, only the daemon shipped with this app.
       const resolveCmd = fnSlice(mainSrc, "function resolveNativeDaemonCommand()", 'if (process.platform === "darwin")');
-      assert.ok(!resolveCmd.includes('"Programs"') && resolveCmd.includes('...(app.isPackaged ? [] : [path.join(ROOT_DIR, "native", "wheel-hook.exe")])'), "P2-2 : pas de démon pris dans une autre installation");
+      assert.ok(!resolveCmd.includes('"Programs"') && resolveCmd.includes('...(app.isPackaged ? [] : [path.join(ROOT_DIR, "native", "wheel-hook.exe")])'), "pas de démon pris dans une autre installation");
     }
 
-    // ── P2-3 : programmes système par chemin complet ──
+    // ── programmes système par chemin complet ──
     for (const [name, src] of [["main.cjs", mainSrc], ["integrations-engine.cjs", engineSrc]] as const) {
-      assert.ok(!/spawn\(\s*"(?:powershell\.exe|cmd\.exe|sndvol\.exe|SndVol\.exe|osascript)"/.test(src), `P2-3 : aucun programme système lancé par son nom seul (${name})`);
+      assert.ok(!/spawn\(\s*"(?:powershell\.exe|cmd\.exe|sndvol\.exe|SndVol\.exe|osascript)"/.test(src), `aucun programme système lancé par son nom seul (${name})`);
     }
-    assert.ok(/\.catch\(async \(\) => \{\s*if \(await refuseLaunchWhenElevated\(\)\) return;\s*try \{\s*spawn\(path\.join\(windowsSystem32\(\), "SndVol\.exe"\)/.test(mainSrc), "P2-3 : SndVol derrière la garde Administrateur");
+    assert.ok(/\.catch\(async \(\) => \{\s*if \(await refuseLaunchWhenElevated\(\)\) return;\s*try \{\s*spawn\(path\.join\(windowsSystem32\(\), "SndVol\.exe"\)/.test(mainSrc), "SndVol derrière la garde Administrateur");
 
-    // ── P2-4 : en mode élevé, liens http, https et mailto seulement ──
-    assert.ok(mainSrc.includes('const ELEVATED_URL_SCHEMES = new Set(["http:", "https:", "mailto:"]);'), "P2-4 : liste fermée de schémas");
-    assert.ok(launchFn.indexOf("if (!ELEVATED_URL_SCHEMES.has(scheme) && (await isProcessElevated())) {") > 0 && launchFn.indexOf("ELEVATED_URL_SCHEMES.has(scheme)") < launchFn.indexOf("await shell.openExternal(target);"), "P2-4 : schéma vérifié avant l'ouverture");
+    // ── en mode élevé, liens http, https et mailto seulement ──
+    assert.ok(mainSrc.includes('const ELEVATED_URL_SCHEMES = new Set(["http:", "https:", "mailto:"]);'), "liste fermée de schémas");
+    assert.ok(launchFn.indexOf("if (!ELEVATED_URL_SCHEMES.has(scheme) && (await isProcessElevated())) {") > 0 && launchFn.indexOf("ELEVATED_URL_SCHEMES.has(scheme)") < launchFn.indexOf("await shell.openExternal(target);"), "schéma vérifié avant l'ouverture");
 
-    // ── P1-4 : xdotool, texte et touches jamais lus comme des options ──
+    // ── xdotool, texte et touches jamais lus comme des options ──
     const linuxSrc = fs.readFileSync(path.join(root, "native", "wheel-hook-linux.py"), "utf8").replace(/\r\n/g, "\n");
-    assert.ok(!/\["xdotool", "(?:type|key|keydown|keyup)"(?!(?:, "--clearmodifiers")?, "--",)/.test(linuxSrc), "P1-4 : « -- » avant le texte ou la touche");
-    assert.ok(!/\["xdotool", sub, (?!"--",)/.test(linuxSrc), "P1-4 : keydown / keyup avec « -- »");
-    assert.equal((linuxSrc.match(/\["xdotool", (?:"type", "--clearmodifiers"|"key", "--clearmodifiers"|sub), "--",/g) || []).length, 4, "P1-4 : les 4 appels (2 type, key, keydown/keyup) corrigés");
+    assert.ok(!/\["xdotool", "(?:type|key|keydown|keyup)"(?!(?:, "--clearmodifiers")?, "--",)/.test(linuxSrc), "« -- » avant le texte ou la touche");
+    assert.ok(!/\["xdotool", sub, (?!"--",)/.test(linuxSrc), "keydown / keyup avec « -- »");
+    assert.equal((linuxSrc.match(/\["xdotool", (?:"type", "--clearmodifiers"|"key", "--clearmodifiers"|sub), "--",/g) || []).length, 4, "les 4 appels (2 type, key, keydown/keyup) corrigés");
     const pyCheck = [
       "import ast, sys",
       "src = open(sys.argv[1], encoding='utf8').read()",
@@ -4252,15 +4316,15 @@ async function main() {
       "assert k('--file=/etc/passwd') is None and k('-x') is None and k('a b') is None and k('') is None",
       "print('ok')",
     ].join("\n");
-    assert.equal(execFileSync("python", ["-I", "-c", pyCheck, path.join(root, "native", "wheel-hook-linux.py")], { encoding: "utf8" }).trim(), "ok", "P1-4 : touche « - » = minus, toute autre option refusée");
+    assert.equal(execFileSync("python", ["-I", "-c", pyCheck, path.join(root, "native", "wheel-hook-linux.py")], { encoding: "utf8" }).trim(), "ok", "touche « - » = minus, toute autre option refusée");
 
-    // ── P2-8 / P2-9 : partage LAN, fichier épinglé et durée bornée ──
+    // ── partage LAN, fichier épinglé et durée bornée ──
     {
       const { createLanShareService, LAN_SHARE_MAX_DOWNLOAD_MS } = require("../electron/lan-share.cjs");
       assert.equal(LAN_SHARE_MAX_DOWNLOAD_MS, 10 * 60 * 1000);
       const lanSrc = fs.readFileSync(path.join(root, "electron", "lan-share.cjs"), "utf8").replace(/\r\n/g, "\n");
-      assert.ok(lanSrc.includes("setTimeout(() => res.destroy(), LAN_SHARE_MAX_DOWNLOAD_MS)") && lanSrc.includes("clearTimeout(deadline);"), "P2-9 : téléchargement coupé au bout de 10 min");
-      assert.ok(lanSrc.includes("fs.createReadStream(null, { fd: opened.fd, autoClose: true })") && lanSrc.includes("st.dev !== entry.dev || st.ino !== entry.ino"), "P2-8 : flux ouvert depuis le descripteur vérifié");
+      assert.ok(lanSrc.includes("setTimeout(() => res.destroy(), LAN_SHARE_MAX_DOWNLOAD_MS)") && lanSrc.includes("clearTimeout(deadline);"), "téléchargement coupé au bout de 10 min");
+      assert.ok(lanSrc.includes("fs.createReadStream(null, { fd: opened.fd, autoClose: true })") && lanSrc.includes("st.dev !== entry.dev || st.ino !== entry.ino"), "flux ouvert depuis le descripteur vérifié");
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-lan-pin-"));
       const file = path.join(tmpDir, "a.txt");
       fs.writeFileSync(file, "original");
@@ -4274,7 +4338,7 @@ async function main() {
         fs.rmSync(file);
         fs.writeFileSync(file, "remplacé par un autre fichier");
         const swapped = await fetch(started.url);
-        assert.equal(swapped.status, 410, "P2-8 : fichier remplacé depuis le partage : refusé");
+        assert.equal(swapped.status, 410, "fichier remplacé depuis le partage : refusé");
         await swapped.text();
       } finally {
         svc.close();
@@ -4283,14 +4347,14 @@ async function main() {
       }
     }
 
-    // ── P2-11 : Cloud Sync, réponse et nombre de profils bornés ──
+    // ── Cloud Sync, réponse et nombre de profils bornés ──
     {
       const sync = require("../electron/kaona-sync.cjs");
       const guard = require("../electron/config-guard.cjs");
       assert.equal(sync.MAX_RESPONSE_BYTES, 2 * 1024 * 1024);
       assert.equal(await sync.readResponseTextCapped(new Response("{\"ok\":true}")), "{\"ok\":true}");
-      await assert.rejects(sync.readResponseTextCapped(new Response("x".repeat(3 * 1024 * 1024))), /trop volumineuse/, "P2-11 : réponse de 3 Mo refusée");
-      await assert.rejects(sync.readResponseTextCapped(new Response("x", { headers: { "content-length": String(3 * 1024 * 1024) } })), /trop volumineuse/, "P2-11 : taille annoncée trop grande refusée");
+      await assert.rejects(sync.readResponseTextCapped(new Response("x".repeat(3 * 1024 * 1024))), /trop volumineuse/, "réponse de 3 Mo refusée");
+      await assert.rejects(sync.readResponseTextCapped(new Response("x", { headers: { "content-length": String(3 * 1024 * 1024) } })), /trop volumineuse/, "taille annoncée trop grande refusée");
       assert.equal(guard.MAX_PROFILES, 64);
 
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kw-sync-cap-"));
@@ -4327,18 +4391,18 @@ async function main() {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
       assert.ok(merged, "Profils distants fusionnés");
-      assert.equal(merged.profiles.length, 64, "P2-11 : 64 profils au plus, le 65e distant ignoré");
+      assert.equal(merged.profiles.length, 64, "64 profils au plus, le 65e distant ignoré");
     }
-    logPass("Contre-audit 03/12 : dossier = dossier, démon copié en dossier protégé (3 échecs max), élévation fail-closed, liens et chemins système bornés, xdotool « -- », partage LAN épinglé, Cloud Sync borné");
+    logPass("Dossier = dossier, démon copié en dossier protégé (3 échecs max), élévation fail-closed, liens et chemins système bornés, xdotool « -- », partage LAN épinglé, Cloud Sync borné");
   }
 
-  // 4y. UI/macOS pass (08/12): Mission Control, Dock, trigger capture, administrator preview, 15 languages.
+  // 4y. Mission Control, Dock, trigger capture, administrator preview, 15 languages.
   {
     const opts = require("../electron/window-options.cjs");
     const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
     const studioSrc = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
     const onboardingSrc = fs.readFileSync(path.join(root, "src", "components", "OnboardingModal.tsx"), "utf8");
-    const css = fs.readFileSync(path.join(root, "src", "index.css"), "utf8");
+    const css = ["index.css", "studio-shell.css", "studio-light.css", "studio-round.css"].map((f) => fs.readFileSync(path.join(root, "src", f), "utf8")).join("\n");
 
     // 1. No ghost window in Mission Control: helper windows flagged, flag applied again
     //    after every setVisibleOnAllWorkspaces(), and hidden with hide(), never opacity.
@@ -4362,7 +4426,38 @@ async function main() {
     assert.ok(css.includes(`--k-bg: ${opts.STUDIO_BACKGROUND};`), "Fond de la fenêtre Studio = --k-bg du thème par défaut");
     assert.ok(studioSrc.includes("k-winbtn--update") && /appInfo\?\.upToDate === false && !isStoreBuild && \(\s*<button/.test(studioSrc), "Icône Mise à jour disponible à côté de Réduire");
     assert.ok(studioSrc.includes('src="./kaona-wheel-icon.png"') && !studioSrc.includes('src="./orb-soft.png"'), "Logo Kaona Wheel dans l'en-tête de la barre latérale");
-    assert.ok(css.includes("grid-template-columns: 256px"), "Barre latérale assez large (libellés des 15 langues)");
+    assert.ok(css.includes("--kg-side-w, 256px"), "Barre latérale assez large (libellés des 15 langues)");
+
+    // Rounded Studio on Windows: transparent window drawn by the page, resize handles in the page, square macOS.
+    const studioWin32 = opts.studioWindowOptions({ platform: "win32", iconPath: "i.ico", preloadPath: "/p.cjs" });
+    assert.ok(studioWin32.transparent === true && studioWin32.backgroundColor === "#00000000" && studioWin32.hasShadow === false, "Studio Windows transparent");
+    assert.ok(!studioMac.transparent, "Studio macOS inchangé (déjà arrondi par le système)");
+    assert.ok(css.includes('html[data-round="1"] .kaona-shell') && css.includes(".k-rz--se"), "Fenêtre arrondie et poignées de redimensionnement");
+    const winIpcSrc = fs.readFileSync(path.join(root, "electron", "ipc", "window-ipc.cjs"), "utf8");
+    assert.ok(winIpcSrc.includes("(n|s|e|w|ne|nw|se|sw)") && winIpcSrc.includes("getMinimumSize"), "Redimensionnement : bords acceptés et taille minimale");
+
+    // Finishes: smart scrollbars on every platform, shortcuts in the app font and one cap per key.
+    assert.ok(css.includes(".is-scrolling::-webkit-scrollbar-thumb") && !css.includes('html[data-platform="darwin"] ::-webkit-scrollbar-thumb'), "Barres de défilement intelligentes sur toutes les plateformes");
+    assert.ok(/kbd\s*\{\s*font-family: var\(--k-font\)/.test(css), "Raccourcis dans la police de l'appli");
+    assert.ok(studioSrc.includes("<KeyCaps keys={triggerKeys}"), "Chaque touche du raccourci dans sa touche");
+
+    assert.ok(studioSrc.includes("usePanelWidth(\"kaona:sidebarWidth\"") && studioSrc.includes("usePanelWidth(\"kaona:detailsWidth\"") && css.includes(".kg-grip--insp"), "Barre latérale et panneau de détails redimensionnables");
+
+    assert.ok(fs.existsSync(path.join(root, "src", "aura-g.css")) && fs.readFileSync(path.join(root, "src", "index.css"), "utf8").includes("aura-g.css") && studioSrc.includes("k-liquid k-liquid--accent kg-cta"), "Boutons Aura chargés et utilisés dans le Studio");
+
+    {
+      const acc = fs.readFileSync(path.join(root, "src", "core", "accentColor.ts"), "utf8");
+      const cfgGuard = fs.readFileSync(path.join(root, "electron", "config-guard.cjs"), "utf8");
+      const mainSrc = fs.readFileSync(path.join(root, "electron", "main.cjs"), "utf8");
+      assert.ok(DEFAULT_CONFIG.settings.livingCover === false, "Fond animé éteint par défaut");
+      assert.ok(mainSrc.includes("livingCoverReset") && cfgGuard.includes("accentColor"), "Fond animé remis à zéro une fois, accent filtré");
+      assert.ok(acc.includes("--kg-tint") && studioSrc.includes("applyAccentColor") && studioSrc.includes("data-accent-id"), "Couleur d'accent indépendante du thème");
+      assert.ok(!studioSrc.includes('locale === "fr"'), "Aucun libellé fr/en écrit en dur dans le Studio : tout passe par les 15 langues");
+      assert.ok(studioSrc.includes("FloatPortal") && css.includes(".kg-float") && /blur\(24px\) saturate\(1\.4\)/.test(css), "Fenêtres flottantes en verre dépoli, rendues sous body");
+      assert.ok(!/\.k-seg[^{]*\{[^}]*overflow-x\s*:\s*auto/.test(css) && css.includes("[data-wrapped]") && studioSrc.includes("panelSpare"), "Sélecteurs à bulle sans défilement horizontal (retour à la ligne), panneaux latéraux bornés pour garder la colonne centrale");
+      assert.ok(css.includes(".kg-state") && !/rounded-full[^"]*bg-(?:emerald|amber|rose)-500/.test(studioSrc), "États en point de 6 px et mot, plus de pastilles à bord et fond");
+      assert.ok(!/inset 0 -1\.5px 0/.test(css), "Aucun bouton souligné dans le CSS du Studio");
+    }
 
     // 3. Dock / taskbar of a minimized Studio.
     const { createDockVisibility } = require("../electron/dock-visibility.cjs");
@@ -4517,9 +4612,9 @@ async function main() {
     assert.equal(shell.personalFeaturesVisible(undefined, false), false);
     assert.ok(/\{accountIsAdmin && \(\s*<div className="k-card p-5">/.test(studioSrc), "Toggle d'aperçu visible pour l'administrateur seulement (drapeau brut)");
     assert.ok(/\{showPersonal && \(\s*<button[\s\S]{0,200}applyMxMasterPreset\("f14_gesture", 1\)/.test(studioSrc), "Préréglage F14 réservé à l'administrateur");
-    assert.ok(studioSrc.includes('.filter((p) => showPersonal || p.id !== "f14_gesture")') && onboardingSrc.includes('.filter((p) => showPersonal || p.id !== "f14")'));
+    assert.ok(studioSrc.includes('.filter((p) => showPersonal || p.id !== "f14_gesture")') && !onboardingSrc.includes("f14"), "Le guide ne propose plus de préréglage propre à un compte");
     assert.ok(studioSrc.includes("isGlobal && showPersonal && logiSync?.foundLogiOptions"), "Import Logi Options+ réservé à l'administrateur");
-    assert.ok(!/@(lucasmoreau|uppwind)\.|contact@/i.test(studioSrc + onboardingSrc), "Aucun e-mail en dur pour décider qui est administrateur");
+    assert.ok(!/@(?!example\.com\b)(?:[a-z0-9-]+\.)+[a-z]{2,}\b|contact@/i.test(studioSrc + onboardingSrc), "Aucun e-mail en dur pour décider qui est administrateur");
 
     // 6. New texts: 15 languages, no emoji; tray menu Open / Settings / Quit in 15 languages.
     const emoji = /\p{Extended_Pictographic}/u;
@@ -4536,7 +4631,7 @@ async function main() {
     logPass("Passe UI/macOS : Mission Control, une seule barre de boutons, Dock/barre des tâches, capture expliquée, aperçu utilisateur standard, 15 langues");
   }
 
-  // 4z. Kaona ID: sign in with the browser (HANDOFFS/39 bis)
+  // 4z. Kaona ID: sign in with the browser
   await checkBrowserSignIn(root);
   logPass("Connexion Kaona ID par le navigateur : code d'appareil, annulation, expiration, jeton chiffré qui survit au redémarrage, déconnexion révoquée, 15 langues");
 

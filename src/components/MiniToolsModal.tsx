@@ -178,7 +178,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
   // QR Code Mobile state
   const [qrInput, setQrInput] = useState<string>(() => {
     const firstClip = clipboard.find((c) => c.kind === "text" && c.text)?.text;
-    return firstClip && firstClip.length <= 240 ? firstClip.trim() : "https://os.lucasmoreau.fr";
+    return firstClip && firstClip.length <= 240 ? firstClip.trim() : "https://example.com";
   });
 
   // Optional Remote Notes & Boards state (configured locally via private-integrations.json)
@@ -281,7 +281,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
       .catch(() => {});
   }, [initialRoadmapTarget]);
 
-  const qrMatrix = useMemo(() => generateQrMatrix(qrInput || "https://os.lucasmoreau.fr"), [qrInput]);
+  const qrMatrix = useMemo(() => generateQrMatrix(qrInput || "https://example.com"), [qrInput]);
 
   // Persistent Background Pomodoro / Focus Timer state (synced with Electron main process)
   const [timerTotalSec, setTimerTotalSec] = useState(25 * 60);
@@ -414,7 +414,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--k-dim)] hover:text-[var(--k-fg)] hover:bg-[var(--k-panel-2)] cursor-pointer"
+            className="k-aura k-aura--ghost k-aura--sm k-aura--icon"
             title={`${t(effLocale, "topbar.close")} (Esc)`}
           >
             <KaonaIcon name="X" size={16} />
@@ -455,7 +455,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           actionId: "open_remote_dashboard",
                         })
                       }
-                      className="px-2.5 py-1.5 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-medium text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
+                      className="k-liquid k-liquid--sm"
                     >
                       <KaonaIcon name="Layers" size={12} className="text-[var(--k-accent)]" />
                       <span>{roadmapSummary.hostLabel || "Dashboard"}</span>
@@ -472,7 +472,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           actionId: bIdx === 0 ? "open_remote_board_1" : "open_remote_board_2",
                         })
                       }
-                      className="px-2.5 py-1.5 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-medium text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
+                      className="k-liquid k-liquid--sm"
                     >
                       <KaonaIcon
                         name={bIdx === 0 ? "Sparkles" : "Globe"}
@@ -486,7 +486,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 <button
                   type="button"
                   onClick={() => refreshRoadmap(roadmapTarget)}
-                  className="px-2 py-1 rounded-lg bg-[var(--k-surface)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-muted)] hover:text-[var(--k-fg)] flex items-center gap-1 cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
                   <KaonaIcon name="RotateCcw" size={11} />
                   <span>{roadmapLoading ? "Sync…" : effLocale === "fr" ? "Actualiser" : "Refresh"}</span>
@@ -495,7 +495,8 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
 
               {/* Target Board Selector + Folder Selector */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                <div className="flex rounded-xl p-1 bg-[var(--k-panel)] border border-[var(--k-line)] md:col-span-2">
+                <div className="k-seg k-seg--fill md:col-span-2" role="radiogroup">
+                  <span className="k-seg__th" />
                   {(roadmapSummary?.boards && roadmapSummary.boards.length > 0
                     ? roadmapSummary.boards
                     : [
@@ -510,14 +511,11 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                         key={b.id}
                         type="button"
                         onClick={() => setRoadmapTarget(b.id)}
-                        className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                          isActive
-                            ? "k-btn-accent"
-                            : "text-[var(--k-muted)] hover:text-[var(--k-fg)]"
-                        }`}
+                        role="radio"
+                        aria-checked={isActive}
                       >
                         <KaonaIcon name={bIdx === 0 ? "Sparkles" : "Compass"} size={13} />
-                        <span>{b.title}</span>
+                        <span className="k-lab">{b.title}</span>
                       </button>
                     );
                   })}
@@ -657,7 +655,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                         setRoadmapStatus(res.error || "SSH error");
                       }
                     }}
-                    className="k-btn-accent px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className="k-liquid k-liquid--accent k-liquid--sm shrink-0"
                   >
                     <KaonaIcon name="Plus" size={13} />
                     <span>{effLocale === "fr" ? "Ajouter la note" : "Add Note"}</span>
@@ -686,7 +684,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="px-1.5 py-0.5 rounded bg-[var(--k-panel-2)] text-[10px] font-medium text-[var(--k-accent)]">
+                          <span className="kg-meta">
                             {note.folder}
                           </span>
                           {note.priority && (
@@ -706,9 +704,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           navigator.clipboard?.writeText(prompt);
                           setRoadmapStatus("Prompt copied");
                         }}
-                        className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-muted)] hover:text-[var(--k-accent)] shrink-0 cursor-pointer"
+                        className="k-liquid k-liquid--sm shrink-0"
                       >
-                        Prompt IA
+                        <span className="k-lab">Prompt IA</span>
                       </button>
                     </div>
                   ))}
@@ -751,10 +749,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     if (res.state) setLsState(res.state);
                     setLsStatus(res.message || res.error || "OK");
                   }}
-                  className="k-btn-accent px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                  className="k-liquid k-liquid--accent k-liquid--sm"
                 >
                   <KaonaIcon name="Send" size={12} />
-                  <span>→ {lsState.scpPeerLabel || "SSH Peer"}</span>
+                  <span>{lsState.scpPeerLabel || "SSH Peer"}</span>
                 </button>
               )}
               <button
@@ -764,7 +762,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   if (res.state) setLsState(res.state);
                   setLsStatus(res.message || res.error || "LocalSend");
                 }}
-                className="px-2.5 py-1.5 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs font-medium text-[var(--k-fg)] flex items-center gap-1.5 cursor-pointer"
+                className="k-liquid k-liquid--sm"
               >
                 <KaonaIcon name="Share2" size={12} className="text-[var(--k-accent)]" />
                 <span>LocalSend</span>
@@ -821,9 +819,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                             setLsStatus(scpRes.message || "Sent");
                           }
                         }}
-                        className="k-btn-accent px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+                        className="k-liquid k-liquid--accent k-liquid--sm"
                       >
-                        SCP…
+                        <span className="k-lab">SCP…</span>
                       </button>
                     )}
                     <button
@@ -833,9 +831,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                         if (res.state) setLsState(res.state);
                         if (res.message) setLsStatus(res.message);
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] text-[var(--k-fg)] cursor-pointer"
+                      className="k-liquid k-liquid--sm"
                     >
-                      LocalSend…
+                      <span className="k-lab">LocalSend…</span>
                     </button>
                   </div>
                 </div>
@@ -857,7 +855,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     haptics.confirmFire();
                     wheelBridge.openDropShelf();
                   }}
-                  className="k-btn-accent px-2.5 py-1 rounded-lg text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer"
+                  className="k-liquid k-liquid--accent k-liquid--sm"
                   title={tp(effLocale, "shelf.dragOutHint")}
                 >
                   <KaonaIcon name="Layers" size={11.5} />
@@ -870,9 +868,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     setLsState(st);
                     setLsStatus("Fichier sélectionné ajouté au Drop Shelf");
                   }}
-                  className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + Sélection Explorateur
+                  <span className="k-lab">+ Sélection Explorateur</span>
                 </button>
                 <button
                   type="button"
@@ -880,9 +878,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     const st = await wheelBridge.shelfAction({ op: "pick_add" });
                     setLsState(st);
                   }}
-                  className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + Parcourir…
+                  <span className="k-lab">+ Parcourir…</span>
                 </button>
                 {(lsState?.shelfFiles || []).length > 0 && (
                   <button
@@ -927,7 +925,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="px-1.5 py-0.5 rounded bg-[var(--k-panel-2)] text-[9.5px] text-[var(--k-accent)]">
+                      <span className="kg-meta">
                         {item.tag}
                       </span>
                       <span className="font-medium text-[var(--k-fg)] truncate">{item.name}</span>
@@ -950,10 +948,11 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           });
                           setLsStatus(res.message || res.error || "Sent");
                         }}
-                        className="k-btn-accent px-2 py-1 rounded text-[10.5px] font-medium cursor-pointer"
+                        className="k-liquid k-liquid--accent k-liquid--sm"
                         title={`SCP → ${lsState.scpPeerLabel || "SSH Peer"}`}
                       >
-                        → SCP
+                        <KaonaIcon name="Send" size={12} />
+                        <span className="k-lab">SCP</span>
                       </button>
                     )}
                     <button
@@ -1013,17 +1012,11 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
               type="button"
               onClick={() => onToggleClipboardPrivacy?.(!clipboardPrivacyGuard)}
               disabled={!onToggleClipboardPrivacy}
-              className={`px-2.5 py-2 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 transition ${
-                onToggleClipboardPrivacy ? "cursor-pointer" : "cursor-default"
-              } ${
-                clipboardPrivacyGuard
-                  ? "bg-emerald-500/10 border-emerald-400/35 text-emerald-300"
-                  : "bg-[var(--k-panel)] border-[var(--k-line)] text-[var(--k-dim)]"
-              }`}
+              className={`k-liquid k-liquid--sm${clipboardPrivacyGuard ? " k-liquid--accent" : ""}`}
               title={tp(effLocale, "onb.privacyTitle")}
             >
               <KaonaIcon name="Lock" size={12.5} />
-              <span>
+              <span className="k-lab">
                 {clipboardPrivacyGuard
                   ? tp(effLocale, "tools.privacyShieldOn")
                   : tp(effLocale, "tools.privacyShieldOff")}
@@ -1034,11 +1027,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleClipboardPause(!clipboardPaused)}
-                className={`px-2.5 py-2 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition ${
-                  clipboardPaused
-                    ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
-                    : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)] text-[var(--k-muted)]"
-                }`}
+                className={`k-liquid k-liquid--sm${clipboardPaused ? " k-liquid--accent" : ""}`}
                 title={
                   clipboardPaused
                     ? tp(effLocale, "tools.resumeClipboard")
@@ -1046,7 +1035,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 }
               >
                 <KaonaIcon name={clipboardPaused ? "Play" : "Pause"} size={12.5} />
-                <span>
+                <span className="k-lab">
                   {clipboardPaused
                     ? tp(effLocale, "tools.resumeClipboard")
                     : tp(effLocale, "tools.pauseClipboard")}
@@ -1057,10 +1046,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
             <button
               type="button"
               onClick={() => wheelBridge.clearClipboardHistory()}
-              className="px-3 py-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] cursor-pointer"
+              className="k-liquid k-liquid--sm"
               title={tp(effLocale, "tools.clearUnpinned")}
             >
-              {tp(effLocale, "tools.clearUnpinned")}
+              <span className="k-lab">{tp(effLocale, "tools.clearUnpinned")}</span>
             </button>
           </div>
 
@@ -1101,7 +1090,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           {item.preview}
                         </span>
                         {item.kind === "image" && (
-                          <span className="px-1.5 py-0.5 rounded bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[9.5px] font-mono text-[var(--k-accent)] shrink-0">
+                          <span className="kg-meta shrink-0">
                             {item.width && item.height
                               ? `${item.width}×${item.height} ${tp(effLocale, "tools.losslessPng")}`
                               : tp(effLocale, "tools.losslessPng")}
@@ -1130,7 +1119,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     <button
                       type="button"
                       onClick={() => wheelBridge.deleteClipboardItem(item.id)}
-                      className="p-1.5 rounded-lg text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
+                      className="k-aura k-aura--ghost k-aura--sm k-aura--icon"
                       title="Supprimer"
                     >
                       <KaonaIcon name="Trash2" size={14} />
@@ -1232,9 +1221,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   setTimerTotalSec(st.totalSec);
                   setTimerRemSec(st.remainingSec);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] cursor-pointer"
+                className="k-liquid k-liquid--sm"
               >
-                {p.label}
+                <span className="k-lab">{p.label}</span>
               </button>
             ))}
           </div>
@@ -1247,7 +1236,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 setTimerTotalSec(st.totalSec);
                 setTimerRemSec(st.remainingSec);
               }}
-              className="k-btn-accent px-5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 cursor-pointer"
+              className="k-liquid k-liquid--accent k-liquid--sm"
             >
               <KaonaIcon name={timerRunning ? "Pause" : "Play"} size={14} />
               <span>{timerRunning ? "Mettre en pause" : "Démarrer le minuteur"}</span>
@@ -1260,9 +1249,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                 setTimerTotalSec(st.totalSec);
                 setTimerRemSec(st.remainingSec);
               }}
-              className="px-3.5 py-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-muted)] cursor-pointer"
+              className="k-liquid k-liquid--sm"
             >
-              Réinitialiser
+              <span className="k-lab">Réinitialiser</span>
             </button>
           </div>
         </div>
@@ -1300,7 +1289,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   setCalcCopied(true);
                   haptics.confirmFire();
                 }}
-                className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                className="k-liquid k-liquid--accent k-liquid--sm"
               >
                 <KaonaIcon name={calcCopied ? "Check" : "Copy"} size={14} />
                 <span>{calcCopied ? "Copié" : "Copier"}</span>
@@ -1334,10 +1323,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   navigator.clipboard?.writeText(rem);
                   haptics.confirmFire();
                 }}
-                className="k-btn-accent px-2.5 py-1 rounded-lg text-xs font-mono cursor-pointer"
+                className="k-liquid k-liquid--accent k-liquid--sm"
                 title="Cliquer pour copier"
               >
-                {Number((Number(convPx || 0) / 16).toFixed(4))}rem
+                <span className="k-lab">{Number((Number(convPx || 0) / 16).toFixed(4))}rem</span>
               </button>
               <button
                 type="button"
@@ -1346,9 +1335,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   navigator.clipboard?.writeText(tw);
                   haptics.confirmFire();
                 }}
-                className="px-2 py-1 rounded-lg bg-[var(--k-surface)] border border-[var(--k-line)] text-[11px] font-mono text-[var(--k-muted)] cursor-pointer"
+                className="k-liquid k-liquid--sm"
               >
-                Tailwind
+                <span className="k-lab">Tailwind</span>
               </button>
             </div>
           </div>
@@ -1383,9 +1372,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                       navigator.clipboard?.writeText(it.v);
                       haptics.confirmFire();
                     }}
-                    className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:border-[var(--k-accent)] border border-[var(--k-line)] text-[10.5px] font-mono text-[var(--k-fg)] cursor-pointer"
+                    className="k-liquid k-liquid--sm"
                   >
-                    {it.l}: <span className="text-[var(--k-accent)]">{it.v}</span>
+                    <span className="k-lab">{it.l}:</span> <span className="text-[var(--k-accent)]">{it.v}</span>
                   </button>
                 ));
               })()}
@@ -1420,9 +1409,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                       navigator.clipboard?.writeText(r.dim);
                       haptics.confirmFire();
                     }}
-                    className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:border-[var(--k-accent)] border border-[var(--k-line)] text-[10.5px] font-mono text-[var(--k-fg)] cursor-pointer"
+                    className="k-liquid k-liquid--sm"
                   >
-                    {r.l}: <span className="text-[var(--k-accent)]">{r.dim}</span>
+                    <span className="k-lab">{r.l}:</span> <span className="text-[var(--k-accent)]">{r.dim}</span>
                   </button>
                 ));
               })()}
@@ -1450,9 +1439,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   navigator.clipboard?.writeText(gb);
                   haptics.confirmFire();
                 }}
-                className="k-btn-accent px-2.5 py-1 rounded-lg text-xs font-mono cursor-pointer"
+                className="k-liquid k-liquid--accent k-liquid--sm"
               >
-                {Number((Number(convMb || 0) / 1024).toFixed(3))} Go
+                <span className="k-lab">{Number((Number(convMb || 0) / 1024).toFixed(3))} Go</span>
               </button>
             </div>
           </div>
@@ -1490,7 +1479,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     const next = snippets.filter((x) => x.id !== sn.id);
                     updateSnippets(next);
                   }}
-                  className="p-1 rounded text-[var(--k-dim)] hover:text-rose-400 cursor-pointer shrink-0"
+                  className="k-aura k-aura--ghost k-aura--sm k-aura--icon shrink-0"
                   title="Supprimer ce snippet"
                 >
                   <KaonaIcon name="Trash2" size={13} />
@@ -1534,9 +1523,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   setNewSnippetTitle("");
                   setNewSnippetBody("");
                 }}
-                className="k-btn-accent h-8 px-3 rounded-lg text-xs font-medium cursor-pointer"
+                className="k-liquid k-liquid--accent k-liquid--sm"
               >
-                + Ajouter
+                <span className="k-lab">+ Ajouter</span>
               </button>
             </div>
           </div>
@@ -1595,14 +1584,14 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   const res = await wheelBridge.flushDns();
                   setPortStatusMsg(res.ok ? "Cache DNS purgé avec succès" : "Erreur DNS");
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] text-[var(--k-muted)] cursor-pointer"
+                className="k-liquid k-liquid--sm"
               >
-                Purger DNS
+                <span className="k-lab">Purger DNS</span>
               </button>
               <button
                 type="button"
                 onClick={refreshLocalPorts}
-                className="px-2.5 py-1 rounded-lg bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] text-[var(--k-fg)] flex items-center gap-1 cursor-pointer"
+                className="k-liquid k-liquid--sm"
               >
                 <KaonaIcon name="RotateCcw" size={12} />
                 <span>{loadingPorts ? "Scan…" : "Actualiser"}</span>
@@ -1653,7 +1642,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     className="p-2.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--k-surface)] border border-[var(--k-line-strong)] font-mono font-semibold text-[var(--k-accent)]">
+                      <span className="kg-meta">
                         :{p.port}
                       </span>
                       <div className="min-w-0">
@@ -1676,9 +1665,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                             target: localUrl,
                           })
                         }
-                        className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:text-[var(--k-accent)] border border-[var(--k-line)] text-[10.5px] font-mono cursor-pointer"
+                        className="k-liquid k-liquid--sm"
                       >
-                        Ouvrir
+                        <span className="k-lab">Ouvrir</span>
                       </button>
                       <button
                         type="button"
@@ -1686,10 +1675,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           navigator.clipboard?.writeText(lanUrl);
                           setPortStatusMsg(`Copié : ${lanUrl}`);
                         }}
-                        className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:text-[var(--k-accent)] border border-[var(--k-line)] text-[10.5px] font-mono cursor-pointer"
+                        className="k-liquid k-liquid--sm"
                         title="Copier l’URL LAN pour mobile"
                       >
-                        Copier LAN
+                        <span className="k-lab">Copier LAN</span>
                       </button>
                       <button
                         type="button"
@@ -1697,10 +1686,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                           setQrInput(lanUrl);
                           onSelectTool?.("qrcode");
                         }}
-                        className="px-2 py-1 rounded-lg bg-[var(--k-surface)] hover:text-[var(--k-accent)] border border-[var(--k-line)] text-[10.5px] font-mono cursor-pointer"
+                        className="k-liquid k-liquid--sm"
                         title="Afficher le QR Code pour ouvrir ce port sur iPhone/Android"
                       >
-                        QR Mobile
+                        <span className="k-lab">QR Mobile</span>
                       </button>
                       <button
                         type="button"
@@ -1713,10 +1702,10 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                             setPortStatusMsg(res.error || "Impossible d’arrêter ce processus");
                           }
                         }}
-                        className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/30 text-rose-300 text-[10.5px] font-mono cursor-pointer"
+                        className="k-liquid k-liquid--sm kg-danger"
                         title="Arrêter ce processus"
                       >
-                        Kill
+                        <span className="k-lab">Kill</span>
                       </button>
                     </div>
                   </div>
@@ -1774,7 +1763,7 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                   const latestText = clipboard.find((c) => c.kind === "text" && c.text)?.text;
                   if (latestText) setQrInput(latestText.slice(0, 240));
                 }}
-                className="k-btn-accent px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                className="k-liquid k-liquid--accent k-liquid--sm"
               >
                 <KaonaIcon name="ClipboardPaste" size={13} />
                 <span>Depuis le Presse-papiers</span>
@@ -1787,9 +1776,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     key={p.port}
                     type="button"
                     onClick={() => setQrInput(lanUrl)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[11px] font-mono text-[var(--k-muted)] cursor-pointer"
+                    className="k-liquid k-liquid--sm"
                   >
-                    LAN :{p.port}
+                    <span className="k-lab">LAN :{p.port}</span>
                   </button>
                 );
               })}
@@ -1798,9 +1787,9 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
         </div>
       )}
 
-      {/* Optional Footer inside Studio: Eyedropper History + Kaona Ecosystem Bridge */}
-      {!isOverlayMode && (eyedropperHistory.length > 0 || kaonaApps.length > 0) && (
-        <div className="p-4 border-t border-[var(--k-line)] grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {/* Optional footer inside the Studio: eyedropper history */}
+      {!isOverlayMode && eyedropperHistory.length > 0 && (
+        <div className="p-4 border-t border-[var(--k-line)]">
           {/* Eyedropper Swatches */}
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -1850,39 +1839,6 @@ export const MiniToolsModal: React.FC<MiniToolsProps> = ({
                     ))}
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Kaona Ecosystem Bridge */}
-          <div>
-            <div className="text-xs font-medium text-[var(--k-fg)] mb-2">
-              Pont Écosystème Kaona (Lancement 1-clic)
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {kaonaApps.map((app) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  onClick={() => wheelBridge.launchKaonaApp(app.id)}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: app.color }}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-[var(--k-fg)] truncate">
-                        {app.name}
-                      </div>
-                      <div className="text-[10px] text-[var(--k-dim)]">
-                        {app.installed ? "Installé sur ce PC" : "Ouvrir sur Kaona Studio"}
-                      </div>
-                    </div>
-                  </div>
-                  <KaonaIcon name="ExternalLink" size={12} className="text-[var(--k-dim)] shrink-0" />
-                </button>
               ))}
             </div>
           </div>

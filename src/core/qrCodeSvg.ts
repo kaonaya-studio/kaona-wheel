@@ -77,7 +77,7 @@ function rsComputeRemainder(data: Uint8Array, ecLen: number): Uint8Array {
 }
 
 export function generateQrMatrix(text: string): boolean[][] {
-  const utf8 = new TextEncoder().encode((text || "https://lucasmoreau.fr").slice(0, 260));
+  const utf8 = new TextEncoder().encode((text || "https://example.com").slice(0, 260));
   let version = 1;
   while (version <= 10) {
     const countBits = version <= 9 ? 8 : 16;

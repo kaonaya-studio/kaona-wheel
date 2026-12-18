@@ -1,0 +1,33 @@
+/* Rounded Studio window (Windows): the window is transparent and the page draws its shape.
+   The radius is the panel margin plus the panel radius, so the corners stay concentric. */
+html[data-round="1"] {
+  --kg-win-radius: calc(var(--kg-gap) + var(--kg-island-radius));
+}
+html[data-round="1"],
+html[data-round="1"] body {
+  background: transparent;
+}
+html[data-round="1"] .kaona-shell {
+  border-radius: var(--kg-win-radius);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+html[data-round="1"][data-theme="frost"] .kaona-shell {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+/* Resize strips along the edges and corners of the rounded window. */
+.k-rz {
+  position: fixed;
+  z-index: 300;
+}
+.k-rz--n, .k-rz--s { left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.k-rz--e, .k-rz--w { top: 14px; bottom: 14px; width: 6px; cursor: ew-resize; }
+.k-rz--n { top: 0; }
+.k-rz--s { bottom: 0; }
+.k-rz--e { right: 0; }
+.k-rz--w { left: 0; }
+.k-rz--ne, .k-rz--nw, .k-rz--se, .k-rz--sw { width: 14px; height: 14px; }
+.k-rz--ne { top: 0; right: 0; cursor: nesw-resize; }
+.k-rz--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.k-rz--nw { top: 0; left: 0; cursor: nwse-resize; }
+.k-rz--se { bottom: 0; right: 0; cursor: nwse-resize; }

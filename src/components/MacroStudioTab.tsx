@@ -15,6 +15,7 @@ import { wheelBridge } from "../bridge/wheelBridge";
 import { KaonaIcon } from "../core/icons";
 import { t, trText } from "../core/i18n";
 import { tp } from "../core/i18nPanels";
+import { ST, fmt } from "../core/i18nStudio";
 import { confirmWork, dissolveThen, offerUndo, playKaonaSound, shakeElement } from "../core/kaonaKit";
 import { useKaonaCascade } from "../core/useKaonaKit";
 import GlassSelect from "./GlassSelect";
@@ -26,44 +27,23 @@ interface MacroStudioTabProps {
   onSaveMacros: (nextMacros: MacroDefinition[]) => void;
 }
 
-const MACRO_CREATION_MODES: Array<{
-  id: MacroCreationMode;
-  label: string;
-  sub: string;
-}> = [
-  {
-    id: "smart_action",
-    label: "Smart Action Multi-Étapes",
-    sub: "Chaîne App + Fenêtre + Système + Kaona Flow",
-  },
-  {
-    id: "no_delay",
-    label: "Sans délai (Turbo 15 ms)",
-    sub: "Exécution instantanée, sans attente entre les étapes",
-  },
-  {
-    id: "fixed_delay",
-    label: "Délai fixe (21 ms Logi)",
-    sub: "Même intervalle entre chaque étape",
-  },
-  {
-    id: "recorded",
-    label: "Délais enregistrés",
-    sub: "Fidèle au rythme exact de votre saisie",
-  },
+const MACRO_CREATION_MODES: Array<{ id: MacroCreationMode; subKey: string }> = [
+  { id: "smart_action", subKey: "macro.modeSmartSub" },
+  { id: "no_delay", subKey: "macro.modeNoDelaySub" },
+  { id: "fixed_delay", subKey: "macro.modeFixedSub" },
+  { id: "recorded", subKey: "macro.modeRecordedSub" },
 ];
 
+/** Texts (label, `…Sub`, `…Desc`) live in i18nStudioMacros.ts under `textKey`. */
 const SMART_ACTION_TEMPLATES: Array<{
-  label: string;
-  sub: string;
-  build: () => Omit<MacroDefinition, "id">;
+  textKey: string;
+  build: (loc: SupportedLocale) => Omit<MacroDefinition, "id">;
 }> = [
   {
-    label: "Focus Dev Split",
-    sub: "Ancre à gauche + Terminal IDE",
-    build: () => ({
-      name: "Smart Action · Focus Dev Split",
-      description: "Ancre la fenêtre active à gauche (50 %), attend 250 ms et ouvre le terminal",
+    textKey: "macro.tplFocus",
+    build: (loc) => ({
+      name: ST(loc, "macro.tplFocus"),
+      description: ST(loc, "macro.tplFocusDesc"),
       macroType: "smart_action",
       playbackMode: "once",
       repeatCount: 1,
@@ -76,11 +56,10 @@ const SMART_ACTION_TEMPLATES: Array<{
     }),
   },
   {
-    label: "Fenêtre Privée Centrée",
-    sub: "Navigation privée + Centrage 75 %",
-    build: () => ({
-      name: "Smart Action · Fenêtre Privée Centrée",
-      description: "Ouvre une fenêtre de navigation privée puis centre la fenêtre à 75 %",
+    textKey: "macro.tplPrivate",
+    build: (loc) => ({
+      name: ST(loc, "macro.tplPrivate"),
+      description: ST(loc, "macro.tplPrivateDesc"),
       macroType: "smart_action",
       playbackMode: "once",
       repeatCount: 1,
@@ -98,31 +77,10 @@ const SMART_ACTION_TEMPLATES: Array<{
     }),
   },
   {
-    label: "Vision + Prompt Architect",
-    sub: "Capture contexte IA Kaona Flow",
-    build: () => ({
-      name: "Smart Action · Prompt Architect IA",
-      description: "Active directement le Prompt Architect Antigravity de Kaona Flow",
-      macroType: "smart_action",
-      playbackMode: "once",
-      repeatCount: 1,
-      coordMode: "relative_cursor",
-      steps: [
-        {
-          id: `t_${Date.now()}_1`,
-          type: "kaona_speech",
-          speechMode: "prompt_architect",
-          delayMs: 30,
-        },
-      ],
-    }),
-  },
-  {
-    label: "Réunion & Mute Micro",
-    sub: "Coupe le micro + Centre Win+A",
-    build: () => ({
-      name: "Smart Action · Coupe-Micro & Contrôle",
-      description: "Bascule le mute matériel du micro CoreAudio et affiche le Centre Rapide",
+    textKey: "macro.tplMeeting",
+    build: (loc) => ({
+      name: ST(loc, "macro.tplMeeting"),
+      description: ST(loc, "macro.tplMeetingDesc"),
       macroType: "smart_action",
       playbackMode: "once",
       repeatCount: 1,
@@ -212,7 +170,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
       id,
       name:
         mode === "smart_action"
-          ? `Smart Action ${macros.length + 1}`
+          ? `Macro ${macros.length + 1}`
           : `Macro ${macros.length + 1}`,
       description:
         mode === "smart_action"
@@ -246,7 +204,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
     const tpl = SMART_ACTION_TEMPLATES[tplIndex];
     if (!tpl) return;
     const id = `smart_${Date.now()}`;
-    const created: MacroDefinition = { id, ...tpl.build() };
+    const created: MacroDefinition = { id, ...tpl.build(effLocale) };
     onSaveMacros([created, ...macros]);
     setSelectedId(id);
   };
@@ -358,35 +316,35 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
       case "kaona_speech":
         return "Kaona Flow";
       case "system_action":
-        return "Action Système";
+        return ST(effLocale, "macro.stepSystem");
       case "window_snap":
-        return "Ancrer Fenêtre";
+        return ST(effLocale, "macro.stepSnap");
       case "launch":
-        return "Lancer App / Script";
+        return ST(effLocale, "macro.stepLaunch");
       case "chord":
-        return "Raccourci Clavier";
+        return ST(effLocale, "macro.stepChord");
       case "text":
-        return "Texte / Snippet";
+        return ST(effLocale, "macro.stepText");
       case "delay":
-        return `Pause · ${step.ms ?? step.delayMs} ms`;
+        return fmt(ST(effLocale, "macro.stepDelay"), step.ms ?? step.delayMs);
       case "key_down":
-        return `KeyDown · ${step.key || step.vk}`;
+        return fmt(ST(effLocale, "macro.stepKeyDown"), step.key || step.vk || "");
       case "key_up":
-        return `KeyUp · ${step.key || step.vk}`;
+        return fmt(ST(effLocale, "macro.stepKeyUp"), step.key || step.vk || "");
       case "key_tap":
-        return `Frappe · ${step.key}`;
+        return fmt(ST(effLocale, "macro.stepKeyTap"), step.key ?? "");
       case "mouse_click":
-        return `Clic souris (${step.button || "left"})`;
+        return fmt(ST(effLocale, "macro.stepMouseClick"), step.button || "left");
       case "mouse_down":
-        return `Bouton appuyé (${step.button || "left"})`;
+        return fmt(ST(effLocale, "macro.stepMouseDown"), step.button || "left");
       case "mouse_up":
-        return `Bouton relâché (${step.button || "left"})`;
+        return fmt(ST(effLocale, "macro.stepMouseUp"), step.button || "left");
       case "mouse_move":
-        return `Déplacement (${step.relCursorX ?? step.x}, ${step.relCursorY ?? step.y})`;
+        return fmt(ST(effLocale, "macro.stepMouseMove"), step.relCursorX ?? step.x ?? 0, step.relCursorY ?? step.y ?? 0);
       case "wheel_v":
-        return `Molette V (${step.delta})`;
+        return fmt(ST(effLocale, "macro.stepWheelV"), step.delta ?? 0);
       case "wheel_h":
-        return `Molette Pouce H (${step.delta})`;
+        return fmt(ST(effLocale, "macro.stepWheelH"), step.delta ?? 0);
     }
   };
 
@@ -418,7 +376,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* Left Column: Macro & Smart Actions Library + Templates */}
+      {/* Left column: macro list and ready-made macros */}
       <div className="lg:col-span-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
@@ -430,19 +388,11 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
             <button
               type="button"
               onClick={() => createNewMacro("smart_action")}
-              className="k-btn-accent px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1 cursor-pointer"
-              title={tp(effLocale, "macro.modeSmart")}
-            >
-              <KaonaIcon name="Sparkles" size={13} />
-              <span>Smart Action</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => createNewMacro("fixed_delay")}
-              className="px-2.5 py-1.5 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+              className="k-liquid k-liquid--accent k-liquid--sm"
               title={tp(effLocale, "macro.newBtn")}
             >
-              + {tp(effLocale, "macro.newBtn")}
+              <KaonaIcon name="Plus" size={13} />
+              <span>{tp(effLocale, "macro.newBtn")}</span>
             </button>
           </div>
         </div>
@@ -460,20 +410,20 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 onClick={() => setSelectedId(m.id)}
                 className={`w-full p-3 rounded-xl border text-left transition cursor-pointer ${
                   active
-                    ? "bg-[var(--k-panel-2)] border-[var(--k-accent)]"
+                    ? "bg-[var(--kg-tint-soft)] border-transparent"
                     : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--k-fg)] truncate">
+                  <span className="text-xs font-semibold text-[var(--k-fg)] truncate" dir="auto">
                     {trText(effLocale, m.name)}
                   </span>
                   {isRunningThis ? (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">
+                    <span className="kg-state kg-state--ok">
                       #{macroLive.iteration}
                     </span>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded bg-[var(--k-bg)] border border-[var(--k-line)] text-[9.5px] font-mono text-[var(--k-accent)] shrink-0">
+                    <span className="kg-meta shrink-0">
                       {macroTypeBadge(m)}
                     </span>
                   )}
@@ -491,7 +441,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
           })}
         </div>
 
-        {/* 1-Click Smart Action Templates (Logi Smart Actions style) */}
+        {/* Ready-made macros */}
         <div className="k-card p-3.5 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--k-fg)]">
             <KaonaIcon name="Wand2" size={13} className="text-[var(--k-accent)]" />
@@ -500,14 +450,18 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
           <div className="grid grid-cols-1 gap-1.5">
             {SMART_ACTION_TEMPLATES.map((tpl, i) => (
               <button
-                key={tpl.label}
+                key={tpl.textKey}
                 type="button"
                 onClick={() => addFromTemplate(i)}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-left cursor-pointer"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-[var(--k-fg)] truncate">{tpl.label}</div>
-                  <div className="text-[10px] text-[var(--k-dim)] truncate">{tpl.sub}</div>
+                  <div className="text-xs font-medium text-[var(--k-fg)] truncate" dir="auto">
+                    {ST(effLocale, tpl.textKey)}
+                  </div>
+                  <div className="text-[10px] text-[var(--k-dim)] truncate" dir="auto">
+                    {ST(effLocale, `${tpl.textKey}Sub`)}
+                  </div>
                 </div>
                 <KaonaIcon name="Plus" size={13} className="text-[var(--k-accent)] shrink-0 ml-2" />
               </button>
@@ -519,15 +473,15 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
         <div className="k-card p-3 space-y-1">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--k-fg)]">
             <KaonaIcon name="Zap" size={13} className="text-[var(--k-accent)]" />
-            <span>Esc / Pause</span>
+            <span dir="auto">{ST(effLocale, "macro.killTitle")}</span>
           </div>
-          <p className="text-[11px] text-[var(--k-dim)] leading-relaxed">
-            {tp(effLocale, "macro.stopRun")}
+          <p className="text-[11px] text-[var(--k-dim)] leading-relaxed" dir="auto">
+            {ST(effLocale, "macro.killDesc")}
           </p>
         </div>
       </div>
 
-      {/* Right Column: Creation Mode + Recorder + Smart Action Builder */}
+      {/* Right column: mode, recorder and steps */}
       {selectedMacro && (
         <div className="lg:col-span-8 space-y-4">
           <div className="k-card p-4 space-y-4">
@@ -556,7 +510,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                       playKaonaSound("toggle-off");
                       wheelBridge.stopMacro();
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400 text-rose-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="k-liquid k-liquid--sm kg-danger"
                   >
                     <KaonaIcon name="X" size={14} />
                     <span>
@@ -570,7 +524,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                       playKaonaSound("toggle-on");
                       wheelBridge.runMacro(selectedMacro);
                     }}
-                    className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="k-liquid k-liquid--accent k-liquid--sm"
                   >
                     <KaonaIcon name="Play" size={14} />
                     <span>{tp(effLocale, "macro.runTest")}</span>
@@ -580,7 +534,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 <button
                   type="button"
                   onClick={(e) => deleteCurrentMacro(e.currentTarget)}
-                  className="p-2 rounded-xl bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
+                  className="k-aura k-aura--sm k-aura--icon"
                   title={tp(effLocale, "macro.deleteMacro")}
                 >
                   <KaonaIcon name="Trash2" size={15} />
@@ -588,36 +542,40 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
               </div>
             </div>
 
-            {/* 4 Logi Options+ Macro Creation Modes */}
+            {/* Macro modes */}
             <div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+              <p className="text-[11px] text-[var(--k-dim)] mb-2 leading-relaxed" dir="auto">
+                {tp(effLocale, "macro.delayHint")}
+              </p>
+              <div className="k-seg k-seg--wrap" role="radiogroup">
+                <span className="k-seg__th" />
                 {MACRO_CREATION_MODES.map((cm) => {
                   const isSel = (selectedMacro.macroType || "recorded") === cm.id;
                   return (
                     <button
                       key={cm.id}
                       type="button"
+                      role="radio"
+                      aria-checked={isSel}
                       onClick={() => {
                         if (cm.id === "no_delay") normalizeDelays(15, "no_delay");
                         else if (cm.id === "fixed_delay") normalizeDelays(21, "fixed_delay");
                         else updateCurrentMacro({ macroType: cm.id });
                       }}
-                      className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
-                        isSel
-                          ? "k-btn-accent"
-                          : "bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)]"
-                      }`}
                     >
-                      <div className="text-xs font-semibold text-[var(--k-fg)] truncate">
-                        {getCreationModeLabel(cm.id)}
-                      </div>
-                      <div className="text-[10px] text-[var(--k-dim)] mt-0.5 line-clamp-2">
-                        {effLocale === "fr" ? cm.sub : getCreationModeLabel(cm.id)}
-                      </div>
+                      <span className="k-lab" dir="auto">{getCreationModeLabel(cm.id)}</span>
                     </button>
                   );
                 })}
               </div>
+              {(() => {
+                const cur = MACRO_CREATION_MODES.find((cm) => cm.id === (selectedMacro.macroType || "recorded"));
+                return cur ? (
+                  <p className="text-[11px] text-[var(--k-dim)] mt-2 leading-relaxed" dir="auto">
+                    {ST(effLocale, cur.subKey)}
+                  </p>
+                ) : null;
+              })()}
             </div>
 
             {/* Playback & Coordinate Settings */}
@@ -673,7 +631,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 <div className="text-xs font-medium text-[var(--k-fg)] flex items-center gap-2">
                   <span>{tp(effLocale, "macro.recordLive")}</span>
                   {isRecording && (
-                    <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-mono">
+                    <span className="kg-state kg-state--bad">
                       REC · {liveRecCount} (F12)
                     </span>
                   )}
@@ -699,7 +657,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                     setIsRecording(true);
                     wheelBridge.startMacroRecording(recordMoves);
                   }}
-                  className="k-btn-accent px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 cursor-pointer"
+                  className="k-liquid k-liquid--accent k-liquid--sm"
                 >
                   <span className="w-2 h-2 rounded-full bg-current" />
                   <span>{tp(effLocale, "macro.recordLive")}</span>
@@ -711,14 +669,14 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                     playKaonaSound("toggle-off");
                     wheelBridge.stopMacroRecording();
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-rose-500/25 border border-rose-400 text-rose-200 text-xs font-medium cursor-pointer"
+                  className="k-liquid k-liquid--sm kg-danger"
                 >
-                  {tp(effLocale, "macro.stopRecord")} (F12)
+                  <span className="k-lab">{tp(effLocale, "macro.stopRecord")} (F12)</span>
                 </button>
               )}
             </div>
 
-            {/* Smart Action & Macro Step Insertion Toolbar */}
+            {/* Step insertion toolbar */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--k-dim)]">
@@ -728,23 +686,23 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                   <button
                     type="button"
                     onClick={() => normalizeDelays(21, "fixed_delay")}
-                    className="px-2 py-1 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-muted)] font-mono cursor-pointer"
+                    className="k-liquid k-liquid--sm"
                   >
-                    21 ms
+                    <span className="k-lab">21 ms</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => normalizeDelays(15, "no_delay")}
-                    className="px-2 py-1 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-accent)] font-mono cursor-pointer"
+                    className="k-liquid k-liquid--sm"
                   >
-                    15 ms
+                    <span className="k-lab">15 ms</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => updateCurrentMacro({ steps: [] })}
-                    className="px-2 py-1 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-[10.5px] text-[var(--k-dim)] cursor-pointer"
+                    className="k-liquid k-liquid--sm"
                   >
-                    {tp(effLocale, "macro.clearSteps")}
+                    <span className="k-lab">{tp(effLocale, "macro.clearSteps")}</span>
                   </button>
                 </div>
               </div>
@@ -753,58 +711,58 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                 <button
                   type="button"
                   onClick={() => appendManualStep("kaona_speech")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-accent)] font-medium cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepSpeech")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepSpeech")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("system_action")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepSystem")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepSystem")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("window_snap")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepSnap")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepSnap")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("launch")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepLaunch")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepLaunch")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("chord")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepChord")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepChord")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("snippet")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepText")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepText")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("click")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepClick")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepClick")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => appendManualStep("pause")}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--k-panel)] hover:bg-[var(--k-panel-2)] border border-[var(--k-line)] text-xs text-[var(--k-fg)] cursor-pointer"
+                  className="k-liquid k-liquid--sm"
                 >
-                  + {tp(effLocale, "macro.addStepDelay")}
+                  <span className="k-lab">{tp(effLocale, "macro.addStepDelay")}</span>
                 </button>
               </div>
             </div>
@@ -836,7 +794,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                       <span className="w-6 text-center font-mono text-[11px] text-[var(--k-dim)]">
                         #{idx + 1}
                       </span>
-                      <span className="text-xs font-medium text-[var(--k-fg)]">
+                      <span className="text-xs font-medium text-[var(--k-fg)]" dir="auto">
                         {describeStepBadge(step)}
                       </span>
                     </div>
@@ -855,7 +813,6 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                         <option value="handsfree">Dictée Mains Libres</option>
                         <option value="ptt">Dictée PTT (RightCtrl)</option>
                         <option value="vision_aware">Vision-Aware (Alt+!)</option>
-                        <option value="prompt_architect">Prompt Architect (Alt+Shift+A)</option>
                         <option value="command_rewrite">Réécriture IA (Alt+:)</option>
                         <option value="quick_rephrase">Reformulation (Alt+;)</option>
                         <option value="paste_last">Coller Dernière Dictée</option>
@@ -965,16 +922,16 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                               updateCurrentMacro({ steps: copy });
                             }
                           }}
-                          className="px-2 py-1 rounded bg-[var(--k-bg)] border border-[var(--k-line)] text-[10px] text-[var(--k-muted)] cursor-pointer"
+                          className="k-liquid k-liquid--sm"
                         >
-                          …
+                          <span className="k-lab">…</span>
                         </button>
                       </div>
                     )}
 
                     {/* Step Delay ms */}
                     <div className="flex items-center gap-1.5 ml-auto">
-                      <span className="text-[10px] text-[var(--k-dim)]">Délai</span>
+                      <span className="text-[10px] text-[var(--k-dim)]">{ST(effLocale, "macro.stepDelayLabel")}</span>
                       <input
                         type="number"
                         min={0}
@@ -996,7 +953,7 @@ export const MacroStudioTab: React.FC<MacroStudioTabProps> = ({
                           const copy = selectedMacro.steps.filter((_, i) => i !== idx);
                           updateCurrentMacro({ steps: copy });
                         }}
-                        className="p-1 text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
+                        className="k-aura k-aura--ghost k-aura--sm k-aura--icon"
                       >
                         <KaonaIcon name="X" size={13} />
                       </button>

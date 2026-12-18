@@ -24,7 +24,7 @@ const crypto = require("crypto");
 const { promisify } = require("util");
 const { spawn, execFile } = require("child_process");
 const execFileAsync = promisify(execFile);
-const { DEFAULT_CONFIG } = require("./default-config.cjs");
+const { DEFAULT_CONFIG, DEFAULT_SECONDARY_TRIGGER, usesWindowsKey } = require("./default-config.cjs");
 const configGuard = require("./config-guard.cjs");
 const localSecrets = require("./local-secrets.cjs");
 const { createClipboardApi } = require("./clipboard-async.cjs");
@@ -53,6 +53,7 @@ const { registerMacroIpc } = require("./ipc/macro-ipc.cjs");
 const { registerShelfIpc } = require("./ipc/shelf-ipc.cjs");
 const { registerConfigIpc } = require("./ipc/config-ipc.cjs");
 const { registerSystemIpc } = require("./ipc/system-ipc.cjs");
+const { registerShortcutsIpc } = require("./ipc/shortcuts-ipc.cjs");
 const { isTrustedUpdateDownloadUrl } = require("./update-signature.cjs");
 const {
   createLaunchGuard,
@@ -70,10 +71,12 @@ const {
 // Promise-based clipboard (Electron 44+ API, old API as fallback): see clipboard-async.cjs
 const clip = createClipboardApi({ clipboard, nativeImage, ClipboardItem });
 
-const KAONA_OS_ORIGIN = "https://os.lucasmoreau.fr";
-const KAONA_BUG_REPORT_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/bug-report";
-const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
-const KAONA_UPDATER_CHECK_ENDPOINT = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check";
+const { getServices: getKaonaServices, osUrl } = require("./services.cjs");
+const SERVICES = getKaonaServices();
+const KAONA_OS_ORIGIN = SERVICES.osOrigin;
+const KAONA_BUG_REPORT_ENDPOINT = SERVICES.bugReportEndpoint;
+const KAONA_RELEASES_ENDPOINT = SERVICES.releasesEndpoint;
+const KAONA_UPDATER_CHECK_ENDPOINT = SERVICES.updaterCheckEndpoint;
 const { inspectLogiOptionsAndKaonaSpeech, KAONA_SPEECH_SHORTCUTS_SQL } = require("./logi-importer.cjs");
 const { createKaonaCloudSync } = require("./kaona-sync.cjs");
 const {
@@ -625,7 +628,11 @@ function deepMergeConfig(saved, opts = {}) {
   const rawOverride = saved.settings ? saved.settings.manualProfileOverride : null;
   const validOverride = rawOverride && finalProfileIds.has(rawOverride) ? rawOverride : null;
 
-  const savedTrig = saved.settings && saved.settings.trigger;
+  // A saved trigger that uses the Windows key is reserved by the system and never fires: it falls back
+  // to the defaults. Any other trigger the user chose is kept as is.
+  const savedSettingsTrigger = saved.settings && saved.settings.trigger;
+  const migrateTrigger = usesWindowsKey(savedSettingsTrigger);
+  const savedTrig = migrateTrigger ? null : savedSettingsTrigger;
   const mergedTrigger = savedTrig
     ? {
         kind: savedTrig.kind || "key",
@@ -640,7 +647,8 @@ function deepMergeConfig(saved, opts = {}) {
       }
     : { ...base.settings.trigger };
 
-  const savedSec = saved.settings && saved.settings.secondaryTrigger;
+  const savedSecRaw = saved.settings && saved.settings.secondaryTrigger;
+  const savedSec = usesWindowsKey(savedSecRaw) ? null : savedSecRaw;
   const mergedSecondary = savedSec
     ? {
         enabled: Boolean(savedSec.enabled),
@@ -654,7 +662,7 @@ function deepMergeConfig(saved, opts = {}) {
         win: !!savedSec.win,
         label: savedSec.label || "Alt + Space",
       }
-    : { ...base.settings.secondaryTrigger };
+    : { ...DEFAULT_SECONDARY_TRIGGER };
 
   const mergedSettings = {
     ...base.settings,
@@ -678,6 +686,11 @@ function deepMergeConfig(saved, opts = {}) {
     activeMouseDpiPresetId:
       (saved.settings && saved.settings.activeMouseDpiPresetId) || base.settings.activeMouseDpiPresetId,
   };
+  // The animated background is off until the user turns it on: an older "on" is reset once.
+  if (mergedSettings.livingCoverReset !== true) {
+    mergedSettings.livingCover = false;
+    mergedSettings.livingCoverReset = true;
+  }
   if (!isRuntimeSave && saved.version !== DEFAULT_CONFIG.version) {
     if (!mergedSettings.tapMaxMs || mergedSettings.tapMaxMs <= 200) {
       mergedSettings.tapMaxMs = 380;
@@ -2893,15 +2906,14 @@ async function executeWheelAction(action, context = {}) {
     case "kaona_speech": {
       const ks = (await kaonaSpeechShortcutsOnDemand()) || {};
       const modeMap = {
-        handsfree: ks.handsfree || "Ctrl+Shift+Alt",
+        handsfree: ks.handsfree || "Ctrl+Win+Space",
         ptt: ks.ptt || "RightCtrl",
         vision_aware: ks.visionAware || "Alt+!",
-        prompt_architect: ks.promptArchitect || "Alt+Shift+A",
         command_rewrite: ks.commandRewrite || "Alt+:",
         quick_rephrase: ks.quickRephrase || "Alt+;",
         paste_last: ks.pasteLast || "Shift+Alt+Z",
       };
-      const rawChord = modeMap[action.mode || "handsfree"] || "Ctrl+Shift+Alt";
+      const rawChord = modeMap[action.mode || "handsfree"] || "Ctrl+Win+Space";
       const keys = String(rawChord)
         .split("+")
         .map((k) => k.trim())
@@ -3699,20 +3711,20 @@ function getKaonaEcosystemCatalog() {
       subtitle: isFr ? "Capture d'écran & Enregistreur vidéo" : "Screen Capture & Video Recorder",
       color: "#59ab4f",
       paths: [path.join(localAppData, "Programs", "Kaona Capture", "Kaona Capture.exe")],
-      webUrl: "https://os.lucasmoreau.fr/kaona-capture",
+      webUrl: osUrl(SERVICES, "/kaona-capture"),
     },
     {
       id: "kaona-speech",
       aliases: ["kaona-flow"],
       name: "Kaona Flow",
       legacyNames: ["Kaona Speech"],
-      subtitle: isFr ? "Dictée Vocale IA & Prompt Architect" : "AI Voice Dictation & Prompt Architect",
+      subtitle: isFr ? "Dictée vocale IA" : "AI voice dictation",
       color: "#d3d3d3",
       paths: [
         path.join(localAppData, "Programs", "Kaona Flow", "Kaona Flow.exe"),
         path.join(localAppData, "Programs", "Kaona Speech", "Kaona Speech.exe"),
       ],
-      webUrl: "https://os.lucasmoreau.fr/kaona-speech",
+      webUrl: osUrl(SERVICES, "/kaona-speech"),
     },
     {
       id: "kaona-darkroom",
@@ -3725,7 +3737,7 @@ function getKaonaEcosystemCatalog() {
         path.join(localAppData, "Kaona Darkroom", "kaona-darkroom.exe"),
         path.join(localAppData, "Programs", "Kaona Darkroom", "Kaona Darkroom.exe"),
       ],
-      webUrl: "https://os.lucasmoreau.fr/kaona-darkroom",
+      webUrl: osUrl(SERVICES, "/kaona-darkroom"),
     },
     {
       id: "kaona-video",
@@ -3738,7 +3750,7 @@ function getKaonaEcosystemCatalog() {
         path.join(localAppData, "Kaona Video", "kaona-video.exe"),
         path.join(localAppData, "Programs", "Kaona Video", "Kaona Video.exe"),
       ],
-      webUrl: "https://os.lucasmoreau.fr/kaona-video",
+      webUrl: osUrl(SERVICES, "/kaona-video"),
     },
     {
       id: "kaona-music",
@@ -3752,7 +3764,7 @@ function getKaonaEcosystemCatalog() {
         path.join(localAppData, "Programs", "Kaona", "Kaona.exe"),
         path.join(localAppData, "Kaona", "Kaona.exe"),
       ],
-      webUrl: "https://os.lucasmoreau.fr/kaona-music",
+      webUrl: osUrl(SERVICES, "/kaona-music"),
     },
     {
       id: "kaona-sample",
@@ -3761,31 +3773,7 @@ function getKaonaEcosystemCatalog() {
       subtitle: isFr ? "Étalonnage & LUTs .cube (Grade)" : "Color Grading & .cube LUTs (Grade)",
       color: "#5fa89b",
       paths: [path.join(localAppData, "Programs", "Kaona Sample", "Kaona Sample.exe")],
-      webUrl: "https://os.lucasmoreau.fr",
-    },
-    {
-      id: "kaona-sun",
-      name: "Kaona Sun",
-      subtitle: isFr ? "Ambiance Lumineuse & Confort Écran" : "Display Warmth & Visual Comfort",
-      color: "#e6a23c",
-      paths: [
-        path.join(localAppData, "Kaona Sun", "kaona-sun.exe"),
-        path.join(localAppData, "Programs", "Kaona Sun", "Kaona Sun.exe"),
-      ],
-      webUrl: "https://os.lucasmoreau.fr",
-    },
-    {
-      id: "kaona-os",
-      name: "Kaona Studio",
-      legacyNames: ["Kaona OS"],
-      subtitle: isFr ? "Environnement & Portail Unifié Kaona" : "Unified Kaona Workspace & Hub",
-      color: "#8b7cf6",
-      paths: [
-        path.join(localAppData, "Kaona Studio", "kaona-os.exe"),
-        path.join(localAppData, "Kaona OS", "kaona-os.exe"),
-        path.join(localAppData, "Programs", "Kaona OS", "Kaona OS.exe"),
-      ],
-      webUrl: "https://os.lucasmoreau.fr",
+      webUrl: osUrl(SERVICES),
     },
     {
       id: "kaona-pdf",
@@ -3797,7 +3785,7 @@ function getKaonaEcosystemCatalog() {
         path.join(localAppData, "Programs", "Kaona Files", "Kaona Files.exe"),
         path.join(localAppData, "Programs", "Kaona PDF", "Kaona PDF.exe"),
       ],
-      webUrl: "https://os.lucasmoreau.fr/kaona-pdf",
+      webUrl: osUrl(SERVICES, "/kaona-pdf"),
     },
     {
       id: "kaona-create",
@@ -3806,7 +3794,7 @@ function getKaonaEcosystemCatalog() {
       subtitle: isFr ? "Studio Animation & Création Visuelle (Animate)" : "Animation & Visual Creation Studio (Animate)",
       color: "#c88a55",
       paths: [path.join(localAppData, "Programs", "Kaona Create", "Kaona Create.exe")],
-      webUrl: "https://os.lucasmoreau.fr",
+      webUrl: osUrl(SERVICES),
     },
   ];
 
@@ -3846,20 +3834,6 @@ async function launchKaonaEcosystemApp(appId) {
   // Kaona apps run from %LOCALAPPDATA%\Programs (or a path from
   // private-integrations.json): never started by an elevated Wheel.
   if (await refuseLaunchWhenElevated()) return { ok: false, blocked: true, reason: "elevated" };
-  if (appId === "kaona-video-veille-lg") {
-    const catalog = getKaonaEcosystemCatalog();
-    const vid = catalog.find((c) => c.id === "kaona-video");
-    if (vid && vid.installedPath) {
-      spawnCrossPlatformApp(vid.installedPath, ["--veille-lg"]);
-      broadcast("toast:notify", {
-        label: msgLocale("Kaona Player · Mode Cinéma activé", "Kaona Player · Cinema Mode enabled"),
-        icon: "Tv",
-      });
-      return { ok: true, mode: "native_args" };
-    }
-    sendToDaemon({ cmd: "sunset_action", action: "cinema_dimmer" });
-    return { ok: true, mode: "fallback_sunset" };
-  }
   const catalog = getKaonaEcosystemCatalog();
   const entry = catalog.find((c) => c.id === appId || (c.aliases && c.aliases.includes(appId)));
   if (!entry) return { ok: false };
@@ -3871,6 +3845,7 @@ async function launchKaonaEcosystemApp(appId) {
     }
     return { ok: true, mode: "native" };
   }
+  if (!entry.webUrl) return { ok: false };
   await shell.openExternal(entry.webUrl);
   return { ok: true, mode: "web" };
 }
@@ -4467,7 +4442,7 @@ function controlPomodoroState(payload = {}) {
   return { ...liveState.pomodoro };
 }
 
-// ─── Kaona Centralized Bug Report Relay (Kaonaia #Alert via os.lucasmoreau.fr) ─
+// ─── Bug report relay (the address comes from the services configuration) ─
 async function submitDiscordBugReport(payload = {}) {
   const validCategories = ["bug", "crash", "ui", "performance", "other"];
   const rawCat = String(payload.category || "bug").toLowerCase();
@@ -4481,6 +4456,9 @@ async function submitDiscordBugReport(payload = {}) {
 
   if (message.length < 8) {
     return { ok: false, error: "Message too short (min 8 characters)." };
+  }
+  if (!KAONA_BUG_REPORT_ENDPOINT) {
+    return { ok: false, error: "Bug report service not configured." };
   }
 
   const s = (currentConfig && currentConfig.settings) || {};
@@ -5120,9 +5098,7 @@ function resolveEffectiveLocale(langSetting) {
 
 const TRAY_STRINGS = {
   en: {
-    ready: "Kaona Wheel — Ready",
-    pausedTip: "Kaona Wheel (Paused)",
-    activeTip: "Kaona Wheel — Active",
+    ready: "Kaona Wheel",
     autoProfile: "Automatic (by active window)",
     openStudio: "Open Studio",
     settings: "Settings",
@@ -5133,9 +5109,7 @@ const TRAY_STRINGS = {
     quit: "Quit Kaona Wheel",
   },
   fr: {
-    ready: "Kaona Wheel — Prêt",
-    pausedTip: "Kaona Wheel (En pause)",
-    activeTip: "Kaona Wheel — Actif",
+    ready: "Kaona Wheel",
     autoProfile: "Automatique (selon fenêtre active)",
     openStudio: "Ouvrir le Studio",
     settings: "Paramètres",
@@ -5146,9 +5120,7 @@ const TRAY_STRINGS = {
     quit: "Quitter Kaona Wheel",
   },
   es: {
-    ready: "Kaona Wheel — Listo",
-    pausedTip: "Kaona Wheel (En pausa)",
-    activeTip: "Kaona Wheel — Activo",
+    ready: "Kaona Wheel",
     autoProfile: "Automático (según ventana activa)",
     openStudio: "Abrir Studio",
     settings: "Ajustes",
@@ -5159,9 +5131,7 @@ const TRAY_STRINGS = {
     quit: "Salir de Kaona Wheel",
   },
   de: {
-    ready: "Kaona Wheel — Bereit",
-    pausedTip: "Kaona Wheel (Pausiert)",
-    activeTip: "Kaona Wheel — Aktiv",
+    ready: "Kaona Wheel",
     autoProfile: "Automatisch (nach aktivem Fenster)",
     openStudio: "Studio öffnen",
     settings: "Einstellungen",
@@ -5172,9 +5142,7 @@ const TRAY_STRINGS = {
     quit: "Kaona Wheel beenden",
   },
   it: {
-    ready: "Kaona Wheel — Pronto",
-    pausedTip: "Kaona Wheel (In pausa)",
-    activeTip: "Kaona Wheel — Attivo",
+    ready: "Kaona Wheel",
     autoProfile: "Automatico (finestra attiva)",
     openStudio: "Apri Studio",
     settings: "Impostazioni",
@@ -5185,9 +5153,7 @@ const TRAY_STRINGS = {
     quit: "Esci da Kaona Wheel",
   },
   pt: {
-    ready: "Kaona Wheel — Pronto",
-    pausedTip: "Kaona Wheel (Pausado)",
-    activeTip: "Kaona Wheel — Ativo",
+    ready: "Kaona Wheel",
     autoProfile: "Automático (janela ativa)",
     openStudio: "Abrir Studio",
     settings: "Definições",
@@ -5198,9 +5164,7 @@ const TRAY_STRINGS = {
     quit: "Sair do Kaona Wheel",
   },
   nl: {
-    ready: "Kaona Wheel — Gereed",
-    pausedTip: "Kaona Wheel (Gepauzeerd)",
-    activeTip: "Kaona Wheel — Actief",
+    ready: "Kaona Wheel",
     autoProfile: "Automatisch (actief venster)",
     openStudio: "Studio openen",
     settings: "Instellingen",
@@ -5211,9 +5175,7 @@ const TRAY_STRINGS = {
     quit: "Kaona Wheel afsluiten",
   },
   pl: {
-    ready: "Kaona Wheel — Gotowe",
-    pausedTip: "Kaona Wheel (Wstrzymano)",
-    activeTip: "Kaona Wheel — Aktywne",
+    ready: "Kaona Wheel",
     autoProfile: "Automatycznie (aktywne okno)",
     openStudio: "Otwórz Studio",
     settings: "Ustawienia",
@@ -5224,9 +5186,7 @@ const TRAY_STRINGS = {
     quit: "Zamknij Kaona Wheel",
   },
   ru: {
-    ready: "Kaona Wheel — Готово",
-    pausedTip: "Kaona Wheel (Пауза)",
-    activeTip: "Kaona Wheel — Активно",
+    ready: "Kaona Wheel",
     autoProfile: "Автоматически (по активному окну)",
     openStudio: "Открыть Studio",
     settings: "Настройки",
@@ -5237,9 +5197,7 @@ const TRAY_STRINGS = {
     quit: "Выйти из Kaona Wheel",
   },
   ja: {
-    ready: "Kaona Wheel — 準備完了",
-    pausedTip: "Kaona Wheel (一時停止中)",
-    activeTip: "Kaona Wheel — 有効",
+    ready: "Kaona Wheel",
     autoProfile: "自動 (アクティブウィンドウ)",
     openStudio: "Studio を開く",
     settings: "設定",
@@ -5250,9 +5208,7 @@ const TRAY_STRINGS = {
     quit: "Kaona Wheel を終了",
   },
   zh: {
-    ready: "Kaona Wheel — 就绪",
-    pausedTip: "Kaona Wheel (已暂停)",
-    activeTip: "Kaona Wheel — 运行中",
+    ready: "Kaona Wheel",
     autoProfile: "自动 (按当前窗口)",
     openStudio: "打开 Studio",
     settings: "设置",
@@ -5263,9 +5219,7 @@ const TRAY_STRINGS = {
     quit: "退出 Kaona Wheel",
   },
   ko: {
-    ready: "Kaona Wheel — 준비됨",
-    pausedTip: "Kaona Wheel (일시 중지됨)",
-    activeTip: "Kaona Wheel — 활성",
+    ready: "Kaona Wheel",
     autoProfile: "자동 (활성 창 기준)",
     openStudio: "Studio 열기",
     settings: "설정",
@@ -5276,9 +5230,7 @@ const TRAY_STRINGS = {
     quit: "Kaona Wheel 종료",
   },
   tr: {
-    ready: "Kaona Wheel — Hazır",
-    pausedTip: "Kaona Wheel (Duraklatıldı)",
-    activeTip: "Kaona Wheel — Etkin",
+    ready: "Kaona Wheel",
     autoProfile: "Otomatik (etkin pencereye göre)",
     openStudio: "Studio'yu Aç",
     settings: "Ayarlar",
@@ -5289,9 +5241,7 @@ const TRAY_STRINGS = {
     quit: "Kaona Wheel'den Çık",
   },
   ar: {
-    ready: "Kaona Wheel — جاهز",
-    pausedTip: "Kaona Wheel (متوقف مؤقتًا)",
-    activeTip: "Kaona Wheel — نشط",
+    ready: "Kaona Wheel",
     autoProfile: "تلقائي (حسب النافذة النشطة)",
     openStudio: "فتح Studio",
     settings: "الإعدادات",
@@ -5302,9 +5252,7 @@ const TRAY_STRINGS = {
     quit: "إنهاء Kaona Wheel",
   },
   sv: {
-    ready: "Kaona Wheel — Redo",
-    pausedTip: "Kaona Wheel (Pausad)",
-    activeTip: "Kaona Wheel — Aktiv",
+    ready: "Kaona Wheel",
     autoProfile: "Automatisk (aktivt fönster)",
     openStudio: "Öppna Studio",
     settings: "Inställningar",
@@ -5425,11 +5373,7 @@ function rebuildTrayMenu() {
     },
   ]);
 
-  tray.setToolTip(
-    s.paused
-      ? tr.pausedTip
-      : `${tr.activeTip} (${(s.trigger && s.trigger.label) || "Alt + Space"})`
-  );
+  tray.setToolTip("Kaona Wheel");
   tray.setContextMenu(menu);
 }
 
@@ -5521,6 +5465,12 @@ function setLaunchAtStartup(enabled) {
 // ─── IPC Handlers ────────────────────────────────────────────────────────────
 function registerIpcHandlers() {
   // Handlers grouped by domain (electron/ipc/*.cjs); ipcMain is already guarded.
+  registerShortcutsIpc(ipcMain, {
+    globalShortcut,
+    onFired: (id) => {
+      if (studioWindow && !studioWindow.isDestroyed()) studioWindow.webContents.send("shortcut:fired", id);
+    },
+  });
   registerWindowIpc(ipcMain, {
     getStudioWindow: () => studioWindow,
     shouldQuitOnClose: () => Boolean(currentConfig && currentConfig.settings && currentConfig.settings.closeBehavior === "quit"),
@@ -6065,24 +6015,24 @@ function registerIpcHandlers() {
     return 0;
   }
 
-  // Installers and their .sig: only https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/
-  // (HANDOFFS/17 rule 3), checked again on every redirect.
+  // Installers and their .sig: only the configured update host and files path,
+  // checked again on every redirect.
   function isTrustedUpdateHost(parsedUrl) {
-    return isTrustedUpdateDownloadUrl(parsedUrl);
+    return isTrustedUpdateDownloadUrl(parsedUrl, SERVICES);
   }
 
   // The release manifest (version, URL, SHA-256) is the root of trust of an
-  // update: it is only ever read from these two exact hosts.
+  // update: it is only ever read from the configured hosts, none when unset.
   function isTrustedUpdateApiHost(parsedUrl) {
     if (!parsedUrl || parsedUrl.protocol !== "https:") return false;
-    const host = parsedUrl.hostname.toLowerCase();
-    return host === "kaona-api.lucasmoreau.fr" || host === "os.lucasmoreau.fr";
+    return SERVICES.manifestHosts.includes(parsedUrl.hostname.toLowerCase());
   }
 
   function resolveUpdateAssetUrl(rawUrl) {
     const clean = String(rawUrl || "").trim();
     if (!clean) return "";
     if (clean.startsWith("/")) {
+      if (!KAONA_OS_ORIGIN) return "";
       try {
         return new URL(clean, KAONA_OS_ORIGIN).toString();
       } catch {
@@ -6171,7 +6121,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle("roadmap:triggerDictation", async () => {
     const ks = await kaonaSpeechShortcutsOnDemand();
-    const rawChord = (ks && ks.handsfree) || "Ctrl+Shift+Alt";
+    const rawChord = (ks && ks.handsfree) || "Ctrl+Win+Space";
     const keys = String(rawChord)
       .split("+")
       .map((k) => k.trim())
@@ -6357,7 +6307,7 @@ function toggleKeepAwakeState(explicit) {
   return liveState.keepAwake;
 }
 
-// The LAN address, not a VPN (Tailscale) or virtual adapter one: lan-share.cjs.
+// The LAN address, not a VPN or virtual adapter one: lan-share.cjs.
 function getLocalLanIp() {
   try {
     return pickLanIpv4(os.networkInterfaces());
@@ -6969,7 +6919,7 @@ function startHotReloadWatcher() {
   let reloadDebounce = null;
   try {
     if (fs.existsSync(path.dirname(distIndex))) {
-      fs.watch(path.dirname(distIndex), (_eventType, filename) => {
+      const distWatcher = fs.watch(path.dirname(distIndex), (_eventType, filename) => {
         if (!filename || !/\.(html|js|css)$/i.test(filename)) return;
         if (reloadDebounce) clearTimeout(reloadDebounce);
         reloadDebounce = setTimeout(() => {
@@ -6986,6 +6936,11 @@ function startHotReloadWatcher() {
             }
           } catch {}
         }, 700);
+      });
+      distWatcher.on("error", () => {
+        try {
+          distWatcher.close();
+        } catch {}
       });
     }
   } catch {}

@@ -4,6 +4,25 @@
 // Kaona Capture HTTP Loopback API (Photo, Video/GIF, AI Email Reply, OCR, Pin),
 // DaVinci Resolve, Adobe Suite, Figma, Browsers, IDEs, and Audio Device Switching.
 
+// Second trigger: off by default; the middle button is offered when the user turns it on.
+const DEFAULT_SECONDARY_TRIGGER = {
+  enabled: false,
+  kind: "mouse",
+  mouseButton: "MiddleClick",
+  key: "F14",
+  vk: 125,
+  ctrl: false,
+  alt: false,
+  shift: false,
+  win: false,
+  label: "Middle Click (MB3)",
+};
+
+/** A chord that includes the Windows key is reserved by the system and never reaches the app. */
+function usesWindowsKey(t) {
+  return Boolean(t && t.win);
+}
+
 const DEFAULT_CONFIG = {
   version: "2.6.1",
   settings: {
@@ -19,7 +38,9 @@ const DEFAULT_CONFIG = {
     dropToWheelEnabled: true, // Drop2Wheel contextual file ring when pressing shortcut while dragging a file
     magicSelectionRingAuto: false, // Show discreet bottom Magic Ring pill (Tab/Click to expand) without hijacking primary slices
     kaonaCloudAutoSync: true, // Auto-backup & sync profiles/skins/themes via Kaona ID
-    livingCover: true,
+    livingCover: false,
+    livingCoverReset: true,
+    accentColor: "",
     soundHaptics: true,
     soundVolume: 0.35,
     launchAtStartup: false,
@@ -34,8 +55,8 @@ const DEFAULT_CONFIG = {
     keepRing2Global: true, // Smart hybrid when per-app profiles are enabled: Ring 1 adapts per app, Ring 2 keeps global tools
     manualProfileOverride: null,
 
-    // Accessible universal default demo shortcut (Alt + Space) for any setup out-of-the-box;
-    // F14 (Logi Options+ Custom Thumb Button / HID++) also stays universally recognized, and users can bind any mouse/key in Slot #1 & Slot #2.
+    // Default trigger: Alt + Space (Option + Space on macOS). F14 (Logi Options+ thumb button) stays
+    // universally recognized and any mouse button or key can be bound in slot #1 and slot #2.
     trigger: {
       kind: "key",
       mouseButton: "Mouse5",
@@ -47,18 +68,7 @@ const DEFAULT_CONFIG = {
       win: false,
       label: "Alt + Space",
     },
-    secondaryTrigger: {
-      enabled: false,
-      kind: "mouse",
-      mouseButton: "Mouse5",
-      key: "F14",
-      vk: 125,
-      ctrl: false,
-      alt: false,
-      shift: false,
-      win: false,
-      label: "Mouse 5 (Forward Thumb)",
-    },
+    secondaryTrigger: DEFAULT_SECONDARY_TRIGGER,
 
     // Thumb Button Single-Tap Action (Kaona Flow Hands-Free Dictation)
     tapBehavior: "custom_action", // "custom_action" | "lock_wheel" | "none"
@@ -140,12 +150,6 @@ const DEFAULT_CONFIG = {
                 label: "Vision-Aware",
                 icon: "Camera",
                 action: { type: "kaona_speech", mode: "vision_aware" },
-              },
-              {
-                id: "ks-pa",
-                label: "Prompt Architect",
-                icon: "Sparkles",
-                action: { type: "kaona_speech", mode: "prompt_architect" },
               },
               {
                 id: "ks-cmd",
@@ -524,12 +528,6 @@ const DEFAULT_CONFIG = {
                 icon: "Music",
                 action: { type: "kaona_bridge", appId: "kaona-music" },
               },
-              {
-                id: "kb-sun",
-                label: "Kaona Sun",
-                icon: "Sun",
-                action: { type: "kaona_bridge", appId: "kaona-sun" },
-              },
             ],
           },
         },
@@ -663,12 +661,6 @@ const DEFAULT_CONFIG = {
                 label: "AGY Dictate (F5)",
                 icon: "Mic",
                 action: { type: "ai_agent", agent: "antigravity", commandId: "agy_voice_dictate" },
-              },
-              {
-                id: "agy-v-arch",
-                label: "Kaona Architect",
-                icon: "Sparkles",
-                action: { type: "ai_agent", agent: "antigravity", commandId: "agy_dictate_architect" },
               },
               {
                 id: "agy-v-vis",
@@ -885,12 +877,6 @@ const DEFAULT_CONFIG = {
                 label: "Claude /voice",
                 icon: "Volume2",
                 action: { type: "ai_agent", agent: "claude", commandId: "claude_voice_mode" },
-              },
-              {
-                id: "cl-v-arch",
-                label: "Prompt Architect",
-                icon: "Sparkles",
-                action: { type: "ai_agent", agent: "claude", commandId: "claude_dictate_architect" },
               },
               {
                 id: "cl-v-hf",
@@ -1480,13 +1466,6 @@ const DEFAULT_CONFIG = {
           action: { type: "shortcut", keys: ["Primary", "Shift", "P"] },
         },
         {
-          id: "c-2",
-          label: "Prompt Architect",
-          subtitle: "Alt+Shift+A",
-          icon: "Sparkles",
-          action: { type: "kaona_speech", mode: "prompt_architect" },
-        },
-        {
           id: "c-3",
           label: "Terminal",
           subtitle: "Primary+J",
@@ -1663,7 +1642,7 @@ const DEFAULT_CONFIG = {
   macros: [
     {
       id: "smart-agy-split-dual",
-      name: "Smart Action · Dual Window Split 50/50",
+      name: "Dual Window Split 50/50",
       description: "Snaps the active window to the left half (50%), opens a new window, and snaps it to the right half (50%).",
       macroType: "smart_action",
       playbackMode: "once",
@@ -1677,7 +1656,7 @@ const DEFAULT_CONFIG = {
     },
     {
       id: "smart-focus-dev",
-      name: "Smart Action · IDE Left Split + Terminal",
+      name: "IDE Left Split + Terminal",
       description: "Snaps the active IDE to the left half, waits 250 ms, and toggles the integrated terminal.",
       macroType: "smart_action",
       playbackMode: "once",
@@ -1691,7 +1670,7 @@ const DEFAULT_CONFIG = {
     },
     {
       id: "smart-private-centered",
-      name: "Smart Action · Private Window Centered 75%",
+      name: "Private Window Centered 75%",
       description: "Opens a new private browser window (Primary+Shift+N) and centers it at 75% screen size.",
       macroType: "smart_action",
       playbackMode: "once",
@@ -1701,18 +1680,6 @@ const DEFAULT_CONFIG = {
         { id: "sp1", type: "chord", keys: ["Primary", "Shift", "N"], delayMs: 40 },
         { id: "sp2", type: "delay", ms: 550, delayMs: 0 },
         { id: "sp3", type: "window_snap", snapMode: "center75", delayMs: 40 },
-      ],
-    },
-    {
-      id: "smart-dictation-architect",
-      name: "Smart Action · Kaona Flow Prompt Architect",
-      description: "Triggers Kaona Flow Prompt Architect mode directly (Alt+Shift+A).",
-      macroType: "smart_action",
-      playbackMode: "once",
-      repeatCount: 1,
-      coordMode: "relative_cursor",
-      steps: [
-        { id: "sd1", type: "chord", keys: ["Alt", "Shift", "A"], delayMs: 21 },
       ],
     },
     {
@@ -1729,7 +1696,7 @@ const DEFAULT_CONFIG = {
     },
     {
       id: "smart-capture-pin",
-      name: "Smart Action · Capture Region & Pin Reference",
+      name: "Capture Region & Pin Reference",
       description: "Triggers Kaona Capture region screenshot and pins the last capture on screen.",
       macroType: "smart_action",
       playbackMode: "once",
@@ -1741,7 +1708,7 @@ const DEFAULT_CONFIG = {
     },
     {
       id: "smart-focus-mute-lock",
-      name: "Smart Action · End of Session (Mute + Desktop)",
+      name: "End of Session (Mute + Desktop)",
       description: "Toggles microphone mute and minimizes windows to show a clean desktop.",
       macroType: "smart_action",
       playbackMode: "once",
@@ -1755,7 +1722,7 @@ const DEFAULT_CONFIG = {
     },
     {
       id: "smart-ultrawide-center",
-      name: "Smart Action · Ultrawide Center Focus",
+      name: "Ultrawide Center Focus",
       description: "Snaps the active window to the center third (33%) for ultrawide monitors.",
       macroType: "smart_action",
       playbackMode: "once",
@@ -1788,4 +1755,4 @@ const DEFAULT_CONFIG = {
   eyedropperHistory: [],
 };
 
-module.exports = { DEFAULT_CONFIG };
+module.exports = { DEFAULT_CONFIG, DEFAULT_SECONDARY_TRIGGER, usesWindowsKey };

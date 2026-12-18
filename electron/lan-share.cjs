@@ -245,10 +245,10 @@ function createLanShareService({ getLocalLanIp, openOverlayTool, broadcast, msgL
 
 // ─── Which address is "the LAN" ──────────────────────────────────────────────
 // os.networkInterfaces() lists VPN and virtual adapters too, often before the
-// real network card (Tailscale first on Windows). The share must bind to the
+// real network card (a VPN adapter first on Windows). The share must bind to the
 // local network the phone is on, so:
 //  - never loopback, link-local (169.254/16) nor carrier-grade NAT
-//    (100.64/10: Tailscale and other mesh VPNs);
+//    (100.64/10: mesh VPNs);
 //  - private ranges only (10/8, 172.16/12, 192.168/16), physical adapters
 //    before virtual ones (Hyper-V, WSL, Docker, VirtualBox, VMware);
 //  - never a public address: without a private one, no share.

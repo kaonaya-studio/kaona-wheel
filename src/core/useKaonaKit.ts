@@ -1,5 +1,5 @@
 /**
- * React hooks for Kaona Kit 1.2.0 (kaona-os HANDOFFS/27), Studio windows only.
+ * React hooks for Kaona Kit 1.2.0, Studio windows only.
  * The radial overlay never uses them: the wheel opens and fires at 0 ms.
  *
  * React and the kit share the DOM safely here:

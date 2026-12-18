@@ -12,13 +12,13 @@
 // makepri / makeappx.
 //
 // The package is left unsigned: Partner Center re-signs it with the Microsoft Store certificate
-// at certification (HANDOFFS/19 §3). Its identity must then match the values Partner Center
+// at certification. Its identity must then match the values Partner Center
 // gives for the reserved app name; set them without editing this file:
 //   KAONA_MSIX_IDENTITY_NAME   Package/Identity/Name       (default Kaonaya.KaonaWheel)
 //   KAONA_MSIX_PUBLISHER       Package/Identity/Publisher  (default CN=Kaonaya)
 // To sideload a local test build, sign it with a test certificate whose subject equals the
 // publisher (signtool sign /fd SHA256 /f test.pfx ...) and trust that certificate first,
-// in a Windows Sandbox (a-lire/store-msix-kaona-wheel.md), never on this PC.
+// on a separate test machine, never on an everyday computer.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";

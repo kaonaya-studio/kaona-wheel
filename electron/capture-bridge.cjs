@@ -21,18 +21,15 @@
 // their disk scan or to launching Capture. Without capture-bridge.json,
 // nothing is sent at all.
 //
-// Counter-audit of 2026-12-03, bridge side of Wheel:
-//   P2-5  the proof and the request with the token travel on ONE connection:
+// Bridge rules on Wheel's side:
+//   - the proof and the request with the token travel on ONE connection:
 //         the agent of an exchange may open a single socket, so the token is
 //         only ever written on the socket that proved it. If that socket closed
 //         in between, the proof is asked again on a new one (once), never skipped.
-//   P2-6  the token never goes in a URL: only "/api/..." paths with no
+//   - the token never goes in a URL: only "/api/..." paths with no
 //         token-like query parameter and without the token in them are sent.
-//   P2-7  Capture may issue a new token at every start: a refused proof or a
+//   - Capture may issue a new token at every start: a refused proof or a
 //         401 always rereads the file (even when its date looks unchanged).
-// Still open on Capture's side (kaona-capture): dropping the `?token=`
-// fallback (P2-6), a new token at every start (P2-7), and signing each request
-// instead of sending the token (the lasting fix for a relay, P2-5).
 
 const nodeCrypto = require("node:crypto");
 const nodeFs = require("node:fs");
@@ -47,7 +44,7 @@ const PROOF_RE = /^[a-f0-9]{64}$/;
 const CONNECTION_CHANGED = "capture_bridge_connection_changed";
 
 /**
- * P2-6: a path Wheel may send to the bridge. Relative "/api/..." path only, no
+ * a path Wheel may send to the bridge. Relative "/api/..." path only, no
  * query parameter whose name looks like a token, and never the token itself.
  */
 function isSafeBridgePath(urlPath, token = "") {
@@ -67,7 +64,7 @@ function isSafeBridgePath(urlPath, token = "") {
 }
 
 /**
- * P2-5: an agent that keeps one socket alive and refuses to open a second
+ * an agent that keeps one socket alive and refuses to open a second
  * one. The proof and the request of an exchange share it, so the token is
  * only written on the connection that proved it knows the token.
  */
@@ -225,7 +222,7 @@ function createCaptureBridgeClient(opts = {}) {
 
   /**
    * One authenticated exchange: the proof first, then the request with the
-   * token, both on the same connection (P2-5). When the proven connection
+   * token, both on the same connection. When the proven connection
    * closed before the request could use it, nothing was sent with the token:
    * the proof is asked again on a new connection, once.
    */
@@ -263,10 +260,10 @@ function createCaptureBridgeClient(opts = {}) {
     const info = readInfo();
     // No shared file: Capture never ran for this user, nothing to talk to.
     if (!info) return null;
-    // P2-6: the token only ever travels in the X-Kaona-Token header.
+    // the token only ever travels in the X-Kaona-Token header.
     if (!isSafeBridgePath(urlPath, info.token)) return { ok: false, error: "capture_bridge_bad_path" };
     let out = await attempt(method, urlPath, payload, timeoutMs, info);
-    // P2-7: Capture may have restarted with a new token or port. Reread the
+    // Capture may have restarted with a new token or port. Reread the
     // file even if its date did not change, and retry once with what it says.
     if (out.verdict === "unverified" || (out.res && out.res.status === 401)) {
       const fresh = readInfo(true);

@@ -60,6 +60,11 @@ interface KaonaWheelAPI {
   toggleMaximizeWindow: () => Promise<boolean>;
   closeWindow: () => Promise<void>;
   isWindowMaximized: () => Promise<boolean>;
+  resizeWindowBegin?: (edge: string, x: number, y: number) => void;
+  resizeWindowMove?: (x: number, y: number) => void;
+  resizeWindowEnd?: () => void;
+  setGlobalShortcut?: (id: string, accelerator: string | null) => Promise<{ ok: boolean; reason?: string }>;
+  syncGlobalShortcuts?: (entries: Array<{ id: string; accelerator: string }>) => Promise<Record<string, { ok: boolean; reason?: string }>>;
   openStudio: (tab?: string) => Promise<void>;
   openStudioAtSlice: (payload: StudioFocusSlicePayload) => Promise<{ ok: boolean }>;
   getBootstrap: () => Promise<BootstrapPayload>;
@@ -226,7 +231,9 @@ const FALLBACK_CONFIG: KaonaWheelConfig = {
     theme: "glass",
     wheelSkin: "kaona_glass",
     wheelRingMode: "paged_single",
-    livingCover: true,
+    livingCover: false,
+    livingCoverReset: true,
+    accentColor: "",
     soundHaptics: true,
     soundVolume: 0.35,
     launchAtStartup: false,
@@ -373,9 +380,8 @@ export const wheelBridge: KaonaWheelAPI =
           kaonaSpeechShortcuts: {
             ptt: "RightCtrl",
             pttAlt: "Ctrl+Win",
-            handsfree: "Ctrl+Shift+Alt",
+            handsfree: "Ctrl+Win+Space",
             visionAware: "Alt+!",
-            promptArchitect: "Alt+Shift+A",
             commandRewrite: "Alt+:",
             quickRephrase: "Alt+;",
             pasteLast: "Shift+Alt+Z",
@@ -397,9 +403,8 @@ export const wheelBridge: KaonaWheelAPI =
             kaonaSpeechShortcuts: {
               ptt: "RightCtrl",
               pttAlt: "Ctrl+Win",
-              handsfree: "Ctrl+Shift+Alt",
+              handsfree: "Ctrl+Win+Space",
               visionAware: "Alt+!",
-              promptArchitect: "Alt+Shift+A",
               commandRewrite: "Alt+:",
               quickRephrase: "Alt+;",
               pasteLast: "Shift+Alt+Z",

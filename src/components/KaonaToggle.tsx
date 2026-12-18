@@ -8,7 +8,7 @@ interface KaonaToggleProps {
   label?: string;
   disabled?: boolean;
   className?: string;
-  /** Kit sound (toggle-on / toggle-off). Off by default: the kit never imposes a sound (HANDOFFS/27 §3.6). */
+  /** Kit sound (toggle-on / toggle-off). Off by default: the kit never imposes a sound. */
   sound?: boolean;
   /** Kept as data-kaona-setting on the switch. */
   setting?: string;

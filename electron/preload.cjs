@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld("kaonaWheel", {
   toggleMaximizeWindow: () => ipcRenderer.invoke("win:toggleMaximize"),
   closeWindow: () => ipcRenderer.invoke("win:close"),
   isWindowMaximized: () => ipcRenderer.invoke("win:isMaximized"),
+  // Resize handles drawn by the page (the Windows Studio window is transparent).
+  resizeWindowBegin: (edge, x, y) => ipcRenderer.send("win:resizeBegin", edge, x, y),
+  resizeWindowMove: (x, y) => ipcRenderer.send("win:resizeMove", x, y),
+  resizeWindowEnd: () => ipcRenderer.send("win:resizeEnd"),
+  setGlobalShortcut: (id, accelerator) => ipcRenderer.invoke("shortcuts:setGlobal", id, accelerator),
+  syncGlobalShortcuts: (entries) => ipcRenderer.invoke("shortcuts:syncGlobal", entries),
   openStudio: (tab) => ipcRenderer.invoke("studio:open", tab),
   openStudioAtSlice: (payload) => ipcRenderer.invoke("studio:openSliceEditor", payload),
 
@@ -168,6 +174,7 @@ contextBridge.exposeInMainWorld("kaonaWheel", {
       "macro:recordStopped",
       "trigger:captured",
       "trigger:captureEnded",
+      "shortcut:fired",
       "clipboard:updated",
       "color:picked",
       "logi:updated",

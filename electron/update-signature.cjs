@@ -17,20 +17,19 @@
 // A missing, malformed or wrong signature refuses the update: there is no
 // fallback. A packaged build without a key refuses every update (fail-closed).
 //
-// Key: the offline Ed25519 key of the Kaona Electron suite (Option A, kaona-os
-// DECISIONS.md section 16 and HANDOFFS/17). The private key lives only on Lucas's
-// build machine, in ~/.kaona-secrets/kaona-suite-update-ed25519.pem: never in
-// Git, on the NAS, in kaona-api or in CI.
+// Key: the offline Ed25519 key of the Kaona Electron suite. Only its public half is
+// embedded here; the private half stays on the build machine, outside the repository.
 
 const crypto = require("node:crypto");
+const { getServices, UPDATE_FILES_PATH } = require("./services.cjs");
 
-// Raw 32-byte Ed25519 public key of the suite, 64 hex chars (HANDOFFS/17 section 4.1).
+// Raw 32-byte Ed25519 public key of the suite, 64 hex chars.
 const UPDATE_PUBLIC_KEY_HEX = "c8a7c653db685cc726c96f31fe07babe3f18496cc2bc57d001874bc354f5389a";
 
-// Installers and their .sig are only ever downloaded from here (HANDOFFS/17 rule 3):
-// one host, one path, HTTPS, default port. A redirect elsewhere is refused.
-const UPDATE_DOWNLOAD_HOST = "kaona-api.lucasmoreau.fr";
-const UPDATE_DOWNLOAD_PATH_PREFIX = "/v1/updates/wheel/files/";
+// Installers and their .sig are only ever downloaded from one configured host and one
+// path, over HTTPS on the default port. A redirect elsewhere is refused, and so is
+// everything when no host is configured.
+const UPDATE_DOWNLOAD_PATH_PREFIX = UPDATE_FILES_PATH;
 
 const SIGNED_MESSAGE_PREFIX = "kaona-wheel-update:v2";
 const RELEASE_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -80,10 +79,11 @@ function isSignatureCheckEnabled(publicKeyHex = UPDATE_PUBLIC_KEY_HEX) {
   return KEY_RE.test(String(publicKeyHex || "").trim().toLowerCase());
 }
 
-/** True only for https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/<name>. */
-function isTrustedUpdateDownloadUrl(parsedUrl) {
+/** True only for https://<configured update host>/v1/updates/wheel/files/<name>. */
+function isTrustedUpdateDownloadUrl(parsedUrl, services = getServices()) {
   if (!parsedUrl || parsedUrl.protocol !== "https:") return false;
-  if (parsedUrl.hostname.toLowerCase() !== UPDATE_DOWNLOAD_HOST) return false;
+  const host = services && services.updateDownloadHost;
+  if (!host || parsedUrl.hostname.toLowerCase() !== host) return false;
   if (parsedUrl.port && parsedUrl.port !== "443") return false;
   if (parsedUrl.username || parsedUrl.password) return false;
   const p = parsedUrl.pathname;
@@ -103,7 +103,6 @@ function signatureUrlFor(installerUrl) {
 
 module.exports = {
   UPDATE_PUBLIC_KEY_HEX,
-  UPDATE_DOWNLOAD_HOST,
   UPDATE_DOWNLOAD_PATH_PREFIX,
   SIGNED_MESSAGE_PREFIX,
   MAX_SIGNATURE_BYTES,

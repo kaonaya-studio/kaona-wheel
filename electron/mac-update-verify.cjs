@@ -1,5 +1,5 @@
-// macOS update check, on top of the SHA-256 and the Ed25519 signature
-// (HANDOFFS/17 rule 5): the downloaded .zip is extracted to a fresh private
+// macOS update check, on top of the SHA-256 and the Ed25519 signature:
+// the downloaded .zip is extracted to a fresh private
 // folder, and the single .app inside must pass
 //   codesign --verify --deep --strict -R=<requirement>
 // where the requirement pins a Developer ID Application certificate issued by

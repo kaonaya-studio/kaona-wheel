@@ -1,5 +1,5 @@
 #!/bin/bash
-# Signs "Kaona Wheel.app" with Lucas's Developer ID under the hardened runtime,
+# Signs "Kaona Wheel.app" with the Developer ID of the keychain under the hardened runtime,
 # notarizes it with Apple and staples the ticket, then rebuilds the zip.
 #
 # Run it from the Mac's Terminal (the keychain refuses codesign over SSH):
@@ -10,10 +10,11 @@
 # Signature alone (used by build-macos-app.sh; fails over SSH, see above):
 #   bash scripts/sign-notarize-macos.sh "release/mac/Kaona Wheel.app" --sign-only
 #
-# Notarization uses the App Store Connect API key of the Mac:
-#   ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8 and ~/.appstoreconnect/issuer-id.txt
-# (KEY_ID defaults to 54L9CM3G6L; override with ASC_KEY_ID=...). Nothing is printed
-# from those files.
+# Notarization uses an App Store Connect API key, from the environment only (no default):
+#   ASC_KEY_ID                        key id
+#   ASC_KEY_FILE                      path to its AuthKey_<id>.p8
+#   ASC_ISSUER_ID or ASC_ISSUER_ID_FILE  issuer id, or a file holding it
+# One missing: the script stops before sending anything. Nothing is printed from the key.
 set -euo pipefail
 
 APP="${1:-}"
@@ -64,10 +65,16 @@ case "$FLAGS" in
 esac
 
 echo "2. Notarisation Apple…"
-KEY_ID="${ASC_KEY_ID:-54L9CM3G6L}"
-KEY="$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8"
-ISSUER="$(tr -d ' \n\r' < "$HOME/.appstoreconnect/issuer-id.txt")"
-[ -f "$KEY" ] && [ -n "$ISSUER" ] || { echo "Clé App Store Connect ou issuer-id introuvable"; exit 1; }
+KEY_ID="${ASC_KEY_ID:-}"
+KEY="${ASC_KEY_FILE:-}"
+ISSUER="${ASC_ISSUER_ID:-}"
+if [ -z "$ISSUER" ] && [ -n "${ASC_ISSUER_ID_FILE:-}" ] && [ -r "$ASC_ISSUER_ID_FILE" ]; then
+  ISSUER="$(tr -d ' \n\r' < "$ASC_ISSUER_ID_FILE")"
+fi
+if [ -z "$KEY_ID" ] || [ -z "$KEY" ] || [ ! -r "$KEY" ] || [ -z "$ISSUER" ]; then
+  echo "Clé App Store Connect absente : poser ASC_KEY_ID, ASC_KEY_FILE (fichier .p8 lisible) et ASC_ISSUER_ID ou ASC_ISSUER_ID_FILE."
+  exit 1
+fi
 SUBMIT_ZIP="$(mktemp -d)/notarize.zip"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$SUBMIT_ZIP"
 xcrun notarytool submit "$SUBMIT_ZIP" --key "$KEY" --key-id "$KEY_ID" --issuer "$ISSUER" --wait

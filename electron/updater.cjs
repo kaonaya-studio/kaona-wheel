@@ -6,11 +6,15 @@ const crypto = require("node:crypto");
 const updateSignature = require("./update-signature.cjs");
 const { verifyMacUpdateArchive } = require("./mac-update-verify.cjs");
 
-const KAONA_RELEASES_ENDPOINT = "https://os.lucasmoreau.fr/api/kaona-os/releases";
-// Direct manifest of kaona-api: the only source of installer URLs + SHA-256. The os.lucasmoreau.fr
-// catalog (updates/check) lists the Microsoft Store link for Windows and is deliberately not used.
-const KAONA_UPDATER_CHECK_ENDPOINT = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/check";
-const KAONA_UPDATE_FILES_BASE = "https://kaona-api.lucasmoreau.fr/v1/updates/wheel/files/";
+const { getServices } = require("./services.cjs");
+
+// Addresses come from the services configuration; an empty one skips that request.
+// The direct manifest is the only source of installer URLs + SHA-256: the site catalog
+// lists the Microsoft Store link for Windows and is deliberately not used for installers.
+const SERVICES = getServices();
+const KAONA_RELEASES_ENDPOINT = SERVICES.releasesEndpoint;
+const KAONA_UPDATER_CHECK_ENDPOINT = SERVICES.updaterCheckEndpoint;
+const KAONA_UPDATE_FILES_BASE = SERVICES.updateFilesBase;
 
 /** Keys of `platforms` (kaona-api manifest) that fit this OS/arch, best first. */
 function wheelPlatformKeys(platform, arch, available) {
@@ -41,8 +45,8 @@ function isWindowsStoreBuild({ proc = process } = {}) {
   return /[\\/]WindowsApps[\\/][^\\/]*Kaonaya\.KaonaWheel_[^\\/]+[\\/]/i.test(String(proc.execPath || ""));
 }
 
-// First automatic update check: not before 5 minutes after launch (the check button is immediate).
-const AUTO_UPDATE_CHECK_DELAY_MS = 5 * 60 * 1000;
+// First automatic update check: once the app has opened (the check button is immediate).
+const { afterStartup, UPDATE_CHECK_AFTER_MS } = require("./after-startup.cjs");
 
 function createUpdaterService({
   app,
@@ -72,10 +76,10 @@ function createUpdaterService({
   execFileAsync = null,
   verifyMacArchive = verifyMacUpdateArchive,
   // Microsoft Store (MSIX) build: the Store installs updates. This updater then
-  // sends no request at all (os.lucasmoreau.fr / kaona-api), even when one of its
+  // sends no request at all, even when one of its
   // IPC handlers is called directly, and never downloads or opens an installer.
   storeManaged = isWindowsStoreBuild(),
-  autoCheckDelayMs = AUTO_UPDATE_CHECK_DELAY_MS,
+  updateCheckAfterMs = UPDATE_CHECK_AFTER_MS,
 }) {
   const signatureRequired = updateSignature.isSignatureCheckEnabled(updatePublicKeyHex);
   let cachedRemoteRelease = {
@@ -156,15 +160,17 @@ function createUpdaterService({
     const platKey =
       process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
     const data =
-      (await httpsJsonGet(
-        `${KAONA_UPDATER_CHECK_ENDPOINT}?current=${encodeURIComponent(APP_BOOT_VERSION)}&os=${platKey}&arch=${process.arch}`,
-        2800
-      )) ||
-      (await httpsJsonGet(
-        `${KAONA_RELEASES_ENDPOINT}?app=kaona-wheel&platform=${platKey}&arch=${process.arch}`,
-        2800
-      )) ||
-      (await httpsJsonGet("https://os.lucasmoreau.fr/api/kaona-os/apps", 2400));
+      (KAONA_UPDATER_CHECK_ENDPOINT &&
+        (await httpsJsonGet(
+          `${KAONA_UPDATER_CHECK_ENDPOINT}?current=${encodeURIComponent(APP_BOOT_VERSION)}&os=${platKey}&arch=${process.arch}`,
+          2800
+        ))) ||
+      (KAONA_RELEASES_ENDPOINT &&
+        (await httpsJsonGet(
+          `${KAONA_RELEASES_ENDPOINT}?app=kaona-wheel&platform=${platKey}&arch=${process.arch}`,
+          2800
+        ))) ||
+      (SERVICES.appsEndpoint && (await httpsJsonGet(SERVICES.appsEndpoint, 2400)));
 
     if (!data || typeof data !== "object") return cachedRemoteRelease;
 
@@ -435,7 +441,7 @@ function createUpdaterService({
       }
     }
 
-    // Fail-closed (HANDOFFS/17 rule 1): a packaged build never installs an
+    // Fail-closed: a packaged build never installs an
     // unsigned update, even if its key were missing.
     if (!signatureRequired && app.isPackaged) {
       return {
@@ -601,8 +607,8 @@ function createUpdaterService({
           ),
         };
       }
-      // macOS: the .app inside must be signed Developer ID by Kaonaya's team
-      // (HANDOFFS/17 rule 5). Only the verified copy is shown, never the zip.
+      // macOS: the .app inside must be signed Developer ID by Kaonaya's team.
+      // Only the verified copy is shown, never the zip.
       let openTarget = destPath;
       if (platform === "darwin") {
         const mac = await verifyMacArchive(destPath, { execFileAsync, tmpDir: path.dirname(destPath) });
@@ -646,7 +652,7 @@ function createUpdaterService({
 
     // Microsoft Store build: no background check either.
     if (storeManaged) return;
-    setTimeout(async () => {
+    afterStartup(async () => {
       if (getIsQuitting()) return;
       try {
         const rel = await fetchRemoteReleaseInfo();
@@ -654,7 +660,7 @@ function createUpdaterService({
           broadcast("update:available", buildAppInfoPayload(true));
         }
       } catch {}
-    }, autoCheckDelayMs);
+    }, updateCheckAfterMs);
   }
 
   return {
@@ -674,5 +680,5 @@ module.exports = {
   wheelPlatformKeys,
   createUpdaterService,
   isWindowsStoreBuild,
-  AUTO_UPDATE_CHECK_DELAY_MS,
+  UPDATE_CHECK_AFTER_MS,
 };

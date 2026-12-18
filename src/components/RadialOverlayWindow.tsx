@@ -19,6 +19,7 @@ import type {
 import { wheelBridge } from "../bridge/wheelBridge";
 import { IS_WEB_EMBED, isWebDemoEmptySlice } from "../web/webDemo";
 import { ACTION_CATALOG } from "../core/actionCatalog";
+import { localizeCatalogItem } from "../core/actionCatalogI18n";
 import { haptics } from "../core/haptics";
 import { flashSectorNow, playKaonaSound } from "../core/kaonaKit";
 import { ICON_NAMES, KaonaIcon } from "../core/icons";
@@ -2114,15 +2115,16 @@ export const RadialOverlayWindow: React.FC = () => {
 
     // 5. Action Catalog (150+ commands)
     for (const item of ACTION_CATALOG) {
+      const loc = localizeCatalogItem(locale, item);
       if (
         matchAll(
-          `${item.label} ${trText(locale, item.label)} ${item.subtitle} ${item.description} ${item.keywords.join(" ")}`
+          `${item.label} ${loc.label} ${item.subtitle} ${loc.subtitle} ${item.description} ${loc.description} ${item.keywords.join(" ")}`
         )
       ) {
         out.push({
           id: `cat_${item.id}`,
-          label: trText(locale, item.label),
-          subtitle: item.subtitle,
+          label: loc.label,
+          subtitle: loc.subtitle,
           icon: item.icon,
           run: () => triggerWheelAction(item.action),
         });
@@ -2461,7 +2463,8 @@ export const RadialOverlayWindow: React.FC = () => {
   const qeFilteredCatalog = qeSearch.trim()
     ? ACTION_CATALOG.filter((it) => {
         const q = qeSearch.trim().toLowerCase();
-        return `${it.label} ${trText(locale, it.label)} ${it.subtitle} ${it.keywords.join(" ")}`
+        const loc = localizeCatalogItem(locale, it);
+        return `${it.label} ${loc.label} ${it.subtitle} ${loc.subtitle} ${it.keywords.join(" ")}`
           .toLowerCase()
           .includes(q);
       }).slice(0, 12)
@@ -2811,7 +2814,7 @@ export const RadialOverlayWindow: React.FC = () => {
                             <KaonaIcon name={sub.icon} size={14} />
                           )}
                         </div>
-                        <span className="mt-0.5 text-[9.5px] font-medium text-[var(--k-fg)] max-w-[68px] truncate">
+                        <span dir="auto" className="mt-0.5 text-[9.5px] font-medium text-[var(--k-fg)] max-w-[68px] truncate">
                           {trText(locale, sub.label)}
                         </span>
                       </div>
@@ -3148,7 +3151,7 @@ export const RadialOverlayWindow: React.FC = () => {
                       : "Scrub"}
                   </span>
                   {!hubCompact && (
-                    <span className="text-[9px] text-[var(--k-muted)] mt-0.5 truncate max-w-[106px]">
+                    <span dir="auto" className="text-[9px] text-[var(--k-muted)] mt-0.5 truncate max-w-[106px]">
                       {trText(locale, hit.slice.pushPast.label)}
                     </span>
                   )}
@@ -3157,7 +3160,7 @@ export const RadialOverlayWindow: React.FC = () => {
                 hit.slice.pushPast?.mode === "sub_fan" &&
                 hit.subSliceIndex >= 0 ? (
                 <>
-                  <span className="text-[10.5px] font-semibold text-[var(--k-fg)] leading-tight max-w-[108px] truncate">
+                  <span dir="auto" className="text-[10.5px] font-semibold text-[var(--k-fg)] leading-tight max-w-[108px] truncate">
                     {trText(locale, hit.slice.pushPast.items[hit.subSliceIndex]?.label)}
                   </span>
                   {!hubCompact && (
@@ -3169,6 +3172,7 @@ export const RadialOverlayWindow: React.FC = () => {
               ) : (
                 <>
                   <span
+                    dir="auto"
                     className={`font-semibold text-[var(--k-fg)] leading-tight truncate ${
                       hubCompact ? "text-[9.5px] max-w-[78px]" : "text-[11px] max-w-[112px]"
                     }`}
@@ -3176,7 +3180,7 @@ export const RadialOverlayWindow: React.FC = () => {
                     {trText(locale, hit.slice.label)}
                   </span>
                   {!hubCompact && (
-                    <span className="text-[8.5px] text-[var(--k-dim)] mt-0.5 max-w-[106px] truncate">
+                    <span dir="auto" className="text-[8.5px] text-[var(--k-dim)] mt-0.5 max-w-[106px] truncate">
                       {hit.slice.action.type === "sub_wheel"
                         ? tp(locale, "wheel.openSubWheel")
                         : trText(locale, hit.slice.subtitle) ||
@@ -3202,6 +3206,7 @@ export const RadialOverlayWindow: React.FC = () => {
           ) : dropMode ? (
             <div className="relative z-10 flex flex-col items-center justify-center px-1 w-full">
               <div
+                dir="auto"
                 className={`font-medium text-[var(--k-fg)] truncate ${
                   hubCompact ? "text-[9px] max-w-[78px]" : "text-[10px] max-w-[110px]"
                 }`}
@@ -3219,6 +3224,7 @@ export const RadialOverlayWindow: React.FC = () => {
               {media.hasSession && media.title ? (
                 <>
                   <div
+                    dir="auto"
                     className={`font-medium text-[var(--k-fg)] truncate ${
                       hubCompact ? "text-[9px] max-w-[78px]" : "text-[10px] max-w-[110px]"
                     }`}
@@ -3226,14 +3232,14 @@ export const RadialOverlayWindow: React.FC = () => {
                     {media.title}
                   </div>
                   {!hubCompact && (
-                    <div className="text-[8.5px] text-[var(--k-dim)] max-w-[102px] truncate">
+                    <div dir="auto" className="text-[8.5px] text-[var(--k-dim)] max-w-[102px] truncate">
                       {media.artist || t(locale, "overlay.playing")}
                     </div>
                   )}
                 </>
               ) : (
                 <>
-                  <div className="text-[10px] font-medium text-[var(--k-muted)]">
+                  <div dir="auto" className="text-[10px] font-medium text-[var(--k-muted)]">
                     Vol. {audio.muted ? t(locale, "overlay.muted") : `${audio.volume} %`}
                   </div>
                   {!hubCompact && (
@@ -3513,8 +3519,8 @@ export const RadialOverlayWindow: React.FC = () => {
                       type="button"
                       onClick={() =>
                         updateLiveSlice(quickEditTarget, {
-                          label: trText(locale, item.label),
-                          subtitle: item.subtitle,
+                          label: localizeCatalogItem(locale, item).label,
+                          subtitle: localizeCatalogItem(locale, item).subtitle,
                           icon: item.icon,
                           action: item.action,
                         })
@@ -3527,10 +3533,10 @@ export const RadialOverlayWindow: React.FC = () => {
                           size={11}
                           className="text-[var(--k-accent)] shrink-0"
                         />
-                        <span className="truncate">{trText(locale, item.label)}</span>
+                        <span className="truncate">{localizeCatalogItem(locale, item).label}</span>
                       </span>
                       <span className="text-[9px] font-mono text-[var(--k-dim)] shrink-0">
-                        {item.subtitle}
+                        {localizeCatalogItem(locale, item).subtitle}
                       </span>
                     </button>
                   ))}

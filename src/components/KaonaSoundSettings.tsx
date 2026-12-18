@@ -13,7 +13,7 @@ interface KaonaSoundSettingsProps {
 }
 
 /**
- * Kaona Kit 1.3.0 "Interface sounds" (kaona-studio HANDOFFS/35 §4): the kit's ready-made block,
+ * Kaona Kit 1.3.0 "Interface sounds": the kit's ready-made block,
  * KaonaSons.reglages(), the same in every Kaona app. The main switch (kaona:sons), then one switch
  * per sound type (kaona:sons:off), each a kit toggle. Wheel is a desktop app with a mouse, so the
  * six types are shown, "Hover" included. The kit owns the block's DOM inside this <div> (React

@@ -170,7 +170,6 @@ export type KaonaSpeechMode =
   | "handsfree"
   | "ptt"
   | "vision_aware"
-  | "prompt_architect"
   | "command_rewrite"
   | "quick_rephrase"
   | "paste_last";
@@ -206,7 +205,6 @@ export type AiAgentCommandId =
   | "agy_slash_teamwork"
   | "agy_slash_browser"
   | "agy_slash_learn"
-  | "agy_dictate_architect"
   | "claude_new_conv"
   | "claude_new_conv_window"
   | "claude_split_screen"
@@ -217,8 +215,7 @@ export type AiAgentCommandId =
   | "claude_review"
   | "claude_rewind"
   | "claude_cost"
-  | "claude_worktree"
-  | "claude_dictate_architect";
+  | "claude_worktree";
 
 export type CreativeCommandId =
   | "resolve_page_cut"
@@ -494,7 +491,7 @@ export interface MacroDefinition {
 }
 
 export interface TriggerBinding {
-  kind: "mouse" | "key";
+  kind: "mouse" | "key" | "mods";
   mouseButton: "Mouse5" | "Mouse4" | "MiddleClick";
   key: string;
   vk: number;
@@ -565,6 +562,9 @@ export interface WheelSettings {
   magicSelectionRingAuto?: boolean;
   kaonaCloudAutoSync?: boolean;
   livingCover: boolean;
+  livingCoverReset?: boolean;
+  /** Accent colour (#rrggbb) chosen by the user; empty keeps the theme's own accent. */
+  accentColor?: string;
   soundHaptics: boolean;
   soundVolume: number;
   launchAtStartup: boolean;
@@ -582,7 +582,7 @@ export interface WheelSettings {
   trigger: TriggerBinding;
   secondaryTrigger: {
     enabled: boolean;
-    kind?: "mouse" | "key";
+    kind?: "mouse" | "key" | "mods";
     mouseButton?: "Mouse5" | "Mouse4" | "MiddleClick";
     vk?: number;
     key: string;
@@ -735,7 +735,6 @@ export interface LogiSyncSummary {
     pttAlt: string;
     handsfree: string;
     visionAware: string;
-    promptArchitect: string;
     commandRewrite: string;
     quickRephrase: string;
     pasteLast: string;

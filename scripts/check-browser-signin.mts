@@ -1,6 +1,7 @@
-// "Sign in with your browser" (HANDOFFS/39 bis): the flow, its errors and
+// "Sign in with your browser": the flow, its errors and
 // cancellation, the stored token and the sign-out. Run by scripts/check.mts.
 // No network, no browser, no real timer: all three are test doubles.
+import "./test-services-env.mts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -81,8 +82,8 @@ function harness(options: { start?: () => unknown; open?: () => unknown } = {}) 
 }
 
 async function checkFlow() {
-  assert.equal(approvalUrl(CODE, "en"), "https://kaona.lucasmoreau.fr/id/approve#code=ABCD-EFGH");
-  assert.equal(approvalUrl(CODE, "fr"), "https://kaona.lucasmoreau.fr/id/approve?lang=fr#code=ABCD-EFGH");
+  assert.equal(approvalUrl(CODE, "en"), "https://id.example.com/approve#code=ABCD-EFGH");
+  assert.equal(approvalUrl(CODE, "fr"), "https://id.example.com/approve?lang=fr#code=ABCD-EFGH");
   assert.equal(approvalUrl(CODE, "de"), approvalUrl(CODE, "en"), "La page n'existe qu'en anglais et en français");
 
   // Success: ask with the app's name, open the browser, wait, receive once.
@@ -93,7 +94,7 @@ async function checkFlow() {
     assert.deepEqual(h.log.opened, [approvalUrl(CODE, "en")]);
     assert.ok(!h.log.opened[0].includes(POLL), "Le jeton de sondage n'est jamais dans l'URL");
     const state = h.flow.getState();
-    assert.deepEqual(state.browserSignIn, { code: CODE, page: "kaona.lucasmoreau.fr/id/approve", browserOpened: true });
+    assert.deepEqual(state.browserSignIn, { code: CODE, page: "id.example.com/approve", browserOpened: true });
     assert.ok(!JSON.stringify(state).includes(POLL), "Le jeton de sondage ne part pas vers la fenêtre");
     await h.timers.fire();
     assert.deepEqual(h.log.requests[1], { route: "/v1/auth/device-code/poll", body: { pollToken: POLL } });
@@ -405,9 +406,7 @@ function checkIpcAndTexts(root: string) {
     "Code d'appareil : jamais d'en-tête Authorization, même avec une session en mémoire"
   );
   const dashboard = fs.readFileSync(path.join(root, "src", "components", "StudioDashboard.tsx"), "utf8");
-  const card = dashboard.slice(dashboard.indexOf('settingsCategory === "kaona_cloud" &&'), dashboard.indexOf('settingsCategory === "mouse_audio" &&'));
-  assert.ok(card.includes('ta(locale, "browserTitle")') && card.includes('ta(locale, "emailTitle")'), "Navigateur et e-mail côte à côte");
-  assert.ok(!card.includes('locale === "fr"'), "Écran Kaona ID : plus de texte limité au français et à l'anglais");
+  assert.ok(!dashboard.includes('settingsCategory === "kaona_cloud"'), "La connexion Kaona ID n'a plus de rubrique dans Wheel");
   assert.ok(
     dashboard.includes('if (kaonaAccount.signedIn && browserWaitRef.current) showToast(ta(locale, "signedInToast"));'),
     "Approuvé dans le navigateur : la fenêtre le confirme"

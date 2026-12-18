@@ -1,4 +1,7 @@
 import type { KaonaLanguageSetting, SupportedLocale } from "../types/wheel";
+import { translateCatalogText } from "./actionCatalogI18n.ts";
+import { BUG_TRANSLATIONS } from "./i18nBug.ts";
+import { studioText } from "./i18nStudio.ts";
 
 export interface LanguageOption {
   id: KaonaLanguageSetting;
@@ -172,8 +175,8 @@ const EN_DICT = {
   "settings.langDetected": "Active language",
   "settings.themeTitle": "Visual Theme",
   "settings.themeDesc": "Choose from 8 signature Kaona themes applied to Studio and the Radial Wheel.",
-  "settings.livingCover": "Ambient Living Cover Halo",
-  "settings.livingCoverDesc": "Subtle atmospheric glow in Studio background",
+  "settings.livingCover": "Animated background",
+  "settings.livingCoverDesc": "Slow animated colour behind the Studio. Off by default.",
   "settings.wheelScale": "Radial Wheel Scale",
   "settings.ring1Dwell": "Ring 1 Dwell-to-Bloom Delay",
   "settings.ring1DwellDesc": "Hover time on Ring 1 before opening its sub-fan/slider (fast flicks still reach Ring 2)",
@@ -236,7 +239,7 @@ const EN_DICT = {
 
   // Bug Reporter (Modal & Settings)
   "bug.title": "Report a Bug",
-  "bug.subtitle": "Sent securely to the Kaonaia #Alert channel via os.lucasmoreau.fr.",
+  "bug.subtitle": "Sent privately to the Kaona team.",
   "bug.category": "Category",
   "bug.catBug": "Bug / Defect",
   "bug.catCrash": "Crash / Freeze",
@@ -255,7 +258,7 @@ const EN_DICT = {
   "bug.includeScreenshot": "Attach a Studio window screenshot",
   "bug.send": "Send Report",
   "bug.sending": "Sending...",
-  "bug.sentOk": "Report delivered to Kaonaia #Alert. Thank you!",
+  "bug.sentOk": "Report sent. Thank you!",
   "bug.sentErr": "Could not send report",
   "bug.cancel": "Close",
 
@@ -334,8 +337,8 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "settings.langDetected": "Langue active",
     "settings.themeTitle": "Thème visuel",
     "settings.themeDesc": "8 thèmes Kaona appliqués instantanément au Studio et à la roue radiale.",
-    "settings.livingCover": "Halo atmosphérique Living Cover",
-    "settings.livingCoverDesc": "Lueur subtile en arrière-plan du Studio",
+    "settings.livingCover": "Fond animé",
+    "settings.livingCoverDesc": "Couleur animée et lente derrière le Studio. Éteint par défaut.",
     "settings.wheelScale": "Taille de la roue radiale",
     "settings.ring1Dwell": "Délai d'ouverture sous-menu Anneau 1",
     "settings.ring1DwellDesc": "Temps de survol sur l'Anneau 1 avant d'ouvrir son éventail/slider sans gêner l'Anneau 2",
@@ -386,7 +389,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "settings.daemonDown": "Arrêté",
 
     "bug.title": "Signaler un bug",
-    "bug.subtitle": "Transmis de manière sécurisée vers le salon privé #Alert du serveur Kaonaia.",
+    "bug.subtitle": "Envoyé en privé à l’équipe Kaona.",
     "bug.category": "Catégorie",
     "bug.catBug": "Bug / Anomalie",
     "bug.catCrash": "Crash / Blocage",
@@ -405,7 +408,7 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
     "bug.includeScreenshot": "Joindre une capture de la fenêtre Studio",
     "bug.send": "Envoyer le rapport",
     "bug.sending": "Envoi en cours...",
-    "bug.sentOk": "Signalement transmis sur le salon #Alert de Kaonaia !",
+    "bug.sentOk": "Signalement envoyé. Merci !",
     "bug.sentErr": "Échec de l'envoi",
     "bug.cancel": "Fermer",
 
@@ -1000,7 +1003,11 @@ const TRANSLATIONS: Record<SupportedLocale, Partial<Record<TranslationKey, strin
 };
 
 export function t(locale: SupportedLocale, key: TranslationKey): string {
-  return TRANSLATIONS[locale]?.[key] || EN_DICT[key] || key;
+  if (locale !== "en" && locale !== "fr" && key.startsWith("bug.")) {
+    const bug = (BUG_TRANSLATIONS[locale] as Record<string, string> | undefined)?.[key];
+    if (bug) return TRANSLATIONS[locale]?.[key] || bug;
+  }
+  return TRANSLATIONS[locale]?.[key] || studioText(locale, key) || EN_DICT[key] || key;
 }
 
 // Phrasebook for translating built-in French slice/profile labels & subtitles into English (and other locales)
@@ -1024,7 +1031,6 @@ const FR_TO_EN_PHRASES: Record<string, string> = {
   "Afficher Bureau": "Show Desktop",
   "Dictée & IA Vocale": "Voice Dictation & AI",
   "Kaona Flow": "Kaona Flow",
-  "Dictée · Architect · Vision": "Dictate · Architect · Vision",
   "Mains Libres": "Hands-Free",
   "Dictée Mains Libres": "Hands-Free Dictation",
   "Réécrire": "Rewrite",
@@ -1599,6 +1605,8 @@ function replacePlatformModifiers(str: string): string {
 export function trText(locale: SupportedLocale, raw?: string | null): string {
   if (!raw) return "";
   const normalized = replacePlatformModifiers(raw);
+  const fromCatalog = translateCatalogText(locale, normalized);
+  if (fromCatalog !== undefined) return fromCatalog;
   if (locale === "fr") {
     return EN_TO_FR_PHRASES[normalized] || normalized;
   }

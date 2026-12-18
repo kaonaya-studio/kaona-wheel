@@ -138,7 +138,7 @@ export const FloatingDropShelf: React.FC = () => {
         <div
           className={`w-full h-full rounded-full px-2.5 flex items-center justify-between gap-1.5 border shadow-xl transition ${
             dragOver
-              ? "bg-[var(--k-panel-2)] border-[var(--k-accent)]"
+              ? "bg-[var(--kg-tint-soft)] border-transparent"
               : "bg-[var(--k-surface)] border-[var(--k-line-strong)]"
           }`}
           style={{ backdropFilter: "blur(18px)" }}
@@ -174,7 +174,7 @@ export const FloatingDropShelf: React.FC = () => {
             <button
               type="button"
               onClick={() => wheelBridge.closeDropShelf()}
-              className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--k-dim)] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+              className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--k-dim)] hover:text-[var(--k-danger)] hover:bg-rose-500/15 cursor-pointer"
               title={t(locale, "topbar.close")}
             >
               <KaonaIcon name="X" size={12} />
@@ -253,7 +253,7 @@ export const FloatingDropShelf: React.FC = () => {
                   const cleared = await wheelBridge.clearDropShelf();
                   setState(cleared);
                 }}
-                className="w-6 h-6 rounded-lg bg-[var(--k-panel)] hover:bg-rose-500/15 border border-[var(--k-line)] flex items-center justify-center text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
+                className="w-6 h-6 rounded-lg bg-[var(--k-panel)] hover:bg-rose-500/15 border border-[var(--k-line)] flex items-center justify-center text-[var(--k-dim)] hover:text-[var(--k-danger)] cursor-pointer"
                 title={tp(locale, "shelf.clearAll")}
               >
                 <KaonaIcon name="Trash2" size={12} />
@@ -262,7 +262,7 @@ export const FloatingDropShelf: React.FC = () => {
             <button
               type="button"
               onClick={() => wheelBridge.closeDropShelf()}
-              className="w-6 h-6 rounded-lg bg-[var(--k-panel)] hover:bg-rose-500/15 border border-[var(--k-line)] flex items-center justify-center text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
+              className="w-6 h-6 rounded-lg bg-[var(--k-panel)] hover:bg-rose-500/15 border border-[var(--k-line)] flex items-center justify-center text-[var(--k-dim)] hover:text-[var(--k-danger)] cursor-pointer"
               title={t(locale, "topbar.close")}
             >
               <KaonaIcon name="X" size={12.5} />
@@ -350,7 +350,7 @@ export const FloatingDropShelf: React.FC = () => {
                       const next = await wheelBridge.removeShelfFile(item.path);
                       setState(next);
                     }}
-                    className="w-6 h-6 rounded-md hover:bg-rose-500/15 flex items-center justify-center text-[var(--k-dim)] hover:text-rose-400 cursor-pointer"
+                    className="w-6 h-6 rounded-md hover:bg-rose-500/15 flex items-center justify-center text-[var(--k-dim)] hover:text-[var(--k-danger)] cursor-pointer"
                     title={t(locale, "profiles.delete")}
                   >
                     <KaonaIcon name="X" size={12} />

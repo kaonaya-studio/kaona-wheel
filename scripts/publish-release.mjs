@@ -11,12 +11,12 @@
 //   release/mac/Kaona-Wheel-<v>-macOS.zip       -> KaonaWheel_<v>_darwin-aarch64.zip     (darwin-aarch64)
 //   release/linux/kaona-wheel_<v>_amd64.deb     -> KaonaWheel_<v>_linux-x86_64-deb.deb   (linux-x86_64-deb)
 //
-// Address and token: scripts/publish-endpoint.mjs (HANDOFFS/31). KAONA_API_ADMIN_URL (admin port,
-// tailnet, e.g. https://<NAS>.<tailnet>.ts.net:3081) takes every PUT; without it, the public
-// address (KAONA_API_URL, else kaona-api.lucasmoreau.fr), refused once UPDATES_PUBLIC_PUT=0.
+// Addresses are read from the environment, then from .env.local (see .env.example).
+// Address and token: scripts/publish-endpoint.mjs. KAONA_API_ADMIN_URL (e.g. https://admin.example.com:8443)
+// takes every PUT; without it, the public address KAONA_API_URL (required, no default).
 // Token: KAONA_UPDATES_TOKEN_WHEEL (Wheel's own), else KAONA_UPDATES_TOKEN, else the shared one with
-// a warning (UPDATES_TOKEN, then ~/.tauri/kaona-updates-token.txt); never printed. Through the public address, files over 95 MB go to the NAS by scp and are handed to
-// kaona-api on the NAS itself (127.0.0.1:3080), the token going through stdin.
+// a warning (UPDATES_TOKEN); each also as a _FILE path, no default location; never printed. Through the public address, files over 95 MB go to the server host (KAONA_UPLOAD_HOST, an SSH name) by scp and are handed
+// to the update server there (KAONA_UPLOAD_API_URL), the token going through stdin.
 // Nothing is sent unless every installer carries a valid .sig of this version: the app refuses
 // unsigned updates. A published name is never reused with other bytes: a new build means a new version.
 
@@ -25,6 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { localEnv } from "./local-env.mjs";
 import { describeTarget, isDryRun, resolvePublishTarget, resolveUpdatesToken, uploadRoute } from "./publish-endpoint.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -72,7 +73,8 @@ async function main(argv, env) {
     return 1;
   }
   const API_BASE = target.base;
-  const NAS = env.KAONA_NAS || "nas";
+  const UPLOAD_HOST = env.KAONA_UPLOAD_HOST || "";
+  const UPLOAD_API = (env.KAONA_UPLOAD_API_URL || "").trim().replace(/\/+$/, "");
   const dryRun = isDryRun(argv, env);
   const onlyIdx = argv.indexOf("--only");
   const only = onlyIdx >= 0 && argv[onlyIdx + 1] ? argv[onlyIdx + 1].split(",").map((s) => s.trim()) : null;
@@ -101,7 +103,7 @@ async function main(argv, env) {
     for (const line of describeTarget(APP, target, tokenInfo)) console.log(line);
   } else {
     if (!TOKEN) {
-      console.error("Jeton de publication absent (KAONA_UPDATES_TOKEN_WHEEL, KAONA_UPDATES_TOKEN, UPDATES_TOKEN ou ~/.tauri/kaona-updates-token.txt).");
+      console.error("Jeton de publication absent : poser KAONA_UPDATES_TOKEN_WHEEL (ou KAONA_UPDATES_TOKEN, UPDATES_TOKEN), ou sa forme _FILE.");
       return 1;
     }
     if (!notes) {
@@ -109,10 +111,10 @@ async function main(argv, env) {
       return 1;
     }
     if (target.via === "admin") {
-      // The admin port answers on the tailnet only: stop before sending anything rather than half-publish.
+      // The admin address may be reachable from some networks only: stop before sending anything rather than half-publish.
       const ok = await fetch(`${API_BASE}/healthz`, { signal: AbortSignal.timeout(10000) }).then((r) => r.ok, () => false);
       if (!ok) {
-        console.error(`Port admin injoignable : ${API_BASE}/healthz (ce PC est-il sur le tailnet ?). Rien n'a été publié.`);
+        console.error(`Port admin injoignable : ${API_BASE}/healthz (le serveur est-il joignable depuis ce PC ?). Rien n'a été publié.`);
         return 1;
       }
     }
@@ -130,16 +132,17 @@ async function main(argv, env) {
     return res.json();
   }
 
-  function uploadViaNas(localPath, remoteName) {
+  function uploadViaHost(localPath, remoteName) {
+    if (!UPLOAD_HOST || !UPLOAD_API) throw new Error("KAONA_UPLOAD_HOST et KAONA_UPLOAD_API_URL requis pour un envoi par le serveur (voir .env.example).");
     const remote = `/tmp/kaona-update-${process.pid}-${remoteName.replace(/[^A-Za-z0-9._-]/g, "_")}`;
-    const scp = spawnSync("scp", ["-q", localPath, `${NAS}:${remote}`], { stdio: "inherit" });
-    if (scp.status !== 0) throw new Error(`scp vers ${NAS} impossible`);
-    const url = `http://127.0.0.1:3080/v1/updates/${APP}/files/${encodeURIComponent(remoteName)}`;
-    const put = spawnSync("ssh", [NAS, `curl -sS -f -X PUT -H @- --data-binary @'${remote}' '${url}'; s=$?; rm -f '${remote}'; exit $s`], {
+    const scp = spawnSync("scp", ["-q", localPath, `${UPLOAD_HOST}:${remote}`], { stdio: "inherit" });
+    if (scp.status !== 0) throw new Error(`scp vers ${UPLOAD_HOST} impossible`);
+    const url = `${UPLOAD_API}/v1/updates/${APP}/files/${encodeURIComponent(remoteName)}`;
+    const put = spawnSync("ssh", [UPLOAD_HOST, `curl -sS -f -X PUT -H @- --data-binary @'${remote}' '${url}'; s=$?; rm -f '${remote}'; exit $s`], {
       input: `Authorization: Bearer ${TOKEN}\n`,
       encoding: "utf8",
     });
-    if (put.status !== 0) throw new Error(`Envoi via le NAS refusé : ${((put.stdout || "") + (put.stderr || "")).slice(0, 300)}`);
+    if (put.status !== 0) throw new Error(`Envoi via l’hôte refusé : ${((put.stdout || "") + (put.stderr || "")).slice(0, 300)}`);
     return JSON.parse(put.stdout);
   }
 
@@ -150,7 +153,7 @@ async function main(argv, env) {
     const via = uploadRoute(size, target, env);
     console.log(`${dryRun ? "[dry-run] " : ""}${item.remote}  ${(size / 1048576).toFixed(1)} Mo  sha256:${sha256}  (${via}) + .sig → ${item.platform}`);
     if (!dryRun) {
-      const up = via === "nas" ? uploadViaNas(item.localPath, item.remote) : await uploadDirect(item.localPath, item.remote);
+      const up = via === "host" ? uploadViaHost(item.localPath, item.remote) : await uploadDirect(item.localPath, item.remote);
       if (up.sha256 && up.sha256 !== sha256) throw new Error(`Empreinte différente côté serveur : ${up.sha256}`);
       await uploadDirect(`${item.localPath}.sig`, `${item.remote}.sig`);
       console.log("  ✓ installeur et .sig envoyés");
@@ -174,7 +177,7 @@ async function main(argv, env) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2), process.env).then(
+  main(process.argv.slice(2), localEnv(process.env)).then(
     (code) => process.exit(code),
     (err) => {
       console.error(`✗ ${err.message}`);

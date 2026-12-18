@@ -510,7 +510,7 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
     <button
       type="button"
       onClick={focusPage}
-      className="w-full px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400 text-amber-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+      className="w-full px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400 text-[var(--k-warn)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
     >
       <KaonaIcon name="Info" size={13} />
       <span>Click here first</span>
@@ -542,7 +542,7 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
                 }}
                 className={`p-4 rounded-xl border text-left cursor-pointer transition ${
                   inputKind === opt.id
-                    ? "bg-[var(--k-panel-2)] border-[var(--k-accent)]"
+                    ? "bg-[var(--kg-tint-soft)] border-transparent"
                     : "bg-[var(--k-surface)] hover:bg-[var(--k-panel-2)] border-[var(--k-line)]"
                 }`}
               >
@@ -579,7 +579,7 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
               type="button"
               onClick={() => (capturing ? cancelCapture() : beginCapture(isKey ? "key" : "mouse"))}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                capturing ? "bg-amber-500/20 border border-amber-400 text-amber-200 animate-pulse" : "k-btn-accent"
+                capturing ? "bg-amber-500/20 border border-amber-400 text-[var(--k-warn)] animate-pulse" : "k-btn-accent"
               }`}
             >
               <KaonaIcon name={isKey ? "Keyboard" : "Mouse"} size={12.5} />
@@ -595,8 +595,8 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
             </button>
           </div>
           {recorded && (
-            <div className="flex items-center gap-1.5 text-xs text-emerald-300">
-              <KaonaIcon name="CheckCircle2" size={13} className="text-emerald-400" />
+            <div className="flex items-center gap-1.5 text-xs text-[var(--k-ok)]">
+              <KaonaIcon name="CheckCircle2" size={13} className="text-[var(--k-ok)]" />
               <span>Saved. You can change it any time in Settings.</span>
             </div>
           )}
@@ -614,14 +614,14 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
           <div
             className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 ${
               wheelOpened
-                ? "bg-[var(--k-surface)] border-emerald-400/35 text-emerald-300"
+                ? "bg-[var(--k-surface)] border-emerald-400/35 text-[var(--k-ok)]"
                 : "bg-[var(--k-surface)] border-[var(--k-line)] text-[var(--k-dim)]"
             }`}
           >
             <KaonaIcon
               name={wheelOpened ? "CheckCircle2" : "Sparkles"}
               size={13}
-              className={wheelOpened ? "text-emerald-400" : "text-[var(--k-accent)]"}
+              className={wheelOpened ? "text-[var(--k-ok)]" : "text-[var(--k-accent)]"}
             />
             <span>{wheelOpened ? "The wheel opened." : "Waiting for your shortcut…"}</span>
           </div>
@@ -639,14 +639,14 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
         <div
           className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 ${
             chosenSlice
-              ? "bg-[var(--k-surface)] border-emerald-400/35 text-emerald-300"
+              ? "bg-[var(--k-surface)] border-emerald-400/35 text-[var(--k-ok)]"
               : "bg-[var(--k-surface)] border-[var(--k-line)] text-[var(--k-dim)]"
           }`}
         >
           <KaonaIcon
             name={chosenSlice ? "CheckCircle2" : "Plus"}
             size={13}
-            className={chosenSlice ? "text-emerald-400" : "text-[var(--k-accent)]"}
+            className={chosenSlice ? "text-[var(--k-ok)]" : "text-[var(--k-accent)]"}
           />
           <span>
             {chosenSlice ? `Your slice now runs: ${chosenSlice.label}` : "Waiting for your action…"}
@@ -743,7 +743,7 @@ const WebDemoInner: React.FC<WebDemoLayerProps> = ({ config, onSaveConfig }) => 
             <button
               type="button"
               onClick={focusPage}
-              className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400 text-amber-200 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400 text-[var(--k-warn)] text-[11px] font-medium flex items-center gap-1 cursor-pointer"
             >
               <KaonaIcon name="Info" size={12} />
               <span>Click here first</span>

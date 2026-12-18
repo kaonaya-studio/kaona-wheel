@@ -1,63 +1,20 @@
 import type { WheelProfile, WheelSkinId, WheelRingMode, WheelSlice } from "../types/wheel";
 
+/** Descriptions: i18nStudio.ts, keys `skin.<id>.desc` (15 languages). */
 export interface WheelSkinMeta {
   id: WheelSkinId;
   icon: string;
   labelFr: string;
   labelEn: string;
-  descFr: string;
-  descEn: string;
 }
 
 export const WHEEL_SKINS: WheelSkinMeta[] = [
-  {
-    id: "kaona_glass",
-    icon: "Disc",
-    labelFr: "Verre Kaona",
-    labelEn: "Kaona Glass",
-    descFr: "Secteurs continus obsidienne & halo fin",
-    descEn: "Obsidian continuous sectors & fine halo",
-  },
-  {
-    id: "floating_pills",
-    icon: "LayoutGrid",
-    labelFr: "Bulles Flottantes",
-    labelEn: "Floating Pills",
-    descFr: "Capsules indépendantes sans disque de fond",
-    descEn: "Floating rounded pills with no background disk",
-  },
-  {
-    id: "minimal_orbit",
-    icon: "Compass",
-    labelFr: "Orbite Épurée",
-    labelEn: "Minimal Orbit",
-    descFr: "Anneau continu sans cloisons & arc glissant",
-    descEn: "Seamless ring with sliding accent arc",
-  },
-  {
-    id: "tactical_hud",
-    icon: "Crosshair",
-    labelFr: "HUD Précision",
-    labelEn: "Tactical HUD",
-    descFr: "Graduations 360°, entailles franches & réticule",
-    descEn: "360° degree ticks, crisp gaps & reticle",
-  },
-  {
-    id: "soft_aura",
-    icon: "Sparkles",
-    labelFr: "Aura Velours",
-    labelEn: "Soft Aura",
-    descFr: "Sans bordures dures, halo organique Kaona",
-    descEn: "Borderless sectors with soft ambient glow",
-  },
-  {
-    id: "compact_zen",
-    icon: "Minimize2",
-    labelFr: "Zen Compact",
-    labelEn: "Compact Zen",
-    descFr: "Format réduit (-20 %) & icônes pures",
-    descEn: "Compact footprint (-20%) & pure icons",
-  },
+  { id: "kaona_glass", icon: "Disc", labelFr: "Verre Kaona", labelEn: "Kaona Glass" },
+  { id: "floating_pills", icon: "LayoutGrid", labelFr: "Bulles Flottantes", labelEn: "Floating Pills" },
+  { id: "minimal_orbit", icon: "Compass", labelFr: "Orbite Épurée", labelEn: "Minimal Orbit" },
+  { id: "tactical_hud", icon: "Crosshair", labelFr: "HUD Précision", labelEn: "Tactical HUD" },
+  { id: "soft_aura", icon: "Sparkles", labelFr: "Aura Velours", labelEn: "Soft Aura" },
+  { id: "compact_zen", icon: "Minimize2", labelFr: "Zen Compact", labelEn: "Compact Zen" },
 ];
 
 export interface WheelRingModeMeta {
@@ -65,35 +22,13 @@ export interface WheelRingModeMeta {
   icon: string;
   labelFr: string;
   labelEn: string;
-  descFr: string;
-  descEn: string;
 }
 
+/** Descriptions: i18nStudio.ts, keys `ring.<id>.desc` (15 languages). */
 export const WHEEL_RING_MODES: WheelRingModeMeta[] = [
-  {
-    id: "paged_single",
-    icon: "Disc",
-    labelFr: "1 Épaisseur (Molette = Page 2)",
-    labelEn: "Single Ring (Scroll = Page 2)",
-    descFr: "Une seule épaisseur épurée ; la molette bascule vers la 2e page si besoin",
-    descEn: "Clean single button layer; scroll wheel flips to Page 2 on demand",
-  },
-  {
-    id: "single",
-    icon: "CircleDot",
-    labelFr: "1 Épaisseur Pure",
-    labelEn: "Pure Single Ring",
-    descFr: "Uniquement l’anneau principal, zéro couronne secondaire",
-    descEn: "Primary ring only, zero secondary ring",
-  },
-  {
-    id: "dual",
-    icon: "Layers",
-    labelFr: "2 Couronnes Concentriques",
-    labelEn: "Dual Concentric Rings",
-    descFr: "Anneau 1 contextuel + Anneau 2 système affichés ensemble",
-    descEn: "Inner contextual Ring 1 + outer system Ring 2",
-  },
+  { id: "paged_single", icon: "Disc", labelFr: "1 Épaisseur (Molette = Page 2)", labelEn: "Single Ring (Scroll = Page 2)" },
+  { id: "single", icon: "CircleDot", labelFr: "1 Épaisseur Pure", labelEn: "Pure Single Ring" },
+  { id: "dual", icon: "Layers", labelFr: "2 Couronnes Concentriques", labelEn: "Dual Concentric Rings" },
 ];
 
 export const TILE_COUNT_PRESETS = [4, 6, 8, 10, 12] as const;

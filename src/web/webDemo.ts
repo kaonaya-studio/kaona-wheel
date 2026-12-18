@@ -1,12 +1,12 @@
 /**
- * Démo web de Kaona Wheel (build KAONA_WEB_EMBED=1, page /apps/kaona-wheel/ de Kaona Studio).
+ * Démo web de Kaona Wheel (build KAONA_WEB_EMBED=1, page hôte).
  *
  * Sur le bureau, le hook natif capture le raccourci, ouvre la roue et lui envoie les
  * mouvements du pointeur (overlay:open, overlay:mouseMove, overlay:triggerUp). Dans la page,
  * ce module joue ce rôle avec les événements clavier / souris du navigateur et les envoie
  * aux mêmes abonnés (wheelBridge.onEvent) par un petit bus local.
  *
- * Seul effet au chargement : envelopper window.kaonaWheel (le pont du shim de Kaona Studio),
+ * Seul effet au chargement : envelopper window.kaonaWheel (le pont du shim de la page hôte),
  * et seulement dans ce build ; le build de bureau n'en garde rien.
  */
 import type { TriggerBinding, WheelSlice } from "../types/wheel";
@@ -194,7 +194,7 @@ export function setWebTestWheelOpener(fn: (() => void) | null): void {
 
 export function withWebDemo<B extends BridgeLike>(base: B): B {
   const overrides: Partial<BridgeLike> = {
-    // Abonnés : ceux du shim de Kaona Studio + le bus local
+    // Abonnés : ceux du shim de la page hôte + le bus local
     onEvent: (channel, listener) => {
       const offBase = base.onEvent(channel, listener);
       const offLocal = onLocalEvent(channel, listener as Listener);
@@ -240,7 +240,7 @@ export function withWebDemo<B extends BridgeLike>(base: B): B {
 }
 
 // Installé dès le chargement du module, avant que wheelBridge.ts ne lise window.kaonaWheel.
-// Le shim de Kaona Studio (script classique dans <head>) l'a déjà posé à ce moment-là.
+// Le shim de la page hôte (script classique dans <head>) l'a déjà posé à ce moment-là.
 if (IS_WEB_EMBED && typeof window !== "undefined" && window.kaonaWheel) {
   window.kaonaWheel = withWebDemo(window.kaonaWheel);
 }

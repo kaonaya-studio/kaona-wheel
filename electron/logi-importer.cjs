@@ -202,7 +202,7 @@ function convertLogiCardToAction(card, kaonaSpeechShortcuts = {}) {
 
     const chordStr = keys.join("+");
     const normChord = keys.map((k) => k.toLowerCase()).sort().join("+");
-    const hfNorm = String(kaonaSpeechShortcuts.handsfree || "Ctrl+Shift+Alt")
+    const hfNorm = String(kaonaSpeechShortcuts.handsfree || "Ctrl+Win+Space")
       .split("+")
       .map((k) => k.trim().toLowerCase())
       .sort()
@@ -309,13 +309,12 @@ function convertLogiMacroInfo(mInfo) {
 }
 
 // Only the shortcut keys Wheel uses are read from Kaona Speech's settings table,
-// never the rest of it (audit 02/12, P2-5).
+// never the rest of it.
 const KAONA_SPEECH_SHORTCUT_KEYS = [
   "shortcut_ptt",
   "shortcut_ptt_alt",
   "shortcut_handsfree",
   "shortcut_vision_aware",
-  "shortcut_prompt_architect",
   "shortcut_command",
   "shortcut_quick_rephrase",
   "shortcut_paste_last",
@@ -367,9 +366,8 @@ async function inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, extraOpts = {
   const kaonaSpeechShortcuts = {
     ptt: "RightCtrl",
     pttAlt: "Ctrl+Win",
-    handsfree: "Ctrl+Shift+Alt",
+    handsfree: "Ctrl+Win+Space",
     visionAware: "Alt+!",
-    promptArchitect: "Alt+Shift+A",
     commandRewrite: "Alt+:",
     quickRephrase: "Alt+;",
     pasteLast: "Shift+Alt+Z",
@@ -391,7 +389,6 @@ async function inspectLogiOptionsAndKaonaSpeech(requestFromDaemon, extraOpts = {
         if (r.key === "shortcut_ptt_alt" && r.value) kaonaSpeechShortcuts.pttAlt = clean(r.value);
         if (r.key === "shortcut_handsfree" && r.value) kaonaSpeechShortcuts.handsfree = clean(r.value);
         if (r.key === "shortcut_vision_aware" && r.value) kaonaSpeechShortcuts.visionAware = clean(r.value);
-        if (r.key === "shortcut_prompt_architect" && r.value) kaonaSpeechShortcuts.promptArchitect = clean(r.value);
         if (r.key === "shortcut_command" && r.value) kaonaSpeechShortcuts.commandRewrite = clean(r.value);
         if (r.key === "shortcut_quick_rephrase" && r.value) kaonaSpeechShortcuts.quickRephrase = clean(r.value);
         if (r.key === "shortcut_paste_last" && r.value) kaonaSpeechShortcuts.pasteLast = clean(r.value);

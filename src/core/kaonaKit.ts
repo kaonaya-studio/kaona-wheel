@@ -1,5 +1,5 @@
 /**
- * Typed bridge for Kaona Kit 1.3.0 (vendor/kaona-kit/1.3.0/, kaona-studio HANDOFFS/27 and 35).
+ * Typed bridge for Kaona Kit 1.3.0 (vendor/kaona-kit/1.3.0/).
  * 1.3.0: KaonaSons 1.1.0 filters every sound by its type (hover, click, toggles, notify,
  * feedback, windows) inside jouer(); the app adds no filter of its own.
  * Never modifies the vendored kit files; exposes non-blocking wrappers for
@@ -55,7 +55,7 @@ export interface KaonaSonsApi {
   ) => { el: HTMLElement; refresh: () => void; destroy: () => void } | null;
 }
 
-/** The six sound types of the suite (kit 1.3.0, HANDOFFS/35 §2), in display order. */
+/** The six sound types of the suite (kit 1.3.0), in display order. */
 export type KaonaSoundGroup = "hover" | "click" | "toggles" | "notify" | "feedback" | "windows";
 export const KAONA_SOUND_GROUPS: KaonaSoundGroup[] = ["hover", "click", "toggles", "notify", "feedback", "windows"];
 

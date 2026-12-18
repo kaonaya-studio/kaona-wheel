@@ -75,6 +75,23 @@ namespace KaonaWheelNative
         private static volatile bool _secondaryShift = false;
         private static volatile bool _secondaryWin = false;
 
+        // Modifier-only hold trigger (for example Alt+Win): the wheel opens once exactly these
+        // modifiers have been held together for _chordHoldMs with no other key pressed meanwhile.
+        private static volatile bool _chordEnabled = false;
+        private static volatile string _chordSource = "primary"; // "primary" | "secondary"
+        private static volatile bool _chordCtrl = false;
+        private static volatile bool _chordAlt = false;
+        private static volatile bool _chordShift = false;
+        private static volatile bool _chordWin = false;
+        private const int _chordHoldMs = 180;
+        private static readonly object _chordLock = new object();
+        private static bool _chordPending = false;   // modifiers down, waiting for the hold delay
+        private static bool _chordOpened = false;    // the wheel was opened by the chord
+        private static bool _chordPoisoned = false;  // another key was pressed during this press
+        private static bool _chordNeedMask = false;  // a chord modifier is down: mask its release
+        private static long _chordSeq = 0;
+        private static Timer _chordTimer = null;
+
         // Cached Win32 confidential clipboard format IDs (1Password, Bitwarden, KeePassXC, Proton Pass, Windows Cloud Clipboard)
         private static uint _cfExcludeMonitor = 0;
         private static uint _cfViewerIgnore = 0;
@@ -818,6 +835,11 @@ namespace KaonaWheelNative
                     if (isUp) return (IntPtr)1;
                 }
 
+                if (_chordEnabled)
+                {
+                    if (_paused) ChordReset(); else ChordTrack(vk, isDown, isUp);
+                }
+
                 if (!_paused && Stopwatch.GetTimestamp() >= Interlocked.Read(ref _suppressTriggerUntilTicks))
                 {
                     // Primary Keyboard Trigger (e.g. F14 or Ctrl+Alt+Tab from Logi Options+ Gesture Button!)
@@ -1355,6 +1377,206 @@ namespace KaonaWheelNative
                 };
                 sta.SetApartmentState(ApartmentState.STA);
                 sta.Start();
+            }
+        }
+
+        private static bool IsChordModifierVk(int vk)
+        {
+            if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL) return _chordCtrl;
+            if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU) return _chordAlt;
+            if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT) return _chordShift;
+            if (vk == VK_LWIN || vk == VK_RWIN) return _chordWin;
+            return false;
+        }
+
+        // Physical modifier state seen by the hook (bit per side): inside a low-level hook the
+        // asynchronous key state does not yet include the key being processed.
+        private static int _chordHeldMask = 0;
+
+        private static int ChordMaskBit(int vk)
+        {
+            switch (vk)
+            {
+                case VK_LCONTROL: case VK_CONTROL: return 1;
+                case VK_RCONTROL: return 2;
+                case VK_LMENU: case VK_MENU: return 4;
+                case VK_RMENU: return 8;
+                case VK_LSHIFT: case VK_SHIFT: return 16;
+                case VK_RSHIFT: return 32;
+                case VK_LWIN: return 64;
+                case VK_RWIN: return 128;
+            }
+            return 0;
+        }
+
+        private static int ChordWantedMask()
+        {
+            int m = 0;
+            if (_chordCtrl) m |= 3;
+            if (_chordAlt) m |= 12;
+            if (_chordShift) m |= 48;
+            if (_chordWin) m |= 192;
+            return m;
+        }
+
+        private static bool AnyChordModifierDown()
+        {
+            return (_chordHeldMask & ChordWantedMask()) != 0;
+        }
+
+        // Exactly the chord's modifiers are held (each of them on at least one side).
+        private static bool ChordHeldExactly()
+        {
+            int held = _chordHeldMask;
+            if (_chordCtrl != ((held & 3) != 0)) return false;
+            if (_chordAlt != ((held & 12) != 0)) return false;
+            if (_chordShift != ((held & 48) != 0)) return false;
+            if (_chordWin != ((held & 192) != 0)) return false;
+            return true;
+        }
+
+        private static void ChordReset()
+        {
+            lock (_chordLock)
+            {
+                _chordSeq++;
+                _chordPending = false;
+                _chordOpened = false;
+                _chordPoisoned = false;
+                _chordNeedMask = false;
+            }
+        }
+
+        // Releasing Win (or Alt) alone would open the Start menu (or the window menu bar):
+        // a key with no meaning, sent before the release, tells the system the modifier was used.
+        private static void ChordMaskRelease()
+        {
+            SendKeyVk(0xE8, false);
+            SendKeyVk(0xE8, true);
+        }
+
+        private static void ChordTrack(int vk, bool isDown, bool isUp)
+        {
+            bool isMod = IsPureModifierVk(vk);
+            bool emitUp = false;
+            bool arm = false;
+            long seq = 0;
+
+            lock (_chordLock)
+            {
+                if (isMod)
+                {
+                    int bit = ChordMaskBit(vk);
+                    if (isDown) _chordHeldMask |= bit; else if (isUp) _chordHeldMask &= ~bit;
+                }
+                if (isDown)
+                {
+                    if (!isMod)
+                    {
+                        // A third key during the press: the chord is not for the wheel.
+                        if (_chordPending)
+                        {
+                            _chordPending = false;
+                            _chordSeq++;
+                        }
+                        if (!_chordOpened && AnyChordModifierDown()) _chordPoisoned = true;
+                    }
+                    else if (IsChordModifierVk(vk))
+                    {
+                        if (ChordHeldExactly())
+                        {
+                            _chordNeedMask = true;
+                            if (!_chordPoisoned && !_chordOpened && !_chordPending && !_isTriggerHeld)
+                            {
+                                _chordPending = true;
+                                arm = true;
+                                seq = ++_chordSeq;
+                            }
+                        }
+                    }
+                    else if (_chordPending)
+                    {
+                        // An extra modifier joined the chord.
+                        _chordPending = false;
+                        _chordSeq++;
+                        _chordPoisoned = true;
+                    }
+                    else if (!_chordOpened && AnyChordModifierDown())
+                    {
+                        _chordPoisoned = true;
+                    }
+                }
+                else if (isUp && isMod)
+                {
+                    if (IsChordModifierVk(vk))
+                    {
+                        if (_chordPending)
+                        {
+                            _chordPending = false;
+                            _chordSeq++;
+                        }
+                        if (_chordOpened && _isTriggerHeld && _heldTriggerSource == _chordSource)
+                        {
+                            _chordOpened = false;
+                            emitUp = true;
+                        }
+                        if (_chordNeedMask)
+                        {
+                            _chordNeedMask = false;
+                            ChordMaskRelease();
+                        }
+                    }
+                    // The poison ends once every chord modifier is up.
+                    if (!AnyChordModifierDown()) _chordPoisoned = false;
+                }
+            }
+
+            if (emitUp)
+            {
+                _isTriggerHeld = false;
+                _heldTriggerSource = "";
+                _dropDragActive = false;
+                if (!_wheelLocked) _wheelOpen = false;
+                Emit(new Dictionary<string, object>
+                {
+                    { "ev", "trigger_up" },
+                    { "x", _virtualWheelPt.X },
+                    { "y", _virtualWheelPt.Y },
+                    { "dx", _virtualWheelPt.X - _triggerDownPt.X },
+                    { "dy", _virtualWheelPt.Y - _triggerDownPt.Y },
+                    { "ts", Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency }
+                });
+            }
+
+            if (arm)
+            {
+                if (_chordTimer != null) _chordTimer.Dispose();
+                long mySeq = seq;
+                _chordTimer = new Timer(_ => ChordHoldElapsed(mySeq), null, _chordHoldMs, Timeout.Infinite);
+            }
+        }
+
+        private static void ChordHoldElapsed(long seq)
+        {
+            lock (_chordLock)
+            {
+                if (seq != _chordSeq || !_chordPending || _chordPoisoned || _paused) return;
+                // Self-heal if a release was lost (secure desktop, lock screen), then check the chord is still held.
+                if ((_chordHeldMask & 3) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0) _chordHeldMask &= ~3;
+                if ((_chordHeldMask & 12) != 0 && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0) _chordHeldMask &= ~12;
+                if ((_chordHeldMask & 48) != 0 && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0) _chordHeldMask &= ~48;
+                if ((_chordHeldMask & 192) != 0 && (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0 && (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) _chordHeldMask &= ~192;
+                if (!ChordHeldExactly())
+                {
+                    _chordPending = false;
+                    return;
+                }
+                _chordPending = false;
+                if (_isTriggerHeld || ShouldPauseForFullscreenGame()) return;
+                _chordOpened = true;
+                POINT pt;
+                GetCursorPos(out pt);
+                HandleTriggerDownFromHook(pt.X, pt.Y, _chordSource);
             }
         }
 
@@ -2289,6 +2511,22 @@ namespace KaonaWheelNative
             if (cmd.ContainsKey("secondaryAlt")) _secondaryAlt = GetBool(cmd, "secondaryAlt", false);
             if (cmd.ContainsKey("secondaryShift")) _secondaryShift = GetBool(cmd, "secondaryShift", false);
             if (cmd.ContainsKey("secondaryWin")) _secondaryWin = GetBool(cmd, "secondaryWin", false);
+            // The chord comes from the slot whose kind is "mods" (modifiers only, held together).
+            if (_triggerKind == "mods" || (_secondaryEnabled && _secondaryKind == "mods"))
+            {
+                bool fromPrimary = _triggerKind == "mods";
+                _chordSource = fromPrimary ? "primary" : "secondary";
+                _chordCtrl = fromPrimary ? _triggerCtrl : _secondaryCtrl;
+                _chordAlt = fromPrimary ? _triggerAlt : _secondaryAlt;
+                _chordShift = fromPrimary ? _triggerShift : _secondaryShift;
+                _chordWin = fromPrimary ? _triggerWin : _secondaryWin;
+                _chordEnabled = (_chordCtrl ? 1 : 0) + (_chordAlt ? 1 : 0) + (_chordShift ? 1 : 0) + (_chordWin ? 1 : 0) >= 2;
+            }
+            else
+            {
+                _chordEnabled = false;
+            }
+            if (!_chordEnabled) ChordReset();
             if (cmd.ContainsKey("pauseInFullscreen")) _pauseInFullscreen = GetBool(cmd, "pauseInFullscreen", true);
             if (cmd.ContainsKey("thumbChordsEnabled")) _thumbChordsEnabled = GetBool(cmd, "thumbChordsEnabled", false);
             if (cmd.ContainsKey("excludedExes"))

@@ -1,0 +1,1076 @@
+/* Studio window: three rounded panels (sidebar, content, details) on a flat base.
+   Colours come from the common tokens (theme-g.css, --kg-*); the window itself keeps an
+   opaque base and the panels are plain translucent fills, without backdrop-filter, so the
+   menus and tooltips can blur what they cover. */
+
+:root {
+  --kg-tint: #33c2b4;
+}
+
+/* The app's own variables follow the common tokens inside the Studio. */
+html.kaona-studio:not([data-theme]),
+html.kaona-studio[data-theme="glass"] {
+  --k-bg: #101117;
+  --k-bg-2: var(--kg-island);
+  --k-surface: rgba(0, 0, 0, 0.22);
+  --k-panel: var(--kg-panel);
+  --k-panel-2: var(--kg-panel-2);
+  --k-line: var(--kg-line);
+  --k-line-strong: rgba(255, 255, 255, 0.14);
+  --k-fg: var(--kg-fg);
+  --k-muted: var(--kg-muted);
+  --k-dim: var(--kg-dim);
+  --k-accent: var(--kg-tint-ink);
+  --k-accent-strong: var(--kg-tint);
+  --k-accent-rgb: 51, 194, 180;
+}
+
+.kaona-shell {
+  position: relative;
+  display: grid;
+  /* 256 px: wide enough for the longest navigation label of the 15 languages. */
+  grid-template-columns: var(--kg-side-w, 256px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--kg-gap);
+  padding: var(--kg-gap);
+  height: 100vh;
+  width: 100vw;
+  color: var(--k-fg);
+  overflow: hidden;
+  background: var(--k-bg);
+}
+.kaona-shell.has-insp {
+  grid-template-columns: var(--kg-side-w, 256px) minmax(0, 1fr) var(--kg-insp-w, 282px);
+}
+.kaona-shell.is-rail {
+  grid-template-columns: var(--kg-rail-w) minmax(0, 1fr);
+}
+.kaona-shell.is-rail.has-insp {
+  grid-template-columns: var(--kg-rail-w) minmax(0, 1fr) var(--kg-insp-w, 282px);
+}
+
+.kaona__side,
+.kaona__main,
+.kaona__insp {
+  /* Inside a panel, the background and surface colours of fields and inset boxes are light
+     veils, not the opaque window colour. */
+  --k-bg: rgba(0, 0, 0, 0.16);
+  --k-surface: rgba(0, 0, 0, 0.22);
+  position: relative;
+  z-index: 5;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--kg-island-radius);
+  background: var(--kg-island);
+  box-shadow: var(--kg-island-edge);
+}
+
+/* The studio has no ambient halo: the base is flat. */
+html.kaona-studio .living-cover {
+  display: none;
+}
+
+/* Brand: 30 px icon, "Kaona" 800 and the app name 300, 19 px. */
+.kg-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 10px 18px;
+  font-family: var(--k-font);
+  font-weight: 800;
+  font-size: 19px;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--k-fg);
+}
+.kg-brand__icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: block;
+  border-radius: 8px;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── Sidebar ── */
+.kaona__side {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 10px 10px;
+}
+
+.kg-cta {
+  --ka-h: 38px;
+  --ka-r: 11px;
+  justify-content: flex-start;
+  gap: 10px;
+  width: calc(100% - 4px);
+  margin: 0 2px 14px;
+  padding-inline: 12px 8px;
+  font-weight: 600;
+  text-align: start;
+}
+.kg-cta__icon {
+  flex: none;
+  color: var(--kg-tint-ink);
+}
+.kg-cta__label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.kg-keys {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+}
+.kg-kbd {
+  flex: none;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--kg-hover);
+  color: var(--kg-muted);
+  font: 500 10.5px/14px var(--k-font);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.kg-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-height: 0;
+}
+.kg-nav.kpill-host {
+  --kpill-bg: var(--kg-panel-2);
+  --kpill-shadow: none;
+  --kpill-radius: 9px;
+}
+.kg-nav__i {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--kg-muted);
+  font: 500 13px/18px var(--k-font);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.kg-nav__i:hover {
+  background: var(--kg-hover);
+  color: var(--kg-fg);
+}
+.kg-nav__i.is-on {
+  background: var(--kg-panel-2);
+  color: var(--kg-fg);
+}
+.kg-nav__icon {
+  flex: none;
+  color: var(--kg-dim);
+}
+.kg-nav__i.is-on .kg-nav__icon {
+  color: var(--kg-tint-ink);
+}
+.kg-nav__icon--ok {
+  color: var(--k-ok);
+}
+.kg-nav__i.is-warn .kg-nav__icon {
+  color: var(--k-warn);
+}
+.kg-nav__label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kg-nav__count {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--kg-dim);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.kg-nav__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: var(--kg-dim);
+}
+.kg-nav__dot.is-ok {
+  background: #5fd38a;
+}
+.kg-nav__dot.is-busy,
+.kg-nav__dot.is-warn {
+  background: #f0b85a;
+}
+
+.kg-side__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 10px;
+}
+.kg-side__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kg-side__row .kg-nav__i {
+  flex: 1;
+  min-width: 0;
+}
+html[dir="rtl"] .kg-fold svg {
+  transform: scaleX(-1);
+}
+
+/* ── Collapsed sidebar: a rail of icons; names show in tooltips ── */
+.is-rail .kaona__side {
+  align-items: center;
+  padding: 12px 0 10px;
+}
+.is-rail .kg-brand--side,
+.is-rail .kg-cta__label,
+.is-rail .kg-cta .kg-keys,
+.is-rail .kg-nav__label,
+.is-rail .kg-nav__count {
+  display: none;
+}
+.is-rail .kg-cta {
+  --ka-h: 44px;
+  --ka-r: 13px;
+  justify-content: center;
+  width: 44px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.is-rail .kg-cta__icon,
+.is-rail .kg-nav__icon {
+  width: 18px;
+  height: 18px;
+}
+.is-rail .kg-nav {
+  align-items: center;
+  gap: 4px;
+}
+.is-rail .kg-nav.kpill-host {
+  --kpill-radius: 12px;
+}
+.is-rail .kg-nav__i {
+  justify-content: center;
+  gap: 0;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border-radius: 12px;
+}
+.is-rail .kg-nav__i .kg-nav__dot {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  margin: 0;
+}
+.is-rail .kg-side__foot {
+  align-items: center;
+  gap: 4px;
+}
+.is-rail .kg-side__row {
+  flex-direction: column;
+  gap: 6px;
+}
+.is-rail .kg-side__row .kg-nav__i {
+  flex: none;
+}
+.is-rail .kg-side__row .k-aura--icon {
+  --ka-h: 40px;
+  --ka-r: 12px;
+  width: 44px;
+}
+.is-rail .kg-fold svg {
+  transform: scaleX(-1);
+}
+html[dir="rtl"] .is-rail .kg-fold svg {
+  transform: none;
+}
+
+/* ── Content ── */
+.kaona__main {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.kaona__head {
+  flex: none;
+  padding: 22px 18px 0;
+  -webkit-app-region: drag;
+}
+.kaona__head :is(button, a, input, select, .kselect, .kg-badge) {
+  -webkit-app-region: no-drag;
+}
+.kaona-shell:not(.has-insp) .kaona__head {
+  padding-inline-end: 132px;
+}
+.kg-brand--head {
+  padding: 0 0 16px;
+}
+.kaona__head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.kaona__head-text {
+  min-width: 0;
+}
+.kaona__title {
+  margin: 0;
+  color: var(--k-fg);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.kaona__lede {
+  margin: 5px 0 0;
+  color: var(--kg-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+.kaona__head-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  color: var(--kg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.kg-badge__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--kg-dim);
+}
+.kg-badge--tint .kg-badge__dot {
+  background: var(--kg-tint);
+}
+.kg-badge--warn .kg-badge__dot {
+  background: var(--k-warn);
+}
+/* A piece of information is secondary text, never a framed pill. */
+.kg-meta {
+  color: var(--kg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+/* A state is a 6 px dot and a word, in secondary text: never a tinted pill with a frame. */
+.kg-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--kg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.kg-state::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--kg-dim);
+}
+.kg-state--ok::before {
+  background: var(--k-ok);
+}
+.kg-state--warn::before {
+  background: var(--k-warn);
+}
+.kg-state--bad::before {
+  background: var(--k-danger);
+}
+.kaona__content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 18px 24px;
+}
+
+/* Wheel tab: toolbar, the large preview, then the settings cards below. */
+.kg-wheel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.kg-wheel-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+.kg-wheel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+/* ── Details panel: the selected slice of the wheel ── */
+.kaona__insp {
+  display: flex;
+  flex-direction: column;
+}
+.kaona__insp-drag {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  height: 40px;
+  -webkit-app-region: drag;
+}
+.kaona__insp-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  padding: 44px 14px 14px;
+}
+.kg-insp__h b {
+  display: block;
+  overflow: hidden;
+  color: var(--kg-fg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kg-insp__h span {
+  display: block;
+  margin-top: 3px;
+  color: var(--kg-dim);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.kg-insp__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Window buttons, set off from the rounded corner ── */
+.k-winbar {
+  position: fixed;
+  top: var(--kg-wc-inset);
+  inset-inline-end: var(--kg-wc-inset);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+.k-winbtns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.k-winbtn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--kg-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+/* Close first: Minimize and Maximize stay faint until the pointer reaches the group. */
+.k-winbtns .k-winbtn:not(.k-winbtn--close) {
+  opacity: var(--kg-wc-rest);
+}
+.k-winbtns:hover .k-winbtn,
+.k-winbtns:focus-within .k-winbtn {
+  opacity: 1;
+}
+.k-winbtn:hover {
+  background: var(--kg-hover);
+  color: var(--kg-fg);
+}
+.k-winbtn--close:hover {
+  background: var(--kg-wc-close-hover);
+  color: var(--kg-wc-close-ink);
+}
+.k-winbtn--update {
+  color: var(--kg-tint-ink);
+}
+.k-winbtn--update:hover {
+  background: var(--kg-tint-soft);
+  color: var(--kg-tint-ink);
+}
+
+/* macOS: three soft dots at the top right, close in the corner; full colours and symbols on hover. */
+.k-winbar--mac {
+  top: 18px;
+  inset-inline-end: 20px;
+  gap: 8px;
+}
+.k-winbar--mac .k-winbtn--update {
+  width: 26px;
+  height: 22px;
+}
+.k-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.k-light {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.k-light--r {
+  background: color-mix(in srgb, #ff5f57 var(--kg-mac-mix), var(--kg-mac-base));
+}
+.k-light--y {
+  background: color-mix(in srgb, #febc2e var(--kg-mac-mix), var(--kg-mac-base));
+}
+.k-light--g {
+  background: color-mix(in srgb, #28c840 var(--kg-mac-mix), var(--kg-mac-base));
+}
+.k-lights:hover .k-light--r,
+.k-lights:focus-within .k-light--r {
+  background: #ff5f57;
+}
+.k-lights:hover .k-light--y,
+.k-lights:focus-within .k-light--y {
+  background: #febc2e;
+}
+.k-lights:hover .k-light--g,
+.k-lights:focus-within .k-light--g {
+  background: #28c840;
+}
+.k-light svg {
+  display: none;
+  width: 6px;
+  height: 6px;
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.k-lights:hover .k-light svg,
+.k-lights:focus-within .k-light svg {
+  display: block;
+}
+
+/* ── Menus (the kit's selects) and tooltips: a little glass, blur limited to what they cover.
+   No ancestor of a menu carries a backdrop-filter. ── */
+html.kaona-studio .kselect.k-glass-select {
+  --ks-glass: var(--kg-menu);
+  --ks-shadow: var(--kg-menu-edge);
+}
+html.kaona-studio:not(.kaona-lite):not([data-perf="low"]) .kselect__menu {
+  border-radius: var(--kg-island-radius);
+  background: var(--ks-glass);
+  -webkit-backdrop-filter: var(--kg-menu-blur);
+  backdrop-filter: var(--kg-menu-blur);
+}
+.kg-layer,
+.kg-layer * {
+  -webkit-app-region: no-drag;
+}
+.kg-tip {
+  position: fixed;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  transform: translateY(-50%);
+  background: var(--kg-tip);
+  -webkit-backdrop-filter: var(--kg-tip-blur);
+  backdrop-filter: var(--kg-tip-blur);
+  box-shadow: var(--kg-menu-edge);
+  color: var(--kg-fg);
+  font: 500 12.5px/16px var(--k-font);
+  white-space: nowrap;
+  pointer-events: none;
+}
+html.kaona-lite .kg-tip,
+html[data-perf="low"] .kg-tip {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--k-surface);
+}
+
+html[dir="rtl"] .text-left {
+  text-align: start;
+}
+
+/* Line heights of button labels in the small Tailwind text sizes. Chrome rounds the glyph box
+   up to whole pixels (about 1.21 em for Kaona Inter); an even gap between that box and the
+   line height keeps a label centred in its button and on its icon. Paragraphs keep their own
+   leading. */
+.kaona-shell button.text-\[10\.5px\],
+.kaona-shell button .text-\[10\.5px\]:not(p) {
+  line-height: 15px;
+}
+.kaona-shell button.text-\[11px\],
+.kaona-shell button .text-\[11px\]:not(p) {
+  line-height: 16px;
+}
+.kaona-shell button.text-\[11\.5px\],
+.kaona-shell button .text-\[11\.5px\]:not(p) {
+  line-height: 16px;
+}
+.kaona-shell button.text-xs,
+.kaona-shell button .text-xs:not(p) {
+  line-height: 17px;
+}
+
+/* Two-line clipped descriptions: room above the first line for tall marks (Arabic shadda,
+   accents) without moving the text. */
+.kaona-shell .line-clamp-2 {
+  padding-top: 3px;
+  margin-top: -3px;
+}
+
+/* An "on" switch is tinted glass, not a solid fill. */
+html.kaona-studio .ktoggle {
+  --ktg-on: color-mix(in srgb, var(--kg-tint) 62%, transparent);
+}
+
+/* Shortcuts and labels set in the app font, never monospace (pairing codes keep their own). */
+.kaona-shell .font-mono:not(.tracking-widest) {
+  font-family: var(--k-font);
+}
+
+/* Grips on the facing edges of the sidebar and the details panel: drag to resize, double click
+   to reset. They sit in the gap between the panels. */
+.kg-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
+  width: 8px;
+  cursor: ew-resize;
+  -webkit-app-region: no-drag;
+}
+.kg-grip--side {
+  inset-inline-end: calc(var(--kg-gap) / -2 - 4px);
+}
+.kg-grip--insp {
+  inset-inline-start: calc(var(--kg-gap) / -2 - 4px);
+}
+.kg-grip:hover {
+  background: linear-gradient(90deg, transparent 3px, var(--kg-tint-line) 3px, var(--kg-tint-line) 5px, transparent 5px);
+}
+
+/* Danger action: glass button with a red label. */
+.kg-danger,
+html.kaona-studio .k-liquid.kg-danger {
+  color: var(--k-danger);
+}
+
+/* Pressed button (a toggle that is on): tinted glass, slightly sunken, no underline and no solid fill. */
+html.kaona-studio .k-btn-accent {
+  background: color-mix(in srgb, var(--kg-tint) 14%, rgba(255, 255, 255, 0.04));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kg-tint) 18%, transparent), inset 0 1px 3px rgba(0, 0, 0, 0.22);
+  border-color: transparent;
+}
+html.kaona-studio .k-btn-accent:hover {
+  background: color-mix(in srgb, var(--kg-tint) 20%, rgba(255, 255, 255, 0.05));
+  border-color: transparent;
+}
+
+/* Segmented choices: one glass pill that slides, with a tinted bottom edge instead of a frame. */
+html.kaona-studio .kpill-host {
+  --kpill-bg: var(--kg-panel-2);
+  --kpill-shadow: none;
+}
+
+/* The app font (Kaona Inter) sits on the line's centre: the label needs no shift. */
+html.kaona-studio .k-aura > .k-lab,
+html.kaona-studio .k-liquid > .k-lab,
+html.kaona-studio .k-aura-lab {
+  transform: none;
+}
+
+/* Labels of aura buttons: a whole-pixel line height keeps them centred on their icon. */
+html.kaona-studio .k-aura > span:not(.k-lab),
+html.kaona-studio .k-liquid > span:not(.k-lab) {
+  line-height: 15px;
+}
+html.kaona-studio .k-aura > .k-lab,
+html.kaona-studio .k-liquid > .k-lab {
+  line-height: 15px;
+}
+
+/* Status colours are a coloured word (or a dot), never a tinted pill with a frame: the tinted
+   fills and borders of state tags and notices become plain glass. */
+html.kaona-studio :is([class*="bg-emerald-500/"], [class*="bg-amber-500/"], [class*="bg-rose-500/"]) {
+  background-color: transparent;
+  border-color: transparent;
+}
+html.kaona-studio :is(button, [role="button"]):is([class*="bg-emerald-500/"], [class*="bg-amber-500/"], [class*="bg-rose-500/"]) {
+  background-color: var(--kg-aura-bg, rgba(255, 255, 255, 0.06));
+  box-shadow: inset 0 0 0 1px var(--kg-aura-line, rgba(255, 255, 255, 0.1));
+}
+
+/* Bubble selector: the label needs no shift in the app font, and a whole-pixel line height keeps
+   it centred on its icon. Variants: full width, and wrapping inside a narrow column. */
+html.kaona-studio .k-seg > button > .k-lab,
+html.kaona-studio .k-seg > button > span:not(.k-seg__th) {
+  transform: none;
+  line-height: 15px;
+}
+html.kaona-studio .k-seg > button {
+  font-family: var(--k-font);
+}
+html.kaona-studio .k-seg > button > svg {
+  flex: none;
+}
+html.kaona-studio .k-seg--fill {
+  display: flex;
+  width: 100%;
+}
+html.kaona-studio .k-seg--fill > button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Shortcut recorder dialog and the right-click menu that opens it. */
+.kg-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 10, 14, 0.4);
+}
+.kg-modal__card {
+  width: min(420px, calc(100vw - 48px));
+  padding: 22px;
+  border-radius: var(--kg-island-radius, 20px);
+  background: var(--kg-panel-2);
+  box-shadow: var(--kg-island-edge);
+  color: var(--kg-fg);
+}
+.kg-modal__title {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.kg-modal__keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  border-radius: 14px;
+  background: var(--kg-panel);
+}
+.kg-modal__hint {
+  font-size: 13px;
+  color: var(--kg-muted);
+}
+.kg-modal__msg {
+  min-height: 34px;
+  margin: 10px 0 4px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--k-warn, #e0a64c);
+}
+.kg-modal__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.kg-modal__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kg-modal__spacer {
+  flex: 1;
+}
+.kg-ctx {
+  position: fixed;
+  z-index: 410;
+  min-width: 200px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--kg-panel-2);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  box-shadow: var(--kg-island-edge);
+}
+.kg-ctx > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: 500 12.5px/15px var(--k-font);
+  color: var(--kg-fg);
+  cursor: pointer;
+  text-align: start;
+}
+.kg-ctx > button:hover {
+  background: var(--kg-panel);
+}
+.kg-sc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+}
+.kg-sc-row > span:first-child {
+  min-width: 0;
+  font-size: 12.5px;
+}
+.kg-sc-row__end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Buttons and bubbles share one text style: the app font, 13 px (12.5 px for small ones), weight 500. */
+:where(html.kaona-studio button) {
+  font-family: var(--k-font);
+}
+html.kaona-studio .k-liquid,
+html.kaona-studio .k-aura {
+  font-family: var(--k-font);
+  font-weight: 500;
+}
+
+/* A bubble selector wider than its place wraps onto a second row instead of scrolling. On several
+   rows the sliding bubble is hidden and the chosen option carries the glass itself. */
+html.kaona-studio .k-seg {
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+html.kaona-studio .k-seg--fill > button {
+  flex: 1 1 auto;
+}
+html.kaona-studio .k-seg[data-wrapped] > .k-seg__th {
+  display: none;
+}
+html.kaona-studio .k-seg[data-wrapped] > button[aria-checked="true"],
+html.kaona-studio .k-seg[data-wrapped] > button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+}
+html.kaona-studio[data-theme="frost"] .k-seg[data-wrapped] > button[aria-checked="true"],
+html.kaona-studio[data-theme="frost"] .k-seg[data-wrapped] > button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(20, 24, 34, 0.08), 0 2px 6px -3px rgba(20, 24, 34, 0.25);
+}
+
+/* Sliders: a thin glass track and a small round thumb. */
+html.kaona-studio input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+  accent-color: initial;
+}
+html.kaona-studio input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+html.kaona-studio input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+html.kaona-studio input[type="range"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--kg-tint) 60%, transparent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+html.kaona-studio[data-theme="frost"] input[type="range"]::-webkit-slider-runnable-track {
+  background: rgba(20, 24, 34, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(20, 24, 34, 0.1);
+}
+html.kaona-studio[data-theme="frost"] input[type="range"]::-webkit-slider-thumb {
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 1px 3px rgba(20, 24, 34, 0.35), inset 0 0 0 1px rgba(20, 24, 34, 0.15);
+}
+
+/* Accent colour swatches: round glass dots, the chosen one gets a ring. */
+.kg-swatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--sw) 62%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s ease;
+}
+.kg-swatch:hover {
+  transform: scale(1.1);
+}
+.kg-swatch.is-on {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28), 0 0 0 2px var(--k-bg, #101117), 0 0 0 3.5px var(--sw);
+}
+.kg-swatch__cur {
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+/* Each theme gives the common tint its own hue; the app accent and the section titles follow the tint,
+   so a chosen accent colour (set inline on the page) wins in every theme. */
+html.kaona-studio[data-theme="amber"] { --kg-tint: #f5b971; --k-accent-rgb: 245, 185, 113; }
+html.kaona-studio[data-theme="oled"] { --kg-tint: #5eead4; --k-accent-rgb: 94, 234, 212; }
+html.kaona-studio[data-theme="violet"] { --kg-tint: #c4a8ff; --k-accent-rgb: 196, 168, 255; }
+html.kaona-studio[data-theme="emerald"] { --kg-tint: #34d399; --k-accent-rgb: 52, 211, 153; }
+html.kaona-studio[data-theme="rose"] { --kg-tint: #fb7185; --k-accent-rgb: 251, 113, 133; }
+html.kaona-studio[data-theme="cobalt"] { --kg-tint: #60a5fa; --k-accent-rgb: 96, 165, 250; }
+html.kaona-studio[data-theme="frost"] { --kg-tint: #1a9a90; --k-accent-rgb: 26, 154, 144; }
+html.kaona-studio[data-theme] {
+  --k-accent: var(--kg-tint-ink);
+  --k-accent-strong: var(--kg-tint);
+}
+
+/* Floating windows (menus, dialogs, modals) are rendered under <body>: real frosted glass, the text behind
+   them cannot be read. */
+html.kaona-studio {
+  --kg-float-bg: rgba(22, 24, 30, 0.72);
+}
+html.kaona-studio[data-theme="frost"] {
+  --kg-float-bg: rgba(245, 246, 250, 0.75);
+}
+.kg-float {
+  background: var(--kg-float-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: var(--kg-menu-edge, inset 0 0 0 1px rgba(255, 255, 255, 0.1)), 0 18px 40px -10px rgba(0, 0, 0, 0.5);
+  color: var(--kg-fg, var(--k-fg));
+}
+html.kaona-studio .kg-float.k-card-elevated {
+  background: var(--kg-float-bg);
+  border-color: transparent;
+}
+/* Buttons on a frosted floating window need no blur of their own: the window already blurs what is behind. */
+.kg-float .k-liquid,
+.kg-float .k-aura,
+.kg-float .k-seg {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Select buttons share the geometry of a small button: 32 px high, 9 px corners. */
+html.kaona-studio .kselect.k-glass-select .kselect__btn,
+html.kaona-studio .kselect .kselect__btn {
+  border-radius: 9px;
+}
+
+/* ── Guide: looping picture of the gesture ── */
+.k-gesture-demo {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  flex: none;
+}
+.k-gesture-demo__ring {
+  fill: none;
+  stroke: var(--kg-line, rgba(255, 255, 255, 0.14));
+  stroke-width: 1;
+}
+.k-gesture-demo__dot {
+  fill: var(--kg-hover, rgba(255, 255, 255, 0.12));
+  animation: k-gesture-pick 4.8s ease-in-out infinite;
+}
+.k-gesture-demo__hub {
+  fill: var(--kg-tint-ink, currentColor);
+  opacity: 0.8;
+}
+.k-gesture-demo__dot--0 { animation-delay: 0s; }
+.k-gesture-demo__dot--1 { animation-delay: 0.8s; }
+.k-gesture-demo__dot--2 { animation-delay: 1.6s; }
+.k-gesture-demo__dot--3 { animation-delay: 2.4s; }
+.k-gesture-demo__dot--4 { animation-delay: 3.2s; }
+.k-gesture-demo__dot--5 { animation-delay: 4s; }
+.k-gesture-demo__key {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--kg-line, rgba(255, 255, 255, 0.14));
+  font: 600 10.5px/1.4 ui-monospace, monospace;
+  color: var(--kg-fg);
+}
+@keyframes k-gesture-pick {
+  0%, 16%, 100% { fill: var(--kg-hover, rgba(255, 255, 255, 0.12)); }
+  4%, 12% { fill: var(--kg-tint-ink, #5eead4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-gesture-demo__dot { animation: none; }
+}
