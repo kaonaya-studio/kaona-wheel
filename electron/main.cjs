@@ -45,6 +45,7 @@ const { createDockVisibility } = require("./dock-visibility.cjs");
 const { createTriggerCapture } = require("./trigger-capture.cjs");
 const { createFallbackShortcuts, wantedAccelerators, UNIVERSAL_ACCELERATOR } = require("./fallback-shortcuts.cjs");
 const { createHookDeferral } = require("./hook-deferral.cjs");
+const { createDaemonRestartPolicy } = require("./daemon-restart.cjs");
 const { registerWindowIpc } = require("./ipc/window-ipc.cjs");
 const { registerAudioIpc } = require("./ipc/audio-ipc.cjs");
 const { registerClipboardIpc } = require("./ipc/clipboard-ipc.cjs");
@@ -1007,7 +1008,9 @@ function resolveNativeDaemonCommand() {
       ...(app.isPackaged ? [] : [path.join(ROOT_DIR, "native", "wheel-hook.exe")]),
     ];
     const exe = candidates.find((p) => p && fs.existsSync(p));
-    return exe ? { bin: exe, args: ["--parent-pid", String(process.pid)] } : null;
+    // The key is one per profile: a second module for the same profile refuses to start.
+    const instanceKey = crypto.createHash("sha256").update(String(app.getPath("userData"))).digest("hex").slice(0, 16);
+    return exe ? { bin: exe, args: ["--parent-pid", String(process.pid), "--instance-key", instanceKey] } : null;
   }
 
   if (process.platform === "darwin") {
@@ -1181,8 +1184,12 @@ function syncDaemonConfig() {
   });
 }
 
+const daemonRestartPolicy = createDaemonRestartPolicy();
+let hookStartedAt = 0;
+
 function startNativeDaemon() {
   if (isQuitting) return;
+  if (daemonRestartPolicy.isBlocked()) return;
   if (hookProc && !hookProc.killed && hookProc.exitCode === null) {
     return;
   }
@@ -1390,6 +1397,7 @@ function spawnNativeDaemon(daemonSpec) {
   try {
     hookStdoutBuffer = "";
     daemonReady = false;
+    hookStartedAt = Date.now();
     hookProc = spawn(daemonSpec.bin, daemonSpec.args, {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
@@ -1432,12 +1440,16 @@ function spawnNativeDaemon(daemonSpec) {
   hookProc.on("exit", (code) => {
     hookProc = null;
     daemonReady = false;
-    if (!isQuitting) {
-      console.warn(`[Kaona Wheel] wheel-hook.exe exited (${code}), restarting in 1.0s...`);
-      setTimeout(() => {
-        if (!isQuitting) startNativeDaemon();
-      }, 1000);
+    if (isQuitting) return;
+    const verdict = daemonRestartPolicy.onExit(code, Date.now() - hookStartedAt);
+    if (!verdict.restart) {
+      console.warn(`[Kaona Wheel] wheel-hook exited (${code}), not restarted: ${verdict.reason}`);
+      return;
     }
+    console.warn(`[Kaona Wheel] wheel-hook exited (${code}), restarting in ${verdict.delayMs} ms...`);
+    setTimeout(() => {
+      if (!isQuitting) startNativeDaemon();
+    }, verdict.delayMs);
   });
 }
 
@@ -1494,6 +1506,19 @@ function handleDaemonEvent(msg) {
   }
 
   switch (msg.ev) {
+    case "guard_exit":
+      console.warn(`[Kaona Wheel] wheel-hook stopped by its resource guard: ${msg.message || ""}`);
+      broadcast("toast:notify", {
+        label: msgLocale(
+          "Le module natif s'est arrêté : il utilisait trop de ressources. Relancez Kaona Wheel pour le remettre en marche.",
+          "The native module stopped because it was using too many resources. Restart Kaona Wheel to bring it back."
+        ),
+        icon: "Shield",
+      });
+      break;
+    case "instance_conflict":
+      console.warn("[Kaona Wheel] wheel-hook not started: another one already runs for this profile");
+      break;
     case "ready":
       daemonReady = true;
       // The daemon handles the triggers: free anything Electron had registered.
@@ -7030,6 +7055,7 @@ app.whenReady().then(async () => {
     setTimeout(async () => {
       if (isQuitting) return;
       if (!hookProc || hookProc.killed || hookProc.exitCode !== null) {
+        daemonRestartPolicy.reset();
         startNativeDaemon();
         return;
       }

@@ -163,6 +163,111 @@ namespace KaonaWheelNative
         private static volatile string _activeMacroMode = "";
         private static CancellationTokenSource _macroCts = null;
 
+        // ─── Bounded background work and resource guard ─────────────────────────────
+
+        private const int MaxBackgroundWork = 24;
+        private static readonly int GuardMaxThreads = GuardLimit("KAONA_WHEEL_GUARD_MAX_THREADS", 150);
+        private static readonly int GuardMaxHandles = GuardLimit("KAONA_WHEEL_GUARD_MAX_HANDLES", 6000);
+        // Exit codes the parent does not answer with a restart.
+        private const int ExitResourceGuard = 70;
+        private const int ExitOtherInstance = 71;
+        private static readonly uint _selfPid = GetCurrentProcessId();
+        private static int _backgroundWork = 0;
+        private static long _droppedWork = 0;
+        private static int _explorerQueryBusy = 0;
+        private static Mutex _instanceMutex = null;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _singleFlight =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+
+        /// <summary>Limit from the environment (used by the tests), else the default.</summary>
+        private static int GuardLimit(string name, int fallback)
+        {
+            int v;
+            return int.TryParse(Environment.GetEnvironmentVariable(name), out v) && v > 0 ? v : fallback;
+        }
+
+        /// <summary>Runs work on the thread pool; past MaxBackgroundWork jobs in flight it is dropped.</summary>
+        private static bool QueueBounded(WaitCallback work)
+        {
+            if (Interlocked.Increment(ref _backgroundWork) > MaxBackgroundWork)
+            {
+                Interlocked.Decrement(ref _backgroundWork);
+                Interlocked.Increment(ref _droppedWork);
+                return false;
+            }
+            ThreadPool.QueueUserWorkItem(state =>
+            {
+                try { work(state); }
+                catch { }
+                finally { Interlocked.Decrement(ref _backgroundWork); }
+            });
+            return true;
+        }
+
+        /// <summary>Like QueueBounded, and skipped while a job with the same key is still running.</summary>
+        private static void QueueSingleFlight(string key, WaitCallback work)
+        {
+            if (!_singleFlight.TryAdd(key, 1)) return;
+            bool queued = false;
+            try
+            {
+                queued = QueueBounded(state =>
+                {
+                    try { work(state); }
+                    finally { int v; _singleFlight.TryRemove(key, out v); }
+                });
+            }
+            finally
+            {
+                if (!queued) { int v; _singleFlight.TryRemove(key, out v); }
+            }
+        }
+
+        /// <summary>One hook process per instance key (the app profile). Without a key, no exclusion.</summary>
+        private static bool AcquireSingleInstance(string instanceKey)
+        {
+            if (string.IsNullOrEmpty(instanceKey)) return true;
+            try
+            {
+                _instanceMutex = new Mutex(false, "Local\\KaonaWheelHook-" + instanceKey);
+                return _instanceMutex.WaitOne(3000);
+            }
+            catch (AbandonedMutexException) { return true; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static void ExitWithCode(int code)
+        {
+            try { if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook); } catch { }
+            try { if (_keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(_keyboardHook); } catch { }
+            Environment.Exit(code);
+        }
+
+        /// <summary>Stops the process, with a log line and an event, when threads or handles grow past any normal use.</summary>
+        private static void CheckResourceGuard()
+        {
+            int threads;
+            uint handles = 0;
+            try
+            {
+                using (Process self = Process.GetCurrentProcess()) { threads = self.Threads.Count; }
+                GetProcessHandleCount(GetCurrentProcess(), out handles);
+            }
+            catch { return; }
+            if (threads <= GuardMaxThreads && handles <= GuardMaxHandles) return;
+            string line = "resource guard: threads=" + threads + " handles=" + handles + " dropped=" + Interlocked.Read(ref _droppedWork);
+            try { Console.Error.WriteLine("[wheel-hook] " + line); } catch { }
+            Emit(new Dictionary<string, object>
+            {
+                { "ev", "guard_exit" },
+                { "threads", threads },
+                { "handles", (int)handles },
+                { "message", line }
+            });
+            Thread.Sleep(300);
+            ExitWithCode(ExitResourceGuard);
+        }
+
         private delegate IntPtr LowLevelProc(int nCode, IntPtr wParam, IntPtr lParam);
 
         [STAThread]
@@ -171,6 +276,7 @@ namespace KaonaWheelNative
             TryEnablePerMonitorDpiV2();
 
             int parentPid = 0;
+            string instanceKey = "";
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -178,6 +284,10 @@ namespace KaonaWheelNative
                     if (args[i] == "--parent-pid" && i + 1 < args.Length)
                     {
                         int.TryParse(args[i + 1], out parentPid);
+                    }
+                    else if (args[i] == "--instance-key" && i + 1 < args.Length)
+                    {
+                        instanceKey = args[i + 1];
                     }
                 }
             }
@@ -200,6 +310,14 @@ namespace KaonaWheelNative
                 Priority = ThreadPriority.AboveNormal
             };
             writerThread.Start();
+
+            // A second hook process for the same profile would fire every trigger twice.
+            if (!AcquireSingleInstance(instanceKey))
+            {
+                Emit(new Dictionary<string, object> { { "ev", "instance_conflict" } });
+                Thread.Sleep(300);
+                Environment.Exit(ExitOtherInstance);
+            }
 
             // Dedicated High-Priority Win32 Low-Level Hook thread
             ManualResetEventSlim hooksReady = new ManualResetEventSlim(false);
@@ -257,7 +375,7 @@ namespace KaonaWheelNative
             Emit(new Dictionary<string, object>
             {
                 { "ev", "ready" },
-                { "pid", Process.GetCurrentProcess().Id },
+                { "pid", (int)_selfPid },
                 { "mouseHook", _mouseHook != IntPtr.Zero },
                 { "keyboardHook", _keyboardHook != IntPtr.Zero },
                 { "isAdmin", IsCurrentProcessElevated() },
@@ -331,9 +449,11 @@ namespace KaonaWheelNative
             uint lastClipSeq = 0;
             try { lastClipSeq = GetClipboardSequenceNumber(); } catch { }
 
+            int guardTick = 0;
             while (true)
             {
                 Thread.Sleep(250);
+                if (++guardTick >= 20) { guardTick = 0; CheckResourceGuard(); }
                 try
                 {
                     uint curSeq = GetClipboardSequenceNumber();
@@ -1023,7 +1143,7 @@ namespace KaonaWheelNative
         {
             uint pid;
             GetWindowThreadProcessId(fg, out pid);
-            if (pid == 0 || pid == (uint)Process.GetCurrentProcess().Id) return "";
+            if (pid == 0 || pid == _selfPid) return "";
             IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (hProc == IntPtr.Zero) return "";
             try
@@ -1134,7 +1254,7 @@ namespace KaonaWheelNative
             {
                 uint fgPid;
                 GetWindowThreadProcessId(fg, out fgPid);
-                if (fgPid == (uint)Process.GetCurrentProcess().Id || (_parentPid > 0 && fgPid == _parentPid))
+                if (fgPid == _selfPid || (_parentPid > 0 && fgPid == _parentPid))
                 {
                     return false;
                 }
@@ -1335,7 +1455,7 @@ namespace KaonaWheelNative
             {
                 uint fgPid;
                 GetWindowThreadProcessId(fgHwnd, out fgPid);
-                if (fgPid != (uint)Process.GetCurrentProcess().Id)
+                if (fgPid != _selfPid)
                 {
                     _lastTargetHwnd = fgHwnd;
                 }
@@ -1356,19 +1476,27 @@ namespace KaonaWheelNative
 
             // Only check Explorer/Desktop drag off-thread if Left Button is held inside an Explorer/Desktop window
             bool possibleExplorerDrag = _isLeftButtonDown && IsExplorerOrDesktopWindow(snapHwnd);
-            if (possibleExplorerDrag)
+            // One query at a time: an Explorer that does not answer never stacks up threads.
+            if (possibleExplorerDrag && Interlocked.CompareExchange(ref _explorerQueryBusy, 1, 0) == 0)
             {
                 Thread sta = new Thread(() =>
                 {
-                    var files = TryGetExplorerSelectedFiles(snapHwnd);
-                    if (files != null && files.Count > 0 && _isLeftButtonDown && _wheelOpen)
+                    try
                     {
-                        _dropDragActive = true;
-                        Emit(new Dictionary<string, object>
+                        var files = TryGetExplorerSelectedFiles(snapHwnd);
+                        if (files != null && files.Count > 0 && _isLeftButtonDown && _wheelOpen)
                         {
-                            { "ev", "drag_files_detected" },
-                            { "files", files }
-                        });
+                            _dropDragActive = true;
+                            Emit(new Dictionary<string, object>
+                            {
+                                { "ev", "drag_files_detected" },
+                                { "files", files }
+                            });
+                        }
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _explorerQueryBusy, 0);
                     }
                 })
                 {
@@ -1816,7 +1944,7 @@ namespace KaonaWheelNative
                     {
                         var keys = GetStringList(cmd, "keys");
                         int delayBeforeMs = GetInt(cmd, "delayBeforeMs", 25);
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             if (delayBeforeMs > 0) Thread.Sleep(delayBeforeMs);
                             ReleaseStuckPhysicalModifiersIfNeeded();
@@ -1829,7 +1957,7 @@ namespace KaonaWheelNative
                     {
                         string text = GetStr(cmd, "text");
                         int delayBeforeMs = GetInt(cmd, "delayBeforeMs", 25);
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             if (delayBeforeMs > 0) Thread.Sleep(delayBeforeMs);
                             SendUnicodeText(text);
@@ -1841,7 +1969,7 @@ namespace KaonaWheelNative
                     {
                         long hwndVal = GetLong(cmd, "hwnd", _lastTargetHwnd.ToInt64());
                         IntPtr target = hwndVal != 0 ? new IntPtr(hwndVal) : _lastTargetHwnd;
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             if (target != IntPtr.Zero && GetForegroundWindow() != target)
                             {
@@ -1862,7 +1990,7 @@ namespace KaonaWheelNative
                         string reqId = GetStr(cmd, "reqId");
                         long hwndVal = GetLong(cmd, "hwnd", _lastTargetHwnd.ToInt64());
                         IntPtr target = hwndVal != 0 ? new IntPtr(hwndVal) : _lastTargetHwnd;
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             if (target != IntPtr.Zero && GetForegroundWindow() != target)
                             {
@@ -1896,7 +2024,7 @@ namespace KaonaWheelNative
                         long hwndVal = GetLong(cmd, "hwnd", _lastTargetHwnd.ToInt64());
                         IntPtr target = hwndVal != 0 ? new IntPtr(hwndVal) : _lastTargetHwnd;
                         string snapMode = GetStr(cmd, "mode");
-                        ThreadPool.QueueUserWorkItem(_ => SnapWindow(target, snapMode));
+                        QueueBounded(_ => SnapWindow(target, snapMode));
                     }
                     break;
 
@@ -1957,7 +2085,7 @@ namespace KaonaWheelNative
                 case "list_audio_devices":
                     {
                         string reqId = GetStr(cmd, "reqId");
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             Emit(new Dictionary<string, object>
                             {
@@ -1973,7 +2101,7 @@ namespace KaonaWheelNative
                 case "list_bluetooth_devices":
                     {
                         string reqId = GetStr(cmd, "reqId");
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             var devs = BluetoothHelper.ListPairedDevices();
                             Emit(new Dictionary<string, object>
@@ -1992,7 +2120,7 @@ namespace KaonaWheelNative
                         // the reconnect request could reach their driver. Changes nothing.
                         string reqId = GetStr(cmd, "reqId");
                         string key = GetStr(cmd, "deviceName");
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             Emit(new Dictionary<string, object>
                             {
@@ -2010,7 +2138,7 @@ namespace KaonaWheelNative
                         string devId = GetStr(cmd, "deviceId");
                         string devName = GetStr(cmd, "deviceName");
                         bool setAsOutput = GetBool(cmd, "setAsOutput", true);
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             string connectedName;
                             string outputName;
@@ -2043,7 +2171,7 @@ namespace KaonaWheelNative
                         string devId = GetStr(cmd, "deviceId");
                         string flowStr = GetStr(cmd, "flow").ToLowerInvariant();
                         int flow = (flowStr == "capture" || flowStr == "input" || flowStr == "mic") ? 1 : 0;
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             bool ok = CoreAudioHelper.SetDefaultDevice(devId);
                             Emit(new Dictionary<string, object>
@@ -2071,7 +2199,7 @@ namespace KaonaWheelNative
                         string reqId = GetStr(cmd, "reqId");
                         string flowStr = GetStr(cmd, "flow").ToLowerInvariant();
                         int flow = (flowStr == "capture" || flowStr == "input" || flowStr == "mic") ? 1 : 0;
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             var switched = CoreAudioHelper.CycleDefaultDevice(flow);
                             Emit(new Dictionary<string, object>
@@ -2144,7 +2272,7 @@ namespace KaonaWheelNative
                     {
                         string reqId = GetStr(cmd, "reqId");
                         int maxCount = Math.Max(4, Math.Min(40, GetInt(cmd, "maxCount", 8)));
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             Emit(new Dictionary<string, object>
                             {
@@ -2179,7 +2307,7 @@ namespace KaonaWheelNative
                         if (targetVal != 0)
                         {
                             IntPtr targetHwnd = new IntPtr(targetVal);
-                            ThreadPool.QueueUserWorkItem(_ =>
+                            QueueBounded(_ =>
                             {
                                 if (IsWindow(targetHwnd))
                                 {
@@ -2197,7 +2325,7 @@ namespace KaonaWheelNative
                         string keyToBind = GetStr(cmd, "key");
                         if (string.IsNullOrEmpty(keyToBind)) keyToBind = "F14";
                         int delaySeconds = Math.Max(1, Math.Min(10, GetInt(cmd, "seconds", 3)));
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             for (int s = delaySeconds; s >= 1; s--)
                             {
@@ -2235,7 +2363,7 @@ namespace KaonaWheelNative
                         string reqId = GetStr(cmd, "reqId");
                         string dbPath = GetStr(cmd, "dbPath");
                         string sql = GetStr(cmd, "sql");
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             var rows = WinSqliteHelper.QuerySafeCopy(dbPath, sql);
                             Emit(new Dictionary<string, object>
@@ -2249,7 +2377,7 @@ namespace KaonaWheelNative
                     break;
 
                 case "get_brightness":
-                    ThreadPool.QueueUserWorkItem(_ =>
+                    QueueSingleFlight("get_brightness", _ =>
                     {
                         Emit(new Dictionary<string, object>
                         {
@@ -2263,7 +2391,7 @@ namespace KaonaWheelNative
                 case "set_brightness":
                     {
                         int b = Math.Max(10, Math.Min(100, GetInt(cmd, "brightness", 80)));
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             bool ok = BrightnessHelper.SetBrightnessPercent(b);
                             Emit(new Dictionary<string, object>
@@ -2280,7 +2408,7 @@ namespace KaonaWheelNative
                 case "sunset_action":
                     {
                         string sub = GetStr(cmd, "action");
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             var res = BrightnessHelper.ExecuteSunsetAction(sub);
                             res["ev"] = "sunset_state";
@@ -2296,7 +2424,7 @@ namespace KaonaWheelNative
                     break;
 
                 case "get_media":
-                    ThreadPool.QueueUserWorkItem(_ =>
+                    QueueSingleFlight("get_media", _ =>
                     {
                         var media = QueryNowPlaying();
                         media["ev"] = "media_state";
@@ -2308,7 +2436,7 @@ namespace KaonaWheelNative
                 case "media_control":
                     {
                         string action = GetStr(cmd, "action"); // "play_pause" | "next" | "prev"
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             TriggerMediaActionAndFollow(action);
                         });
@@ -2426,7 +2554,7 @@ namespace KaonaWheelNative
                 case "list_audio_sessions":
                     {
                         string reqId = GetStr(cmd, "reqId");
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             Emit(new Dictionary<string, object>
                             {
@@ -2459,7 +2587,7 @@ namespace KaonaWheelNative
                             if (fgInfo.ContainsKey("exeName")) targetExe = Convert.ToString(fgInfo["exeName"]);
                         }
 
-                        ThreadPool.QueueUserWorkItem(_ =>
+                        QueueBounded(_ =>
                         {
                             var res = CoreAudioHelper.SetAppVolume(
                                 targetPid,
@@ -3420,9 +3548,16 @@ namespace KaonaWheelNative
 
         // ─── Explorer Drag Selection & UIA Text Selection Helpers ──────────────────
 
+        private static void ReleaseCom(object o)
+        {
+            try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); } catch { }
+        }
+
         private static List<string> TryGetExplorerSelectedFiles(IntPtr fgHwnd)
         {
             var results = new List<string>();
+            object shell = null;
+            object windows = null;
             try
             {
                 string clsName = "";
@@ -3437,10 +3572,10 @@ namespace KaonaWheelNative
 
                 Type shellType = Type.GetTypeFromProgID("Shell.Application");
                 if (shellType == null) return results;
-                object shell = Activator.CreateInstance(shellType);
+                shell = Activator.CreateInstance(shellType);
                 if (shell == null) return results;
 
-                object windows = shellType.InvokeMember("Windows", System.Reflection.BindingFlags.InvokeMethod, null, shell, null);
+                windows = shellType.InvokeMember("Windows", System.Reflection.BindingFlags.InvokeMethod, null, shell, null);
                 if (windows == null) return results;
 
                 // Desktop drag check (Progman / WorkerW)
@@ -3453,7 +3588,8 @@ namespace KaonaWheelNative
                         int phwnd = 0;
                         object[] findArgs = new object[] { pvarLoc, pvarLocRoot, 1 /* SWC_DESKTOP */, phwnd, 8 /* SWFO_NEEDDISPATCH */ };
                         object desktopWin = windows.GetType().InvokeMember("FindWindowSW", System.Reflection.BindingFlags.InvokeMethod, null, windows, findArgs);
-                        ExtractSelectedPathsFromExplorerWindow(desktopWin, results);
+                        try { ExtractSelectedPathsFromExplorerWindow(desktopWin, results); }
+                        finally { ReleaseCom(desktopWin); }
                         if (results.Count > 0) return results;
                     }
                     catch { }
@@ -3465,9 +3601,10 @@ namespace KaonaWheelNative
                 // Pass 1: exact foreground Explorer window match with non-empty selection
                 for (int i = 0; i < count; i++)
                 {
+                    object win = null;
                     try
                     {
-                        object win = windows.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, windows, new object[] { i });
+                        win = windows.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, windows, new object[] { i });
                         if (win == null) continue;
                         long winHwnd = Convert.ToInt64(win.GetType().InvokeMember("HWND", System.Reflection.BindingFlags.GetProperty, null, win, null));
                         if (targetHwndVal != 0 && winHwnd != targetHwndVal) continue;
@@ -3475,29 +3612,50 @@ namespace KaonaWheelNative
                         if (results.Count > 0) return results;
                     }
                     catch { }
+                    finally { ReleaseCom(win); }
                 }
             }
             catch { }
+            finally
+            {
+                ReleaseCom(windows);
+                ReleaseCom(shell);
+            }
             return results;
         }
 
         private static void ExtractSelectedPathsFromExplorerWindow(object win, List<string> results)
         {
             if (win == null) return;
-            object doc = win.GetType().InvokeMember("Document", System.Reflection.BindingFlags.GetProperty, null, win, null);
-            if (doc == null) return;
-            object selItems = doc.GetType().InvokeMember("SelectedItems", System.Reflection.BindingFlags.InvokeMethod, null, doc, null);
-            if (selItems == null) return;
-            int selCount = Convert.ToInt32(selItems.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, selItems, null));
-            for (int j = 0; j < selCount && results.Count < 24; j++)
+            object doc = null;
+            object selItems = null;
+            try
             {
-                object item = selItems.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, selItems, new object[] { j });
-                if (item == null) continue;
-                string p = Convert.ToString(item.GetType().InvokeMember("Path", System.Reflection.BindingFlags.GetProperty, null, item, null));
-                if (!string.IsNullOrEmpty(p) && (File.Exists(p) || Directory.Exists(p)) && !results.Contains(p))
+                doc = win.GetType().InvokeMember("Document", System.Reflection.BindingFlags.GetProperty, null, win, null);
+                if (doc == null) return;
+                selItems = doc.GetType().InvokeMember("SelectedItems", System.Reflection.BindingFlags.InvokeMethod, null, doc, null);
+                if (selItems == null) return;
+                int selCount = Convert.ToInt32(selItems.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, selItems, null));
+                for (int j = 0; j < selCount && results.Count < 24; j++)
                 {
-                    results.Add(p);
+                    object item = null;
+                    try
+                    {
+                        item = selItems.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, selItems, new object[] { j });
+                        if (item == null) continue;
+                        string p = Convert.ToString(item.GetType().InvokeMember("Path", System.Reflection.BindingFlags.GetProperty, null, item, null));
+                        if (!string.IsNullOrEmpty(p) && (File.Exists(p) || Directory.Exists(p)) && !results.Contains(p))
+                        {
+                            results.Add(p);
+                        }
+                    }
+                    finally { ReleaseCom(item); }
                 }
+            }
+            finally
+            {
+                ReleaseCom(selItems);
+                ReleaseCom(doc);
             }
         }
 
@@ -3893,11 +4051,20 @@ namespace KaonaWheelNative
             {
                 Thread.Sleep(8);
             }
-            if (op.Status == Windows.Foundation.AsyncStatus.Completed)
+            try
             {
-                return op.GetResults();
+                if (op.Status == Windows.Foundation.AsyncStatus.Completed)
+                {
+                    return op.GetResults();
+                }
+                // Not done in time: ask it to stop, so abandoned operations do not pile up.
+                if (op.Status == Windows.Foundation.AsyncStatus.Started) op.Cancel();
+                return default(T);
             }
-            return default(T);
+            finally
+            {
+                try { op.Close(); } catch { }
+            }
         }
 #endif
 
@@ -4418,6 +4585,9 @@ namespace KaonaWheelNative
         [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref MSG lpMsg);
         [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
+        [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] private static extern bool GetProcessHandleCount(IntPtr hProcess, out uint pdwHandleCount);
         [DllImport("kernel32.dll", CharSet = CharSet.Auto)] private static extern IntPtr GetModuleHandle(string lpModuleName);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT lpPoint);
         [DllImport("user32.dll")] private static extern bool SetCursorPos(int X, int Y);
@@ -4499,7 +4669,7 @@ namespace KaonaWheelNative
         {
             var result = new List<Dictionary<string, object>>();
             var seenExes = new HashSet<string>();
-            uint selfPid = (uint)Process.GetCurrentProcess().Id;
+            uint selfPid = _selfPid;
 
             EnumWindows((hWnd, lParam) =>
             {

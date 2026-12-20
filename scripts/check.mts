@@ -42,6 +42,7 @@ import {
 import { generateQrMatrix } from "../src/core/qrCodeSvg.ts";
 import type { WheelSlice } from "../src/types/wheel.ts";
 import { checkBrowserSignIn } from "./check-browser-signin.mts";
+import { checkNativeResources } from "./check-native-resources.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -4633,6 +4634,7 @@ async function main() {
 
   // 4z. Kaona ID: sign in with the browser
   await checkBrowserSignIn(root);
+  await checkNativeResources(root);
   logPass("Connexion Kaona ID par le navigateur : code d'appareil, annulation, expiration, jeton chiffré qui survit au redémarrage, déconnexion révoquée, 15 langues");
 
   // 5. Live test of native/wheel-hook.exe
